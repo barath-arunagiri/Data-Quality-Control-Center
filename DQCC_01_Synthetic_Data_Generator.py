@@ -1,23 +1,29 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # DQCC – Synthetic Monitoring Data Generator
 # MAGIC
 # MAGIC **Purpose:** Create exactly three Unity Catalog tables with controlled data-quality issues for the DQCC Databricks App.
 # MAGIC
 # MAGIC **Persisted outputs:**
-# MAGIC - `dqcc_catalog.dqcc_demo.customers_source`
-# MAGIC - `dqcc_catalog.dqcc_demo.products_source`
-# MAGIC - `dqcc_catalog.dqcc_demo.sales_source`
+# MAGIC - `dqcc.retail_raw.Customers`
+# MAGIC - `dqcc.retail_raw.Products`
+# MAGIC - `dqcc.retail_raw.Sales`
 # MAGIC
 # MAGIC No clean baseline tables, scenario-manifest tables, volume-history tables, or cleaning pipelines are created.
 # MAGIC
 # MAGIC The notebook generates valid records in memory and injects known defects before writing the three monitoring targets. DQCC must independently discover and detect those issues.
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## 1. Environment setup
 
 # COMMAND ----------
+
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 from datetime import datetime, date, timedelta
@@ -26,8 +32,8 @@ import random
 import uuid
 
 # Set these values for your workspace.
-CATALOG_NAME = "dqcc_catalog"
-SCHEMA_NAME = "dqcc_demo"
+CATALOG_NAME = "dqcc"
+SCHEMA_NAME = "retail_raw"
 
 # Reproducible data generation.
 SEED = 42
@@ -45,22 +51,24 @@ spark.sql(f"USE CATALOG {CATALOG_NAME}")
 spark.sql(f"USE SCHEMA {SCHEMA_NAME}")
 
 print(f"Target: {CATALOG_NAME}.{SCHEMA_NAME}")
-print("Only customers_source, products_source and sales_source will be created.")
+print("Only customers, products and sales will be created.")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## 2. Reference values and schemas
 # MAGIC
 # MAGIC These Python lists are only used while generating realistic records. They are not written as Unity Catalog tables.
 
 # COMMAND ----------
+
 FIRST_NAMES = [
-    "Aarav", "Ananya", "Arjun", "Diya", "Ishaan", "Kavya", "Kiran",
-    "Meera", "Nila", "Rohan", "Sanjay", "Sneha", "Varun", "Vikram"
+    "Aarav", "Ananya", "Arjun", "Diya", "Ishaan", "Sri", "Kiran","Monika",
+    "Meena", "Nila", "Rohan", "Raj", "Sneha", "Varun", "Vikranth"
 ]
 LAST_NAMES = [
-    "Sharma", "Iyer", "Rao", "Patel", "Reddy", "Nair", "Kumar",
-    "Das", "Menon", "Gupta", "Joshi", "Pillai"
+    "Sharma", "Iyer", "Rao", "Patel", "Reddy", "Krithiga", "Kumar","Rao",
+    "Das", "Menon", "Gupta", "Joshi", "Pillai","Raj"
 ]
 CITIES = ["Chennai", "Bengaluru", "Hyderabad", "Mumbai", "Pune", "Delhi", "Kochi"]
 CUSTOMER_STATUSES = ["ACTIVE", "INACTIVE", "PENDING"]
@@ -117,12 +125,14 @@ sales_schema = T.StructType([
 ])
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## 3. Generate customer records and inject quality issues
 # MAGIC
 # MAGIC Controlled issues include missing values, invalid email formats, duplicate customer IDs and stale record-update timestamps.
 
 # COMMAND ----------
+
 customer_rows = []
 
 for i in range(1, CUSTOMER_COUNT + 1):
@@ -175,12 +185,14 @@ print("Customer records generated:", customers_df.count())
 display(customers_df.limit(10))
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## 4. Generate product records and inject quality issues
 # MAGIC
 # MAGIC Controlled issues include missing product attributes, invalid negative values and duplicate product IDs.
 
 # COMMAND ----------
+
 product_rows = []
 
 for i in range(1, PRODUCT_COUNT + 1):
@@ -225,12 +237,14 @@ print("Product records generated:", products_df.count())
 display(products_df.limit(10))
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## 5. Generate sales records and inject quality issues
 # MAGIC
 # MAGIC Controlled issues include nulls, duplicate transaction IDs, invalid quantities, unknown customer/product references and total-amount mismatches.
 
 # COMMAND ----------
+
 customer_ids = [f"C{i:05d}" for i in range(1, CUSTOMER_COUNT + 1)]
 product_lookup = {
     row[0]: row[3]
@@ -302,16 +316,18 @@ print("Sales records generated:", sales_df.count())
 display(sales_df.limit(10))
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## 6. Validate the three monitoring targets before writing
 # MAGIC
 # MAGIC These checks are notebook-generation validation only. They are not DQCC results and are not persisted as additional tables.
 
 # COMMAND ----------
+
 generated_dfs = {
-    "customers_source": customers_df,
-    "products_source": products_df,
-    "sales_source": sales_df
+    "customers": customers_df,
+    "products": products_df,
+    "sales": sales_df
 }
 
 for table_name, df in generated_dfs.items():
@@ -321,16 +337,18 @@ for table_name, df in generated_dfs.items():
     df.printSchema()
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## 7. Write exactly three tables to Unity Catalog
 # MAGIC
 # MAGIC The tables are monitoring targets. Existing target tables are overwritten so rerunning this notebook produces a repeatable test dataset.
 
 # COMMAND ----------
+
 target_tables = {
-    "customers_source": customers_df,
-    "products_source": products_df,
-    "sales_source": sales_df
+    "customers": customers_df,
+    "products": products_df,
+    "sales": sales_df
 }
 
 for table_name, df in target_tables.items():
@@ -343,13 +361,15 @@ for table_name, df in target_tables.items():
     print(f"Written: {full_name}")
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## 8. Verify persisted tables
 # MAGIC
 # MAGIC Confirm that exactly the three intended tables are present in the target schema.
 
 # COMMAND ----------
-expected_tables = {"customers_source", "products_source", "sales_source"}
+
+expected_tables = {"customers", "products", "sales"}
 
 actual_tables = {
     row.tableName
@@ -370,16 +390,18 @@ for table_name in sorted(expected_tables):
     display(df.limit(5))
 
 # COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## 9. Final summary
 # MAGIC
 # MAGIC The notebook creates only three persistent Unity Catalog tables. DQCC will discover these tables and run its own configured quality checks. No cleaning, remediation, extra result tables or automatic fixes are performed here.
 
 # COMMAND ----------
+
 summary_rows = [
-    ("customers_source", spark.table(f"{CATALOG_NAME}.{SCHEMA_NAME}.customers_source").count()),
-    ("products_source", spark.table(f"{CATALOG_NAME}.{SCHEMA_NAME}.products_source").count()),
-    ("sales_source", spark.table(f"{CATALOG_NAME}.{SCHEMA_NAME}.sales_source").count())
+    ("customers", spark.table(f"{CATALOG_NAME}.{SCHEMA_NAME}.customers").count()),
+    ("products", spark.table(f"{CATALOG_NAME}.{SCHEMA_NAME}.products").count()),
+    ("sales", spark.table(f"{CATALOG_NAME}.{SCHEMA_NAME}.sales").count())
 ]
 
 summary_schema = T.StructType([
@@ -392,4 +414,4 @@ display(summary_df)
 
 print("DQCC synthetic monitoring data generation completed.")
 print(f"Unity Catalog location: {CATALOG_NAME}.{SCHEMA_NAME}")
-print("Persistent output tables: customers_source, products_source, sales_source")
+print("Persistent output tables: customers, products, sales")
