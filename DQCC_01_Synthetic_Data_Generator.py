@@ -19,6 +19,11 @@
 
 # COMMAND ----------
 
+# MAGIC %sql
+# MAGIC select * from dqcc.retail_raw.Customers
+
+# COMMAND ----------
+
 # MAGIC %md
 # MAGIC ## 1. Environment setup
 
@@ -182,7 +187,7 @@ customer_rows.extend([customer_rows[100], customer_rows[500]])
 customers_df = spark.createDataFrame(customer_rows, schema=customer_schema)
 
 print("Customer records generated:", customers_df.count())
-display(customers_df.limit(10))
+display(customers_df)
 
 # COMMAND ----------
 
