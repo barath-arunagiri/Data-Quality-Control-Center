@@ -1,0 +1,135 @@
+{% extends "base.html" %}
+{% block content %}
+
+<h1 class="table-title">{{ table }} <a class="back" href="/">← Dashboard</a></h1>
+
+{% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} completed — results below.</div>{% endif %}
+{% if request.args.get('added') %}<div class="banner ok">Monitor {{ request.args.get('added') }} added as PENDING — review below, then Deploy (FR-16).</div>{% endif %}
+{% if request.args.get('deployed') %}<div class="banner ok">Monitor {{ request.args.get('deployed') }} deployed — it is scored from the next run.</div>{% endif %}
+{% if request.args.get('cancelled') %}<div class="banner ok">Pending monitor {{ request.args.get('cancelled') }} cancelled and deleted.</div>{% endif %}
+{% if request.args.get('schedule') %}<div class="banner ok">Schedule saved: {{ request.args.get('schedule') }} (POC: stored, not yet wired to a scheduler).</div>{% endif %}
+{% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Attached monitors · DQ score {% if stats.score is not none %}{{ stats.score }}%{% else %}—{% endif %} ({{ stats.earned_weight }}/{{ stats.total_weight }} weight)</h2>
+    <form method="post" action="/table/{{ table }}/run">
+      <button class="primary">Run all checks</button>
+    </form>
+  </div>
+  <table class="grid">
+    <thead><tr><th>Monitor</th><th>Metric</th><th>Column</th><th>Threshold</th><th>Weight</th><th>Severity</th><th>Config status</th><th>Last observed</th><th>Last result</th><th></th></tr></thead>
+    <tbody>
+    {% for m in monitors %}
+    <tr>
+      <td>{{ m.monitor_id }}</td>
+      <td>{{ m.metric }}</td>
+      <td>{{ m.column_name or '—' }}</td>
+      <td>{{ m.threshold }}</td>
+      <td>{{ m.weight }}</td>
+      <td>{{ m.severity }}</td>
+      <td><span class="badge {{ 'pending' if m.status == 'pending' else 'deployed' }}">{{ m.status }}</span></td>
+      <td>{% if m.monitor_id in results %}{{ results[m.monitor_id].observed_value }}{% else %}—{% endif %}</td>
+      <td>{% if m.monitor_id in results %}<span class="badge {{ klasses[results[m.monitor_id].status] }}">{{ results[m.monitor_id].status }}</span>{% else %}—{% endif %}</td>
+      <td>
+        {% if m.monitor_id in results and results[m.monitor_id].status in ('fail', 'warning') %}
+          <a class="btn" href="/table/{{ table }}/diagnose/{{ m.monitor_id }}">Auto-diagnose</a>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <details class="sqlbox">
+    <summary>Read-only: generated SQL for each monitor (FR-20)</summary>
+    {% for m in monitors %}
+      <div class="sqlitem"><strong>{{ m.monitor_id }}</strong><pre>{{ m.sql }}</pre></div>
+    {% endfor %}
+  </details>
+  <form method="post" action="/table/{{ table }}/schedule" class="inline-form">
+    <label>Schedule:
+      <select name="schedule">
+        {% for s in schedules %}<option value="{{ s }}" {% if s == settings.get(table, 'on-demand') %}selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+    </label>
+    <button>Save</button>
+    <span class="note">POC: runs are on-demand; the schedule is stored (FR-12) but no scheduler is wired.</span>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Add monitor — no-code (FR-04/05/06)</h2>
+  <form method="post" action="/table/{{ table }}/add-monitor" class="addform">
+    <label>Metric
+      <select name="metric" id="metric">
+        {% for k, v in metrics.items() %}<option value="{{ k }}">{{ k }} — {{ v }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Column
+      <select name="column">
+        <option value="">(table-level)</option>
+        {% for c in columns %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Threshold <input name="threshold" type="number" step="any" value="0" required></label>
+    <label>Weight
+      <select name="weight">
+        <option value="5">Low (5)</option>
+        <option value="10" selected>Medium (10)</option>
+        <option value="20">High (20)</option>
+        <option value="custom">Custom (1–50)…</option>
+      </select>
+    </label>
+    <label>Custom weight <input name="custom_weight" type="number" min="1" max="50" placeholder="overrides preset"></label>
+    <label>Severity
+      <select name="severity">
+        {% for s in severities %}<option value="{{ s }}" {% if s == 'high' %}selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+    </label>
+
+    <div class="param-field" data-for="format_validity"><label>Regex <input name="regex" placeholder="^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"></label></div>
+    <div class="param-field" data-for="range_validity"><label>Min <input name="min" type="number" step="any"></label> <label>Max <input name="max" type="number" step="any"></label></div>
+    <div class="param-field" data-for="domain_validity"><label>Allowed values (comma-separated) <input name="allowed_values" placeholder="active, inactive, pending"></label></div>
+    <div class="param-field" data-for="consistency"><label>Value column <input name="value_col" placeholder="total_amount"></label> <label>Factor columns (comma-separated) <input name="factor_cols" placeholder="quantity, unit_price"></label> <label>Tolerance <input name="tolerance" type="number" step="any" value="0.01"></label></div>
+    <div class="param-field" data-for="referential_integrity"><label>Ref table <input name="ref_table" placeholder="customers"></label> <label>Ref column <input name="ref_column" placeholder="customer_id"></label></div>
+    <div class="param-field" data-for="row_count"><label>Min rows <input name="min_rows" type="number"></label> <label>Max rows <input name="max_rows" type="number"></label></div>
+
+    <button class="primary">Add as pending</button>
+    <span class="note">New monitors are PENDING until an engineer explicitly deploys them (FR-16).</span>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Engineering — pending deployment (FR-16 approval gate)</h2>
+  {% if pending %}
+  {% for m in pending %}
+  <div class="pending-card">
+    <div class="pending-head"><strong>{{ m.monitor_id }}</strong> — {{ m.metric }} on {{ m.column_name or 'table' }}</div>
+    <pre class="config-json" id="cfg-{{ m.monitor_id }}">{{ m.config_json }}</pre>
+    <div class="inline-form">
+      <form method="post" action="/table/{{ table }}/deploy/{{ m.monitor_id }}"
+            onsubmit="return confirm('Deploy {{ m.monitor_id }}? It becomes active and scored on the next run.')">
+        <button class="primary">Deploy</button>
+      </form>
+      <form method="post" action="/table/{{ table }}/cancel/{{ m.monitor_id }}"
+            onsubmit="return confirm('Cancel and delete pending monitor {{ m.monitor_id }}?')">
+        <button class="danger">Cancel</button>
+      </form>
+      <button onclick="navigator.clipboard.writeText(document.getElementById('cfg-{{ m.monitor_id }}').textContent)">Copy config</button>
+    </div>
+  </div>
+  {% endfor %}
+  {% else %}<p class="empty">No pending monitors.</p>{% endif %}
+</section>
+
+<script>
+  const sel = document.getElementById('metric');
+  function syncParams() {
+    document.querySelectorAll('.param-field').forEach(el => {
+      el.style.display = el.dataset.for === sel.value ? '' : 'none';
+    });
+  }
+  sel.addEventListener('change', syncParams);
+  syncParams();
+</script>
+{% endblock %}

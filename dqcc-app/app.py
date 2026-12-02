@@ -1,0 +1,544 @@
+# DQCC — Data Quality Control Center (POC, Databricks Free Edition)
+# No-code data quality monitoring over Unity Catalog.
+# Wireframe: "dqcc_dashboard wireframe sample" (3-table POC scope).
+# Metric semantics mirror the validated DQCC_04_Rule_Execution_Engine
+# notebook (TC-05/TC-06/TC-07 PASS on 2026-12-02).
+
+import json
+import os
+import re
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+
+from flask import Flask, redirect, render_template, request
+
+from databricks.sdk import WorkspaceClient
+
+app = Flask(__name__)
+
+CATALOG = os.environ.get("DQCC_CATALOG", "dqcc")
+SCHEMA = os.environ.get("DQCC_SCHEMA", "retail_raw")
+WAREHOUSE_ID = os.environ.get("DQCC_WAREHOUSE_ID", "44fbc7ba6e28fe8c")
+AI_MODEL = "system.ai.gpt-oss-120b"
+FRESHNESS_SLA_DAYS = 7  # D4 (proposed)
+
+MONITOR_TABLE = f"{CATALOG}.dqcc_config.monitors"
+SETTINGS_TABLE = f"{CATALOG}.dqcc_config.table_settings"
+RESULTS_TABLE = f"{CATALOG}.dqcc_results.monitor_results"
+
+WARNING_MULTIPLIER = 2.0  # D1 (proposed): warning band = threshold .. 2x threshold
+CREDIT = {"pass": 1.0, "warning": 0.5, "fail": 0.0}  # D1 (proposed): warning earns half weight
+
+SEVERITIES = ["low", "medium", "high", "critical"]
+SCHEDULES = ["on-demand", "hourly", "4h", "12h", "daily"]
+STATUS_CLASSES = {"pass": "pass", "warning": "warn", "fail": "fail", "execution_error": "err"}
+
+# No-code monitor catalogue (mirrors the DQ rule catalogue, deliverable 04).
+METRICS = {
+    "null_percent": "share of NULL values in a column (%)",
+    "duplicate_count": "repeated values of a key column",
+    "format_validity": "values matching a regex",
+    "range_validity": "numeric min/max bounds",
+    "domain_validity": "values from an allowed list",
+    "consistency": "value equals product of factor columns (tolerance)",
+    "referential_integrity": "keys exist in a parent table",
+    "freshness": "days since the most recent record (max age)",
+    "schema_check": "table-level: columns/types match expectation",
+    "row_count": "table-level: row count within bounds",
+}
+
+MONITOR_COLS = ["monitor_id", "table_name", "metric", "column_name", "threshold",
+                "weight", "severity", "params", "status", "created_at", "updated_at"]
+RESULT_COLS = ["run_id", "monitor_id", "table_name", "metric", "column_name",
+               "threshold", "observed_value", "status", "weight", "severity",
+               "evidence", "error", "executed_at"]
+
+w = WorkspaceClient()  # Databricks Apps inject host + OAuth token
+
+
+# ---------------- helpers ----------------
+
+
+def q(sql):
+    """Run one SQL statement on the serverless warehouse; poll until done."""
+    r = w.api_client.do("POST", "/api/2.0/sql/statements", body={
+        "statement": sql, "warehouse_id": WAREHOUSE_ID,
+        "wait_timeout": "10s", "disposition": "INLINE", "format": "JSON_ARRAY"})
+    waited = 0
+    while (r.get("status") or {}).get("state") in ("PENDING", "RUNNING") and waited < 180:
+        time.sleep(2)
+        waited += 2
+        r = w.api_client.do("GET", f"/api/2.0/sql/statements/{r['statement_id']}")
+    state = (r.get("status") or {}).get("state")
+    if state != "SUCCEEDED":
+        msg = ((r.get("status") or {}).get("error") or {}).get("message") or state
+        raise RuntimeError(f"statement {state}: {msg}")
+    return (r.get("result") or {}).get("data_array") or []
+
+
+def esc(value):
+    return str(value).replace("'", "''")
+
+
+def ident(name):
+    """Validate an identifier coming from config or forms (injection guard)."""
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(name or "")):
+        raise ValueError(f"invalid identifier: {name!r}")
+    return str(name)
+
+
+def now_str():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def fq(table):
+    return f"`{CATALOG}`.`{SCHEMA}`.`{ident(table)}`"
+
+
+def sqlval(v):
+    if v is None:
+        return "NULL"
+    if isinstance(v, bool):
+        return str(int(v))
+    if isinstance(v, (int, float)):
+        return str(v)
+    return "'" + esc(v) + "'"
+
+
+# ---------------- config / results access ----------------
+
+
+def fetch_monitors(status=None, table=None):
+    sql = f"SELECT {', '.join(MONITOR_COLS)} FROM {MONITOR_TABLE}"
+    conds = []
+    if status:
+        conds.append(f"status = '{esc(status)}'")
+    if table:
+        conds.append(f"table_name = '{esc(table)}'")
+    if conds:
+        sql += " WHERE " + " AND ".join(conds)
+    sql += " ORDER BY table_name, monitor_id"
+    out = []
+    for row in q(sql):
+        d = dict(zip(MONITOR_COLS, row))
+        try:
+            d["params"] = json.loads(d.get("params") or "{}")
+        except ValueError:
+            d["params"] = {}
+        d["threshold"] = float(d["threshold"]) if d["threshold"] is not None else 0.0
+        d["weight"] = int(d["weight"]) if d["weight"] is not None else 0
+        out.append(d)
+    return out
+
+
+def fetch_settings():
+    return {r[0]: r[1] for r in q(f"SELECT table_name, schedule FROM {SETTINGS_TABLE}")}
+
+
+def latest_results():
+    """monitor_id -> latest result row (by executed_at)."""
+    cols = ", ".join(f"r.{c}" for c in RESULT_COLS)
+    sql = (f"SELECT {cols} FROM {RESULTS_TABLE} r "
+           f"JOIN (SELECT monitor_id, MAX(executed_at) AS mx FROM {RESULTS_TABLE} "
+           f"GROUP BY monitor_id) x ON r.monitor_id = x.monitor_id AND r.executed_at = x.mx")
+    out = {}
+    for row in q(sql):
+        d = dict(zip(RESULT_COLS, row))
+        d["observed_value"] = float(d["observed_value"]) if d["observed_value"] is not None else None
+        d["threshold"] = float(d["threshold"]) if d["threshold"] is not None else None
+        d["weight"] = int(d["weight"]) if d["weight"] is not None else 0
+        out[d["monitor_id"]] = d
+    return out
+
+
+def compute_scores(monitors, results):
+    """Weighted DQ score per the documented formula (catalogue section 6)."""
+    total, earned = 0, 0.0
+    counts = {"pass": 0, "warning": 0, "fail": 0, "execution_error": 0}
+    for m in monitors:
+        r = results.get(m["monitor_id"])
+        if r is None:
+            continue
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+        if r["status"] == "execution_error":
+            continue  # D3 (proposed): excluded from score
+        total += m["weight"]
+        earned += m["weight"] * CREDIT.get(r["status"], 0.0)
+    return {"score": round(earned / total * 100, 1) if total else None,
+            "counts": counts, "total_weight": total, "earned_weight": round(earned, 1)}
+
+
+def run_history():
+    """Per-run overall scores, oldest first (FR-11 run history)."""
+    by_run = {}
+    for run_id, mid, status, weight, executed_at in q(
+            f"SELECT run_id, monitor_id, status, weight, executed_at FROM {RESULTS_TABLE}"):
+        v = by_run.setdefault(run_id, {"executed_at": executed_at, "total": 0, "earned": 0.0})
+        if status != "execution_error":
+            v["total"] += int(weight or 0)
+            v["earned"] += int(weight or 0) * CREDIT.get(status, 0.0)
+    runs = sorted(by_run.items(), key=lambda kv: kv[1]["executed_at"])
+    return [{"run_id": rid, "executed_at": v["executed_at"],
+             "score": round(v["earned"] / v["total"] * 100, 1) if v["total"] else None}
+            for rid, v in runs]
+
+
+# ---------------- rule engine (SQL) ----------------
+
+
+def build_sql(m):
+    """The exact SQL the engine runs for a monitor (also shown read-only, FR-20)."""
+    metric, col = m["metric"], m.get("column_name") or ""
+    p = m.get("params") or {}
+    t = fq(m["table_name"])
+    if metric == "schema_check":
+        return (f"SELECT column_name, LOWER(data_type) AS data_type FROM `{CATALOG}`.information_schema.columns "
+                f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(m['table_name'])}'")
+    if metric == "null_percent":
+        c = ident(col)
+        return f"SELECT SUM(CASE WHEN {c} IS NULL THEN 1 ELSE 0 END) AS nulls, COUNT(*) AS total FROM {t}"
+    if metric == "duplicate_count":
+        c = ident(col)
+        return f"SELECT COUNT(*) AS total, COUNT({c}) AS non_null, COUNT(DISTINCT {c}) AS distinct_keys FROM {t}"
+    if metric == "format_validity":
+        c = ident(col)
+        # DBSQL string literals consume backslash escapes: double them so the
+        # regex engine receives the pattern verbatim (e.g. \. stays a literal dot).
+        # Verified: without doubling, 'user@invalid' wrongly matches (3 vs 4 invalid).
+        rx = str(p["regex"]).replace("'", "''").replace("\\", "\\\\")
+        return (f"SELECT COUNT(CASE WHEN {c} IS NOT NULL AND NOT {c} RLIKE '{rx}' "
+                f"THEN 1 END) AS invalid FROM {t}")
+    if metric == "range_validity":
+        c = ident(col)
+        conds = []
+        if p.get("min") is not None:
+            conds.append(f"{c} < {float(p['min'])}")
+        if p.get("max") is not None:
+            conds.append(f"{c} > {float(p['max'])}")
+        cond = " OR ".join(conds) or "FALSE"
+        return f"SELECT COUNT(CASE WHEN {c} IS NOT NULL AND ({cond}) THEN 1 END) AS violations FROM {t}"
+    if metric == "domain_validity":
+        c = ident(col)
+        vals = ", ".join("'" + esc(v.strip()) + "'" for v in str(p.get("allowed_values", "")).split(",") if v.strip())
+        return f"SELECT COUNT(CASE WHEN {c} IS NOT NULL AND NOT {c} IN ({vals or 'NULL'}) THEN 1 END) AS violations FROM {t}"
+    if metric == "consistency":
+        vc = ident(p["value_col"])
+        factors = " * ".join(ident(f) for f in p["factor_cols"])
+        tol = float(p.get("tolerance", 0.0))
+        return f"SELECT COUNT(CASE WHEN {vc} IS NOT NULL AND ABS({vc} - ({factors})) > {tol} THEN 1 END) AS violations FROM {t}"
+    if metric == "referential_integrity":
+        c = ident(col)
+        ref = fq(p["ref_table"])
+        rc = ident(p["ref_column"])
+        return (f"SELECT COUNT(*) AS orphans FROM {t} s LEFT JOIN {ref} r ON s.{c} = r.{rc} "
+                f"WHERE s.{c} IS NOT NULL AND r.{rc} IS NULL")
+    if metric == "freshness":
+        c = ident(col)
+        return f"SELECT COALESCE(DATEDIFF(CURRENT_DATE(), CAST(MAX({c}) AS DATE)), 0) AS age_days FROM {t}"
+    if metric == "row_count":
+        return f"SELECT COUNT(*) AS row_count FROM {t}"
+    raise ValueError(f"unsupported metric: {metric}")
+
+
+def execute_metric(m):
+    """Return (observed, evidence, sql). Never assumes sql succeeded."""
+    metric = m["metric"]
+    sql = build_sql(m)
+    rows = q(sql)
+    row = list(rows[0]) if rows else []
+    row += [None] * (3 - len(row))
+    p = m.get("params") or {}
+    if metric == "schema_check":
+        exp = p.get("expected") or []
+        actual = {r[0]: (r[1] or "") for r in rows}
+        missing = [name for name, _ in exp if name not in actual]
+        mistyped = [name for name, fam in exp if name in actual and not actual[name].startswith(fam)]
+        return float(len(missing) + len(mistyped)), {"missing": missing, "mistyped": mistyped}, sql
+    if metric == "null_percent":
+        nulls, total = int(row[0] or 0), int(row[1] or 0)
+        pct = nulls / total * 100.0 if total else 0.0
+        return pct, {"null_count": nulls, "total_rows": total}, sql
+    if metric == "duplicate_count":
+        total, non_null, distinct = int(row[0] or 0), int(row[1] or 0), int(row[2] or 0)
+        groups = distinct + (1 if non_null < total else 0)  # NULL counts as one distinct group (engine parity)
+        return float(total - groups), {"total_rows": total, "distinct_keys": groups}, sql
+    if metric == "format_validity":
+        return float(row[0] or 0), {"regex": p.get("regex")}, sql
+    if metric == "range_validity":
+        return float(row[0] or 0), {"min": p.get("min"), "max": p.get("max")}, sql
+    if metric == "domain_validity":
+        return float(row[0] or 0), {"allowed_values": p.get("allowed_values")}, sql
+    if metric == "consistency":
+        return float(row[0] or 0), {"value_col": p.get("value_col"), "factor_cols": p.get("factor_cols")}, sql
+    if metric == "referential_integrity":
+        return float(row[0] or 0), {"ref_table": p.get("ref_table"), "ref_column": p.get("ref_column")}, sql
+    if metric == "freshness":
+        return float(row[0] or 0), {"max_age_days": m["threshold"]}, sql
+    if metric == "row_count":
+        return float(row[0] or 0), {"min_rows": p.get("min_rows"), "max_rows": p.get("max_rows")}, sql
+    raise ValueError(metric)
+
+
+def evaluate(m, observed):
+    if observed is None:
+        return "execution_error"
+    if m["metric"] == "row_count":
+        lo, hi = (m.get("params") or {}).get("min_rows"), (m.get("params") or {}).get("max_rows")
+        ok = (lo is None or observed >= float(lo)) and (hi is None or observed <= float(hi))
+        return "pass" if ok else "fail"
+    if observed <= m["threshold"]:
+        return "pass"
+    if observed <= m["threshold"] * WARNING_MULTIPLIER:
+        return "warning"
+    return "fail"
+
+
+def run_checks(tables=None):
+    """Execute deployed monitors (optionally for given tables) and persist results."""
+    run_id = uuid.uuid4().hex[:12]
+    executed_at = now_str()
+    mons = [m for m in fetch_monitors(status="deployed")
+            if tables is None or m["table_name"] in tables]
+    rows = []
+    for m in mons:
+        observed, evidence, error = None, {}, ""
+        try:
+            observed, evidence, _sql = execute_metric(m)
+            status = evaluate(m, observed)
+        except Exception as exc:  # execution errors are recorded, not raised (FR-19)
+            status, error = "execution_error", str(exc)[:300]
+        rows.append((run_id, m["monitor_id"], m["table_name"], m["metric"],
+                     m.get("column_name") or "", m["threshold"], observed, status,
+                     m["weight"], m["severity"], json.dumps(evidence), error, executed_at))
+    if rows:
+        values = ", ".join("(" + ", ".join(sqlval(v) for v in r) + ")" for r in rows)
+        q(f"INSERT INTO {RESULTS_TABLE} ({', '.join(RESULT_COLS)}) VALUES {values}")
+    return run_id, len(rows)
+
+
+# ---------------- routes ----------------
+
+
+@app.context_processor
+def inject_globals():
+    return {"catalog": CATALOG, "schema": SCHEMA, "klasses": STATUS_CLASSES}
+
+
+@app.route("/")
+def dashboard():
+    all_monitors = fetch_monitors()
+    deployed = [m for m in all_monitors if m["status"] == "deployed"]
+    results = latest_results()
+    overall = compute_scores(deployed, results)
+    tables = sorted({m["table_name"] for m in all_monitors})
+    per_table = {t: compute_scores([m for m in deployed if m["table_name"] == t], results)
+                 for t in tables}
+
+    alerts = []
+    for m in deployed:
+        r = results.get(m["monitor_id"])
+        if not r or r["status"] not in ("fail", "warning"):
+            continue
+        if r["status"] == "warning":
+            sev = "INFO"
+        elif m["severity"] == "critical":
+            sev = "CRITICAL"
+        else:
+            sev = "WARNING"
+        alerts.append({"monitor_id": m["monitor_id"], "table": m["table_name"],
+                      "severity": sev, "observed": r["observed_value"],
+                      "threshold": m["threshold"]})
+    order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
+    alerts.sort(key=lambda a: order[a["severity"]])
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
+    checks_24h = int((q(f"SELECT COUNT(*) AS n FROM {RESULTS_TABLE} WHERE executed_at >= '{cutoff}'")
+                     or [["0"]])[0][0] or 0)
+
+    runs = run_history()
+    week_cut = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+    week = [r["score"] for r in runs if r["executed_at"] >= week_cut and r["score"] is not None]
+    week_avg = round(sum(week) / len(week), 1) if week else None
+
+    fresh = {}
+    for m in deployed:
+        if m["metric"] == "freshness":
+            r = results.get(m["monitor_id"])
+            if r and r["observed_value"] is not None:
+                d = int(r["observed_value"])
+                cur = fresh.get(m["table_name"])
+                fresh[m["table_name"]] = d if cur is None else min(cur, d)
+    fresh_ok = all(v <= FRESHNESS_SLA_DAYS for v in fresh.values()) if fresh else None
+
+    return render_template("dashboard.html", overall=overall, tables=tables,
+                           per_table=per_table, alerts=alerts, checks_24h=checks_24h,
+                           week_avg=week_avg, trend=runs[-10:], fresh=fresh,
+                           fresh_ok=fresh_ok, sla_days=FRESHNESS_SLA_DAYS,
+                           latest_run_at=max((r["executed_at"] for r in results.values()), default=None))
+
+
+@app.route("/run-all", methods=["POST"])
+def run_all():
+    run_id, n = run_checks()
+    return redirect(f"/?ran={run_id}")
+
+
+@app.route("/table/<table>")
+def table_page(table):
+    ident(table)
+    monitors = fetch_monitors(table=table)
+    for m in monitors:
+        try:
+            m["sql"] = build_sql(m)
+        except Exception as exc:
+            m["sql"] = f"-- cannot build: {exc}"
+        if m["status"] == "pending":
+            m["config_json"] = json.dumps(
+                {k: m.get(k) for k in ("monitor_id", "table_name", "metric", "column_name",
+                                      "threshold", "weight", "severity", "params")}, indent=2)
+    results = latest_results()
+    columns = [r[0] for r in q(f"SELECT column_name FROM `{CATALOG}`.information_schema.columns "
+                               f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(table)}' "
+                               f"ORDER BY ordinal_position")]
+    deployed = [m for m in monitors if m["status"] == "deployed"]
+    stats = compute_scores(deployed, results)
+    return render_template("table.html", table=table, monitors=monitors,
+                           pending=[m for m in monitors if m["status"] == "pending"],
+                           results=results, columns=columns, settings=fetch_settings(),
+                           stats=stats, metrics=METRICS, severities=SEVERITIES,
+                           schedules=SCHEDULES)
+
+
+@app.route("/table/<table>/run", methods=["POST"])
+def run_table(table):
+    ident(table)
+    run_id, _n = run_checks(tables=[table])
+    return redirect(f"/table/{table}?ran={run_id}")
+
+
+@app.route("/table/<table>/schedule", methods=["POST"])
+def set_schedule(table):
+    ident(table)
+    schedule = request.form.get("schedule", "on-demand")
+    if schedule not in SCHEDULES:
+        schedule = "on-demand"
+    now = now_str()
+    q(f"MERGE INTO {SETTINGS_TABLE} t "
+      f"USING (SELECT '{esc(table)}' AS table_name, '{esc(schedule)}' AS schedule, '{now}' AS updated_at) s "
+      f"ON t.table_name = s.table_name "
+      f"WHEN MATCHED THEN UPDATE SET schedule = s.schedule, updated_at = s.updated_at "
+      f"WHEN NOT MATCHED THEN INSERT (table_name, schedule, updated_at) VALUES (s.table_name, s.schedule, s.updated_at)")
+    return redirect(f"/table/{table}?schedule={schedule}")
+
+
+@app.route("/table/<table>/add-monitor", methods=["POST"])
+def add_monitor(table):
+    ident(table)
+    try:
+        metric = request.form.get("metric", "")
+        if metric not in METRICS:
+            raise ValueError("unknown metric")
+        column = request.form.get("column", "").strip()
+        if metric in ("schema_check", "row_count"):
+            column = ""
+        elif not column:
+            raise ValueError("this metric needs a column")
+        params = {}
+        if metric == "format_validity":
+            params["regex"] = request.form.get("regex", "").strip()
+            if not params["regex"]:
+                raise ValueError("regex required")
+        elif metric == "range_validity":
+            for k in ("min", "max"):
+                v = request.form.get(k, "").strip()
+                if v:
+                    params[k] = float(v)
+        elif metric == "domain_validity":
+            params["allowed_values"] = request.form.get("allowed_values", "").strip()
+            if not params["allowed_values"]:
+                raise ValueError("allowed values required")
+        elif metric == "consistency":
+            params["value_col"] = ident(request.form.get("value_col", "").strip())
+            params["factor_cols"] = [ident(x.strip()) for x in request.form.get("factor_cols", "").split(",") if x.strip()]
+            if not params["factor_cols"]:
+                raise ValueError("factor columns required")
+            tol = request.form.get("tolerance", "").strip()
+            params["tolerance"] = float(tol) if tol else 0.0
+        elif metric == "referential_integrity":
+            params["ref_table"] = ident(request.form.get("ref_table", "").strip())
+            params["ref_column"] = ident(request.form.get("ref_column", "").strip())
+            if not params["ref_table"] or not params["ref_column"]:
+                raise ValueError("reference table and column required")
+        elif metric == "row_count":
+            for k in ("min_rows", "max_rows"):
+                v = request.form.get(k, "").strip()
+                if v:
+                    params[k] = int(float(v))
+        elif metric == "schema_check":
+            # snapshot the current schema as the expectation; drift shows on later runs
+            rows = q(f"SELECT column_name, LOWER(data_type) FROM `{CATALOG}`.information_schema.columns "
+                     f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(table)}' ORDER BY ordinal_position")
+            params["expected"] = [[r[0], (r[1] or "").split("(")[0]] for r in rows]
+        threshold = float(request.form.get("threshold", "0") or 0)
+        custom = request.form.get("custom_weight", "").strip()
+        weight = int(float(custom)) if custom else int(float(request.form.get("weight", "10")))
+        if not 1 <= weight <= 50:
+            raise ValueError("weight must be within 1-50 (D2 proposed)")
+        severity = request.form.get("severity", "high")
+        if severity not in SEVERITIES:
+            raise ValueError("bad severity")
+        monitor_id = f"{table[:2]}-{metric}-{uuid.uuid4().hex[:4]}"
+        now = now_str()
+        cols = ", ".join(MONITOR_COLS)
+        vals = (f"'{esc(monitor_id)}', '{esc(table)}', '{esc(metric)}', '{esc(column)}', "
+               f"{sqlval(threshold)}, {weight}, '{esc(severity)}', '{esc(json.dumps(params))}', "
+               f"'pending', '{now}', '{now}'")
+        q(f"INSERT INTO {MONITOR_TABLE} ({cols}) VALUES ({vals})")
+        return redirect(f"/table/{table}?added={monitor_id}")
+    except Exception as exc:
+        return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
+
+
+@app.route("/table/<table>/deploy/<monitor_id>", methods=["POST"])
+def deploy_monitor(table, monitor_id):
+    ident(table)
+    q(f"UPDATE {MONITOR_TABLE} SET status = 'deployed', updated_at = '{now_str()}' "
+      f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
+    return redirect(f"/table/{table}?deployed={monitor_id}")
+
+
+@app.route("/table/<table>/cancel/<monitor_id>", methods=["POST"])
+def cancel_monitor(table, monitor_id):
+    ident(table)
+    q(f"DELETE FROM {MONITOR_TABLE} WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
+    return redirect(f"/table/{table}?cancelled={monitor_id}")
+
+
+@app.route("/table/<table>/diagnose/<monitor_id>")
+def diagnose(table, monitor_id):
+    ident(table)
+    m = next((x for x in fetch_monitors() if x["monitor_id"] == monitor_id), None)
+    r = latest_results().get(monitor_id)
+    if not m or not r:
+        return redirect(f"/table/{table}?error=No+recorded+result+yet+for+{monitor_id}")
+    prompt = (f"Data quality check '{m['monitor_id']}' on table {CATALOG}.{SCHEMA}.{m['table_name']} "
+              f"(metric: {m['metric']}, column: {m.get('column_name') or 'table-level'}, "
+              f"threshold: {m['threshold']}, severity: {m['severity']}) observed value "
+              f"{r['observed_value']} with status {r['status']}. Evidence: {r['evidence']}. "
+              f"Acting as a data quality advisor giving advisory-only suggestions (no changes will be made), "
+              f"briefly list: 1) the most likely root causes, 2) what to verify upstream, "
+              f"3) one SQL query to investigate. Keep it under 250 words.")
+    try:
+        rows = q(f"SELECT ai_query('{AI_MODEL}', '{esc(prompt)}') AS diagnosis")
+        text = (rows[0][0] if rows and rows[0] else "Model returned no output.")
+    except Exception as exc:
+        text = f"AI diagnosis unavailable: {exc}"
+    return render_template("diagnose.html", table=table, m=m, r=r,
+                           diagnosis=text, model=AI_MODEL)
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("DATABRICKS_APP_PORT") or os.environ.get("FLASK_RUN_PORT") or 8000)
+    app.run(host="0.0.0.0", port=port, debug=False)

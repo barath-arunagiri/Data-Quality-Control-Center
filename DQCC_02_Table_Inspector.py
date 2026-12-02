@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # DQCC - Table Inspector
 # Purpose: Discover and inspect tables registered in Unity Catalog.
 # Catalog: dqcc
@@ -9,6 +13,7 @@
 # It does not modify source tables.
 
 # COMMAND ----------
+
 # 1. Initialize environment
 
 from pyspark.sql import functions as F
@@ -24,6 +29,7 @@ print(f"Catalog: {CATALOG}")
 print(f"Schema: {SCHEMA}")
 
 # COMMAND ----------
+
 # 2. Discover tables dynamically
 
 tables_df = spark.sql(f"SHOW TABLES IN `{CATALOG}`.`{SCHEMA}`")
@@ -43,6 +49,7 @@ if not table_names:
 print(f"Discovered {len(table_names)} table(s): {table_names}")
 
 # COMMAND ----------
+
 # 3. Retrieve table metadata and schema
 
 metadata_rows = []
@@ -74,6 +81,7 @@ schema_summary_df = spark.createDataFrame(
 display(schema_summary_df)
 
 # COMMAND ----------
+
 # 4. Preview records from a selected table
 
 # Change this value to inspect another discovered table.
@@ -91,6 +99,7 @@ print(f"Preview: {CATALOG}.{SCHEMA}.{selected_table}")
 display(selected_df.limit(10))
 
 # COMMAND ----------
+
 # 5. Table overview: row counts and column counts
 
 overview_rows = []
@@ -114,6 +123,7 @@ overview_df = spark.createDataFrame(
 display(overview_df)
 
 # COMMAND ----------
+
 # 6. Basic column profiling: null counts
 
 # This is an initial profile for inspection. It is not yet the configurable
@@ -152,6 +162,7 @@ profile_df = spark.createDataFrame(
 display(profile_df)
 
 # COMMAND ----------
+
 # 7. Final validation summary
 
 print("DQCC Table Inspector validation completed.")

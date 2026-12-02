@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% block content %}
+
+{% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}
+{% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
+
+<section class="kpis">
+  <div class="kpi">
+    <div class="label">Overall DQ score</div>
+    <div class="value">{% if overall.score is not none %}{{ overall.score }}%{% else %}—{% endif %}</div>
+    <div class="sub">7-day avg: {% if week_avg is not none %}{{ week_avg }}%{% else %}—{% endif %}</div>
+    <div class="sub">Formula: earned weight / total weight × 100</div>
+  </div>
+  <div class="kpi">
+    <div class="label">Tables monitored</div>
+    <div class="value">{{ tables|length }}</div>
+    <div class="sub">{{ catalog }}.{{ schema }}</div>
+  </div>
+  <div class="kpi">
+    <div class="label">Checks run (24h)</div>
+    <div class="value">{{ checks_24h }}</div>
+    <div class="sub">{{ overall.counts.values()|sum }} checks in latest run</div>
+  </div>
+  <div class="kpi">
+    <div class="label">Open alerts</div>
+    <div class="value">{{ alerts|length }}</div>
+    <div class="sub">{{ alerts|selectattr('severity','equalto','CRITICAL')|list|length }} critical · {{ alerts|selectattr('severity','equalto','WARNING')|list|length }} warning</div>
+  </div>
+  <div class="kpi">
+    <div class="label">Freshness SLA ({{ sla_days }}d)</div>
+    <div class="value {% if fresh %}{{ 'ok' if fresh_ok else 'breach' }}{% endif %}">{% if fresh %}{{ 'OK' if fresh_ok else 'BREACH' }}{% else %}—{% endif %}</div>
+    <div class="sub">{% for t, d in fresh.items() %}{{ t }}: {{ d }}d{% if not loop.last %} · {% endif %}{% endfor %}</div>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Checks — latest run ({{ latest_run_at or 'no runs yet' }})</h2>
+    <form method="post" action="/run-all">
+      <button class="primary">Run all checks</button>
+    </form>
+  </div>
+  <div class="breakdown">
+    <span class="badge pass">Pass {{ overall.counts['pass'] }}</span>
+    <span class="badge warn">Warning {{ overall.counts['warning'] }}</span>
+    <span class="badge fail">Fail {{ overall.counts['fail'] }}</span>
+    <span class="badge err">Exec error {{ overall.counts['execution_error'] }}</span>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Active alerts</h2>
+  {% if alerts %}
+  <table class="grid">
+    <thead><tr><th>Severity</th><th>State</th><th>Monitor</th><th>Table</th><th>Observed</th><th>Threshold</th><th></th></tr></thead>
+    <tbody>
+    {% for a in alerts %}
+      <tr>
+        <td><span class="badge {{ a.severity }}">{{ a.severity }}</span></td>
+        <td>Open</td>
+        <td>{{ a.monitor_id }}</td>
+        <td><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
+        <td>{{ a.observed }}</td>
+        <td>{{ a.threshold }}</td>
+        <td><a class="btn" href="/table/{{ a.table }}/diagnose/{{ a.monitor_id }}">Auto-diagnose</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="empty">No open alerts.</p>{% endif %}
+  <p class="note">POC: states Open/Acknowledged/Investigating/Resolved — this build derives Open alerts from failed checks; other states and notifications are a documented deferral (FR-13).</p>
+</section>
+
+<section class="panel">
+  <h2>Monitored objects</h2>
+  <div class="tree">
+    <div class="tree-node">📁 {{ catalog }}</div>
+    <div class="tree-node indent">📁 {{ schema }} (domain)</div>
+    {% for t in tables %}
+    <div class="tree-row">
+      <span>🗄 {{ t }}</span>
+      <span>score {% if per_table[t].score is not none %}{{ per_table[t].score }}%{% else %}—{% endif %}</span>
+      <span>{{ per_table[t].counts['fail'] }} failed checks</span>
+      <span>{% if t in fresh %}{{ fresh[t] }}d old{% else %}freshness n/a{% endif %}</span>
+      <a class="btn" href="/table/{{ t }}">Inspect →</a>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Score trend — run history (FR-11)</h2>
+  {% if trend %}
+  <table class="grid">
+    <thead><tr><th>Run</th><th>Executed at (UTC)</th><th>Overall score</th></tr></thead>
+    <tbody>{% for r in trend %}<tr><td>{{ r.run_id }}</td><td>{{ r.executed_at }}</td><td>{% if r.score is not none %}{{ r.score }}%{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p class="empty">No runs recorded yet — use “Run all checks”.</p>{% endif %}
+</section>
+
+{% endblock %}
