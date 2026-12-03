@@ -1,0 +1,100 @@
+# DQCC — User Roles and Responsibilities
+
+Defines who interacts with the Data Quality Control Center (DQCC), what each role may do, and where accountability sits. This document reflects the implemented application: the two-persona model from the URS/wireframe, the FR-16 approval gate, and the FR-15 advisory-only AI diagnosis.
+
+---
+
+## 1. Roles overview
+
+| Role | Who | Persona surface | Can execute |
+| --- | --- | --- | --- |
+| **Data Steward / Business Analyst** | Domain owners of `customers`, `products`, `sales` | Business persona (dashboard, table inspector) | View scores & alerts · Run all checks · Propose monitors (pending) · View generated SQL · Request AI diagnosis |
+| **Data Quality Engineer** | DQ platform team | Engineering persona (same UI, gate authority) | Everything above · Deploy / cancel pending monitors · Manage schedules · Own catalogue & scoring scheme |
+| **Platform Administrator** | Workspace admin | Not in-app | App deployment (Git), UC grants to the app service principal, warehouse management |
+| **DQCC Application (service principal)** | `dqcc-app` automation identity | N/A (executes, no decisions) | Execute monitor SQL on the warehouse · Read/write config & results tables · Call `ai_query` for diagnosis |
+
+Separation of duties: the steward role can **propose** changes to what is measured; only the engineer role can **commit** them (FR-16 gate). One person may hold both roles in the POC, but the workflow keeps the two steps distinct.
+
+---
+
+## 2. Responsibilities by activity
+
+### 2.1 Daily monitoring (both personas)
+
+| Activity | Responsibility | FR |
+| --- | --- | --- |
+| Review dashboard KPIs (overall/table scores, 7-day trend, checks 24h) | Data Steward — read and interpret | FR-01/02 |
+| Triage the active-alerts feed in severity order (critical → low) | Data Steward | FR-07/08 |
+| Run on-demand checks for a table before/after data drops | Data Steward (engineer on incidents) | FR-09 |
+| Inspect per-monitor results, observed values, evidence | Data Steward | FR-10 |
+| Review run history & score trend for regressions | Both | FR-11 |
+
+### 2.2 Monitor lifecycle (separated by the FR-16 gate)
+
+| Step | Role | Rules |
+| --- | --- | --- |
+| Propose a monitor via the no-code form (metric, column, threshold, weight, severity) | Data Steward | Saved as **pending**; never executes or scores; weight 1–50 (presets 5/10/20); FR-04/05/06 |
+| Review pending config — validate metric choice, threshold semantics, weight fairness | Data Quality Engineer | Use **Copy JSON** to export the definition for review/ticket/PR |
+| **Deploy** (explicit confirmation) or **Cancel** | Data Quality Engineer only | Deploy flips `pending → deployed`; monitor starts executing and contributing weight on the next run |
+| Own the deployed catalogue: thresholds, weights, severity assignments, seed set of 21 monitors | Data Quality Engineer | Changes follow the same pending → deploy path |
+
+Rationale: a monitor directly changes official DQ scores and opens/closes alerts. Gatekeeping keeps the score trustworthy and creates an audit trail of who committed each definition.
+
+### 2.3 Scheduling (FR-12, POC scope)
+
+| Activity | Role | Rules |
+| --- | --- | --- |
+| Select per-table schedule (on-demand / daily / weekly) | Data Quality Engineer | Stored in `dqcc.dqcc_config.table_settings` |
+| Wire an actual scheduler | Out of POC scope | Documented deferral: runs are on-demand; stored schedule is configuration only |
+
+### 2.4 AI diagnosis (FR-15)
+
+| Activity | Role | Rules |
+| --- | --- | --- |
+| Trigger **Auto-diagnose** on a failed check | Data Steward or Engineer | Sends monitor definition + observed value + evidence to the LLM (`ai_query`, foundation model) |
+| Interpret the returned root-cause hypothesis | Reader | Output is labelled **ADVISORY ONLY** — it never modifies monitors, scores, or data |
+| Decide and execute remediation | Data Quality Engineer | Decisions stay with humans; AI output is a lead, not an action |
+
+### 2.5 Transparency & audit (FR-19, FR-20)
+
+| Activity | Role | Rules |
+| --- | --- | --- |
+| Inspect read-only generated SQL per monitor | Any app user | FR-20: the exact executable SQL is shown; nothing hidden |
+| Read run history in `dqcc.dqcc_results.monitor_results` | Any app user | Every run persisted with observed value, status, evidence, executed_at, run_id |
+| Change source data or monitor logic directly | **Nobody via the app** | The app is strictly read-only against `retail_raw`; engine logic changes go through the Git repo (review + deploy) |
+
+---
+
+## 3. Access model (implemented)
+
+| Subject | Grants | Purpose |
+| --- | --- | --- |
+| App service principal (`app-ih4nfh dqcc-app`) | `USE CATALOG` on `dqcc`; `USE SCHEMA, SELECT` on `dqcc.retail_raw`; `USE SCHEMA, SELECT, MODIFY` on `dqcc.dqcc_config` and `dqcc.dqcc_results` | Execute monitor SQL, persist config/results; no write access to monitored data |
+| App users | Workspace app access (browser auth) | UI only; SQL executes as the app service principal, not the viewer |
+| Engineer person | UC ownership/admin on `dqcc` | Grant management, catalogue governance |
+
+---
+
+## 4. RACI summary
+
+| Activity | Data Steward | DQ Engineer | Platform Admin |
+| --- | --- | --- | --- |
+| View scores / alerts / history | R | A | I |
+| Run all checks | R | A | — |
+| Propose monitor | R | A | — |
+| Deploy / cancel monitor | C | **R/A** | — |
+| Set thresholds, weights, severities | C | **R/A** | — |
+| Schedule configuration | I | **R/A** | — |
+| AI diagnosis interpretation | R | A | — |
+| App deploy / grants / warehouse | — | C | **R/A** |
+
+R = Responsible · A = Accountable · C = Consulted · I = Informed
+
+---
+
+## 5. Escalation & incident path
+
+1. **Critical/high alert fires** (e.g. duplicate primary keys, orphaned foreign keys) → Data Steward triages same day, runs Auto-diagnose, engages DQ Engineer
+2. **Score drops > 5 points run-over-run** → weekly review escalates to catalogue review (thresholds may be mis-tuned vs data drift)
+3. **Execution errors** (monitors crash, e.g. permissions/schema changes) → DQ Engineer + Platform Admin; FR-19 requires these surfaced, never silently dropped
+4. **Suspected false positive/negative** → raise against the catalogue (DQCC_03); fix follows the pending → deploy gate so the change is reviewed
