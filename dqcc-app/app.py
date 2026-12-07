@@ -512,7 +512,7 @@ def login():
     catalogs = dqcc_catalogs()
     error = None
     if request.method == "POST":
-        chosen = request.form.get("role", "")
+        chosen = request.form.get("role", "") or granted or ""
         catalog = request.form.get("catalog", CATALOG).strip()
         spec = ROLES.get(chosen)
         if not spec:

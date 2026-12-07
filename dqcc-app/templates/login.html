@@ -12,7 +12,9 @@
       </div>
     </div>
     {% if granted %}
-    <div class="grant-note">Access on file: <strong>{{ granted }}</strong> — you may sign in as this role or any lower one.</div>
+    <div class="grant-note">Access on file: <strong>{{ granted }}</strong> — continue straight in with your granted role.</div>
+    {% else %}
+    <div class="grant-note">No access grant on file. Choose a self-select role below; DQ Engineer and Platform Admin are granted by a Platform Admin.</div>
     {% endif %}
     <div class="catalog-select">
       <label>DQCC catalog (environment)
@@ -23,25 +25,28 @@
       <span class="note">The catalog monitored in this session — shown in the app header.</span>
     </div>
     {% if error %}<div class="banner error">{{ error }}</div>{% endif %}
+    {% if granted %}
     <form method="post" class="role-form">
-      {% for name, spec in roles.items() %}
+      <input type="hidden" name="role" value="{{ granted }}">
+      <button class="primary">Continue as {{ granted }}</button>
+    </form>
+    {% else %}
+    <form method="post" class="role-form">
+      {% for name, spec in roles.items() if spec.self_select %}
       <label class="role-card">
-        <input type="radio" name="role" value="{{ name }}" {% if granted == name or (not granted and loop.first) %}checked{% endif %}>
+        <input type="radio" name="role" value="{{ name }}" {% if loop.first %}checked{% endif %}>
         <div class="role-body">
           <div class="role-head">
             <span class="role-name">{{ name }}</span>
-            {% if spec.self_select %}<span class="badge open">self-select</span>{% else %}<span class="badge pending">grant required</span>{% endif %}
-            {% if granted == name %}<span class="badge deployed">granted</span>{% endif %}
+            <span class="badge open">self-select</span>
           </div>
           <p class="role-summary">{{ spec.summary }}</p>
-          <ul class="role-resp">
-            {% for r in spec.resp %}<li>{{ r }}</li>{% endfor %}
-          </ul>
         </div>
       </label>
       {% endfor %}
       <button class="primary">Continue as selected role</button>
     </form>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

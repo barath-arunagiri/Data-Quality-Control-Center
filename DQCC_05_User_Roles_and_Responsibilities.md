@@ -118,7 +118,7 @@ The app now has a login page. **No passwords anywhere**: identity is the Databri
 
 ### 6.2 Granting and revoking
 
-Grants live in `dqcc.dqcc_config.app_users` (email, role, granted_by, granted_at, status). The two workspace admins are seeded as Platform Admin (`granted_by = workspace-admins-seed`). A Platform Admin grants or revokes roles from the in-app **Users** page; every grant records who made it (audit trail). A user may sign in with any role at or below their granted rank; selecting a higher role without a grant is refused with a message to request access from a Platform Admin.
+Grants live in `dqcc.dqcc_config.app_users` (email, role, granted_by, granted_at, status). The two workspace admins are seeded as Platform Admin (`granted_by = workspace-admins-seed`). A Platform Admin grants or revokes roles from the in-app **Users** page; every grant records who made it (audit trail). At sign-in, the granted role is offered directly — a single "Continue as <role>" button, no role cards. Users without a grant see only the two self-select roles (Business User, Data Steward) plus a note that DQ Engineer and Platform Admin are granted by a Platform Admin; selecting a gated role without a grant is refused server-side.
 
 ### 6.3 Enforcement
 
@@ -126,7 +126,7 @@ Every route is gated by rank: view routes 1+, run/propose/diagnose 2+ (steward),
 
 ### 6.4 Responsibilities display
 
-The login page shows each role's summary and responsibilities (section 2 above) on its role cards, so users see exactly what a role may do before choosing it. The header shows the signed-in user and active role with a sign-out link.
+The login page shows only the roles available to the user. Self-select role cards carry a one-line summary (full responsibilities live in section 2 of this document); granted users continue straight in as their granted role with no cards at all. The header shows the signed-in user and active role with a sign-out link.
 
 ### 6.5 Catalog selection (session environment)
 
