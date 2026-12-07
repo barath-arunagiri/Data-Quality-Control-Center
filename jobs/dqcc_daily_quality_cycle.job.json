@@ -1,0 +1,49 @@
+{
+  "name": "dqcc_daily_quality_cycle",
+  "description": "DQCC daily quality cycle (exported definition, job_id 106756481389715): synthetic data generation -> table discovery -> dqcc_sdp rule execution, daily 06:00 Asia/Kolkata.",
+  "schedule": {
+    "quartz_cron_expression": "0 0 6 * * ?",
+    "timezone_id": "Asia/Kolkata",
+    "pause_status": "UNPAUSED"
+  },
+  "max_concurrent_runs": 1,
+  "email_notifications": {
+    "on_failure": [
+      "baratha@datapattern.ai",
+      "srikrithigaathiru@gmail.com"
+    ]
+  },
+  "tasks": [
+    {
+      "task_key": "synthetic_data_generation",
+      "run_if": "ALL_SUCCESS",
+      "notebook_task": {
+        "notebook_path": "/Users/srikrithigaathiru@gmail.com/Data-Quality-Control-Center/DQCC_01_Synthetic_Data_Generator",
+        "source": "WORKSPACE"
+      }
+    },
+    {
+      "task_key": "table_discovery",
+      "depends_on": [
+        { "task_key": "synthetic_data_generation" }
+      ],
+      "run_if": "ALL_SUCCESS",
+      "notebook_task": {
+        "notebook_path": "/Users/srikrithigaathiru@gmail.com/Data-Quality-Control-Center/DQCC_02_Table_Inspector",
+        "source": "WORKSPACE"
+      }
+    },
+    {
+      "task_key": "rule_execution",
+      "depends_on": [
+        { "task_key": "table_discovery" }
+      ],
+      "run_if": "ALL_SUCCESS",
+      "pipeline_task": {
+        "pipeline_id": "6a991bce-7e6c-44aa-b372-2bef0438d263"
+      }
+    }
+  ],
+  "format": "MULTI_TASK",
+  "queue": { "enabled": true }
+}
