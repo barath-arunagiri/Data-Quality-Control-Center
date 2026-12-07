@@ -4,7 +4,7 @@
 <h1 class="table-title">{{ table }} <a class="back" href="/">← Dashboard</a></h1>
 
 {% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} completed — results below.</div>{% endif %}
-{% if request.args.get('added') %}<div class="banner ok">Monitor {{ request.args.get('added') }} added as PENDING — review below, then Deploy (FR-16).</div>{% endif %}
+{% if request.args.get('added') %}<div class="banner ok">Monitor {{ request.args.get('added') }} added as PENDING — review below, then Deploy.</div>{% endif %}
 {% if request.args.get('deployed') %}<div class="banner ok">Monitor {{ request.args.get('deployed') }} deployed — it is scored from the next run.</div>{% endif %}
 {% if request.args.get('cancelled') %}<div class="banner ok">Pending monitor {{ request.args.get('cancelled') }} cancelled and deleted.</div>{% endif %}
 {% if request.args.get('schedule') %}<div class="banner ok">Schedule saved: {{ request.args.get('schedule') }} (POC: stored, not yet wired to a scheduler).</div>{% endif %}
@@ -41,7 +41,7 @@
     </tbody>
   </table>
   <details class="sqlbox">
-    <summary>Read-only: generated SQL for each monitor (FR-20)</summary>
+    <summary>Read-only: generated SQL for each monitor</summary>
     {% for m in monitors %}
       <div class="sqlitem"><strong>{{ m.monitor_id }}</strong><pre>{{ m.sql }}</pre></div>
     {% endfor %}
@@ -53,12 +53,12 @@
       </select>
     </label>
     <button>Save</button>
-    <span class="note">POC: runs are on-demand; the schedule is stored (FR-12) but no scheduler is wired.</span>
+    <span class="note">POC: runs are on-demand; the schedule is stored but no scheduler is wired.</span>
   </form>
 </section>
 
 <section class="panel">
-  <h2>Add monitor — no-code (FR-04/05/06)</h2>
+  <h2>Add monitor — no-code</h2>
   <form method="post" action="/table/{{ table }}/add-monitor" class="addform">
     <label>Metric
       <select name="metric" id="metric">
@@ -95,12 +95,12 @@
     <div class="param-field" data-for="row_count"><label>Min rows <input name="min_rows" type="number"></label> <label>Max rows <input name="max_rows" type="number"></label></div>
 
     <button class="primary">Add as pending</button>
-    <span class="note">New monitors are PENDING until an engineer explicitly deploys them (FR-16).</span>
+    <span class="note">New monitors are PENDING until an engineer explicitly deploys them.</span>
   </form>
 </section>
 
 <section class="panel">
-  <h2>Engineering — pending deployment (FR-16 approval gate)</h2>
+  <h2>Engineering — pending deployment (approval gate)</h2>
   {% if pending %}
   {% for m in pending %}
   <div class="pending-card">
