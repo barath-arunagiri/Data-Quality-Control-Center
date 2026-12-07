@@ -40,5 +40,21 @@
     <button class="primary">Grant role</button>
   </form>
   <p class="note">Business User and Data Steward are self-select at login; DQ Engineer and Platform Admin require a grant made here.</p>
+  <h2 class="table-title">Role reference</h2>
+  <span class="note">Exactly what each role may do (DQCC_05 section 2) — review before granting.</span>
+  <div class="role-ref-grid">
+    {% for name, spec in roles.items() %}
+    <div class="role-ref-card">
+      <div class="role-head">
+        <span class="role-name">{{ name }}</span>
+        <span class="badge {{ 'deployed' if not spec.self_select else 'pending' }}">{{ 'grant required' if not spec.self_select else 'self-select' }}</span>
+      </div>
+      <p class="role-summary">{{ spec.summary }}</p>
+      <ul class="role-resp">
+        {% for r in spec.resp %}<li>{{ r }}</li>{% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+  </div>
 </div>
 {% endblock %}

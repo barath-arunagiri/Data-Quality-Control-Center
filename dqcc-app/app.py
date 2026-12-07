@@ -545,7 +545,7 @@ def users_page():
              f"ORDER BY role, email")
     users = [{"email": r[0], "role": r[1], "granted_by": r[2],
               "granted_at": r[3], "status": r[4]} for r in rows]
-    return render_template("users.html", users=users, roles=list(ROLES))
+    return render_template("users.html", users=users, roles=ROLES)
 
 
 @app.route("/users/grant", methods=["POST"])
