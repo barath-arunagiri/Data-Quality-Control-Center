@@ -34,12 +34,46 @@ Separation of duties: the steward role can **propose** changes to what is measur
 
 | Step | Role | Rules |
 | --- | --- | --- |
-| Propose a monitor via the no-code form (metric, column, threshold, weight, severity) | Data Steward | Saved as **pending**; never executes or scores; weight 1–50 (presets 5/10/20); FR-04/05/06 |
-| Review pending config — validate metric choice, threshold semantics, weight fairness | Data Quality Engineer | Use **Copy JSON** to export the definition for review/ticket/PR |
+| Propose a monitor via the no-code form — pick one of the **19 active metrics** from the catalogue (`dqcc.dqcc_config.metric_functions`, see section 2.2.1), choose the target column where the metric requires one, and supply that metric's parameters plus threshold, weight, severity | Data Steward | Saved as **pending**; never executes or scores; weight 1–50 (presets 5/10/20); threshold semantics follow the metric's `pass_condition` (e.g. null_percent = maximum % allowed, duplicate_count = maximum duplicate rows allowed); FR-04/05/06 |
+| Review pending config — validate the metric choice, its **metric-specific parameters** (regex, allowed values, ref table/column, min/max, tolerance, expected schema), threshold semantics, weight fairness | Data Quality Engineer | Use **Copy JSON** to export the definition for review/ticket/PR |
 | **Deploy** (explicit confirmation) or **Cancel** | Data Quality Engineer only | Deploy flips `pending → deployed`; monitor starts executing and contributing weight on the next run |
-| Own the deployed catalogue: thresholds, weights, severity assignments, seed set of 21 monitors | Data Quality Engineer | Changes follow the same pending → deploy path |
+| Own the deployed catalogue and the metric dictionary (`dqcc.dqcc_config.metric_functions`): thresholds, weights, severity assignments, seed set of 21 monitors across customers/products/sales | Data Quality Engineer | Changes follow the same pending → deploy path; adding a brand-new metric type is a Git code change (app + notebook engine + pipeline + catalogue row), never an in-app action |
 
 Rationale: a monitor directly changes official DQ scores and opens/closes alerts. Gatekeeping keeps the score trustworthy and creates an audit trail of who committed each definition.
+
+### 2.2.1 The metric catalogue and role boundaries (aligned with `metric_functions`)
+
+The app proposes/deploys monitors **only from the metric dictionary** `dqcc.dqcc_config.metric_functions` — 19 active metrics (engine v1.1; DQCC_03 section 2a defines each one). Roles interact with the catalogue like this:
+
+| Step | Who | What it means |
+| --- | --- | --- |
+| See what a metric computes | any app user | Table pages and the read-only generated SQL (FR-20) show every deployed metric's exact logic |
+| Propose (choose metric + fill parameters) | Data Steward | The no-code form only offers catalogue metrics and enforces the parameters each one declares |
+| Validate semantics | DQ Engineer | Checks parameter correctness — regex compiles, ref table/column exist, min/max and tolerance are sane, expected schema matches reality |
+| Add a new metric type | DQ Engineer, via Git | Code change across app, notebook engine, scheduled pipeline **plus** a catalogue row — reviewed and deployed like any repo change |
+
+The 19 active metrics by category, with the parameters a steward fills in and our typical use on `customers` / `products` / `sales`:
+
+| Category | Metric | Required parameters | Typical DQCC use |
+| --- | --- | --- | --- |
+| Completeness | `null_percent`, `null_count`, `blank_count` | column | `customers.email` null %; blank `full_name` |
+| Uniqueness | `duplicate_count`, `duplicate_percent`, `uniqueness`, `distinct_count` | key_column | `customers.customer_id`, `products.product_id` keys |
+| Validity | `format_validity` | column + regex | email / phone formats |
+| Validity | `range_validity` | column (min, max optional) | `price` ≥ 0, `quantity` bounds |
+| Validity | `domain_validity` | column + allowed_values | `customer_status`, `product_status`, `payment_method` codes |
+| Validity | `negative_count` | numeric column | negative prices / quantities |
+| Referential | `referential_integrity` | column + ref_table, ref_column | `sales.customer_id` → `customers`, `sales.product_id` → `products` |
+| Consistency | `consistency` | value_col + factor_cols (tolerance optional) | `sales.total_amount` = `quantity` × `unit_price` |
+| Freshness | `freshness`, `freshness_delay`, `last_updated_time` | timestamp / ingestion column | `updated_at` within max age |
+| Volume | `row_count`, `row_count_deviation` | min_rows/max_rows or expected_rows | customers ≈ 1,000 rows; sales ≈ 5,000 |
+| Schema | `schema_check` | expected `[[name, type_family]]` | column contract for each raw table |
+
+How thresholds read per metric (the steward sets them, the engineer validates):
+
+- Most metrics are **lower-is-better**: observed ≤ threshold passes, ≤ 2× threshold warns, above fails (null %, duplicates, invalid values, orphan count, row deviations).
+- `distinct_count` is **higher-is-better**: observed ≥ threshold passes, ≥ 50% of it warns, below fails.
+- `row_count` passes when rows sit inside the optional `min_rows`/`max_rows` band (no warning band).
+- Table-level metrics (`freshness`, `row_count`, `row_count_deviation`, `schema_check`) take no column; all column metrics require one — the form enforces this.
 
 ### 2.3 Scheduling (FR-12, POC scope)
 

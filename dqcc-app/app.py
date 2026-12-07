@@ -75,6 +75,7 @@ ROLES = {
 METRICS = {
     "null_percent": "share of NULL values in a column (%)",
     "duplicate_count": "repeated values of a key column",
+    "uniqueness": "repeated values of a key column (alias of duplicate_count)",
     "format_validity": "values matching a regex",
     "range_validity": "numeric min/max bounds",
     "domain_validity": "values from an allowed list",
@@ -279,7 +280,7 @@ def build_sql(m):
     if metric == "null_percent":
         c = ident(col)
         return f"SELECT SUM(CASE WHEN {c} IS NULL THEN 1 ELSE 0 END) AS nulls, COUNT(*) AS total FROM {t}"
-    if metric == "duplicate_count":
+    if metric in ("duplicate_count", "uniqueness"):
         c = ident(col)
         return f"SELECT COUNT(*) AS total, COUNT({c}) AS non_null, COUNT(DISTINCT {c}) AS distinct_keys FROM {t}"
     if metric == "format_validity":
@@ -369,7 +370,7 @@ def execute_metric(m):
         nulls, total = int(row[0] or 0), int(row[1] or 0)
         pct = nulls / total * 100.0 if total else 0.0
         return pct, {"null_count": nulls, "total_rows": total}, sql
-    if metric == "duplicate_count":
+    if metric in ("duplicate_count", "uniqueness"):
         total, non_null, distinct = int(row[0] or 0), int(row[1] or 0), int(row[2] or 0)
         groups = distinct + (1 if non_null < total else 0)  # NULL counts as one distinct group (engine parity)
         return float(total - groups), {"total_rows": total, "distinct_keys": groups}, sql
