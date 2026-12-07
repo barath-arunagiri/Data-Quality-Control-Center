@@ -138,8 +138,42 @@ def now_str():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def cur_catalog():
+    """Active DQCC catalog chosen at login; falls back to the app default (DQCC_CATALOG)."""
+    cat = session.get("catalog")
+    if cat and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(cat)):
+        return str(cat)
+    return CATALOG
+
+
+_DQCC_CATALOGS_CACHE = {"at": 0.0, "cats": None}
+
+
+def dqcc_catalogs():
+    """Catalogs visible to the app that contain a DQCC deployment (dqcc_config schema), cached 10 min."""
+    now = time.time()
+    if _DQCC_CATALOGS_CACHE["cats"] and now - _DQCC_CATALOGS_CACHE["at"] < 600:
+        return _DQCC_CATALOGS_CACHE["cats"]
+    cats = []
+    try:
+        for row in q("SHOW CATALOGS"):
+            name = str(row[0])
+            if name == "system" or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                continue
+            try:
+                if q(f"SELECT 1 FROM `{name}`.information_schema.schemata "
+                     f"WHERE schema_name = 'dqcc_config' LIMIT 1"):
+                    cats.append(name)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    _DQCC_CATALOGS_CACHE.update({"at": now, "cats": cats or [CATALOG]})
+    return _DQCC_CATALOGS_CACHE["cats"]
+
+
 def fq(table):
-    return f"`{CATALOG}`.`{SCHEMA}`.`{ident(table)}`"
+    return f"`{cur_catalog()}`.`{SCHEMA}`.`{ident(table)}`"
 
 
 def sqlval(v):
@@ -156,7 +190,7 @@ def sqlval(v):
 
 
 def fetch_monitors(status=None, table=None):
-    sql = f"SELECT {', '.join(MONITOR_COLS)} FROM {MONITOR_TABLE}"
+    sql = f"SELECT {', '.join(MONITOR_COLS)} FROM {cur_catalog()}.dqcc_config.monitors"
     conds = []
     if status:
         conds.append(f"status = '{esc(status)}'")
@@ -179,14 +213,15 @@ def fetch_monitors(status=None, table=None):
 
 
 def fetch_settings():
-    return {r[0]: r[1] for r in q(f"SELECT table_name, schedule FROM {SETTINGS_TABLE}")}
+    return {r[0]: r[1] for r in q(f"SELECT table_name, schedule FROM {cur_catalog()}.dqcc_config.table_settings")}
 
 
 def latest_results():
     """monitor_id -> latest result row (by executed_at)."""
     cols = ", ".join(f"r.{c}" for c in RESULT_COLS)
-    sql = (f"SELECT {cols} FROM {RESULTS_TABLE} r "
-           f"JOIN (SELECT monitor_id, MAX(executed_at) AS mx FROM {RESULTS_TABLE} "
+    rt = f"{cur_catalog()}.dqcc_results.monitor_results"
+    sql = (f"SELECT {cols} FROM {rt} r "
+           f"JOIN (SELECT monitor_id, MAX(executed_at) AS mx FROM {rt} "
            f"GROUP BY monitor_id) x ON r.monitor_id = x.monitor_id AND r.executed_at = x.mx")
     out = {}
     for row in q(sql):
@@ -219,7 +254,7 @@ def run_history():
     """Per-run overall scores, oldest first (FR-11 run history)."""
     by_run = {}
     for run_id, mid, status, weight, executed_at in q(
-            f"SELECT run_id, monitor_id, status, weight, executed_at FROM {RESULTS_TABLE}"):
+            f"SELECT run_id, monitor_id, status, weight, executed_at FROM {cur_catalog()}.dqcc_results.monitor_results"):
         v = by_run.setdefault(run_id, {"executed_at": executed_at, "total": 0, "earned": 0.0})
         if status != "execution_error":
             v["total"] += int(weight or 0)
@@ -239,7 +274,7 @@ def build_sql(m):
     p = m.get("params") or {}
     t = fq(m["table_name"])
     if metric == "schema_check":
-        return (f"SELECT column_name, LOWER(data_type) AS data_type FROM `{CATALOG}`.information_schema.columns "
+        return (f"SELECT column_name, LOWER(data_type) AS data_type FROM `{cur_catalog()}`.information_schema.columns "
                 f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(m['table_name'])}'")
     if metric == "null_percent":
         c = ident(col)
@@ -421,7 +456,7 @@ def run_checks(tables=None):
 
 @app.context_processor
 def inject_globals():
-    return {"catalog": CATALOG, "schema": SCHEMA, "klasses": STATUS_CLASSES,
+    return {"catalog": cur_catalog(), "schema": SCHEMA, "klasses": STATUS_CLASSES,
             "current_user": session.get("user"), "current_role": session.get("role"),
             "is_admin": role_rank(session.get("role")) >= 4}
 
@@ -474,21 +509,27 @@ def forbidden(_e):
 def login():
     email, username = current_identity()
     granted = fetch_granted_role(email)
+    catalogs = dqcc_catalogs()
     error = None
     if request.method == "POST":
         chosen = request.form.get("role", "")
+        catalog = request.form.get("catalog", CATALOG).strip()
         spec = ROLES.get(chosen)
         if not spec:
             error = "Unknown role."
+        elif catalog not in catalogs:
+            error = f"Catalog '{catalog}' has no DQCC deployment."
         elif not spec["self_select"] and role_rank(granted) < spec["rank"]:
             error = (f"'{chosen}' requires an access grant — request it from a Platform Admin "
                      f"(admins manage grants under Users).")
         else:
             session["user"] = email
             session["role"] = chosen
+            session["catalog"] = catalog
             return redirect("/")
     return render_template("login.html", email=email, username=username,
-                           granted=granted, roles=ROLES, error=error)
+                           granted=granted, roles=ROLES, error=error,
+                           catalogs=catalogs, default_catalog=CATALOG)
 
 
 @app.route("/logout")
@@ -557,7 +598,7 @@ def dashboard():
     alerts.sort(key=lambda a: order[a["severity"]])
 
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
-    checks_24h = int((q(f"SELECT COUNT(*) AS n FROM {RESULTS_TABLE} WHERE executed_at >= '{cutoff}'")
+    checks_24h = int((q(f"SELECT COUNT(*) AS n FROM {cur_catalog()}.dqcc_results.monitor_results WHERE executed_at >= '{cutoff}'")
                      or [["0"]])[0][0] or 0)
 
     runs = run_history()
@@ -603,7 +644,7 @@ def table_page(table):
                 {k: m.get(k) for k in ("monitor_id", "table_name", "metric", "column_name",
                                       "threshold", "weight", "severity", "params")}, indent=2)
     results = latest_results()
-    columns = [r[0] for r in q(f"SELECT column_name FROM `{CATALOG}`.information_schema.columns "
+    columns = [r[0] for r in q(f"SELECT column_name FROM `{cur_catalog()}`.information_schema.columns "
                                f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(table)}' "
                                f"ORDER BY ordinal_position")]
     deployed = [m for m in monitors if m["status"] == "deployed"]
@@ -692,7 +733,7 @@ def add_monitor(table):
             params["expected_rows"] = int(float(ev))
         elif metric == "schema_check":
             # snapshot the current schema as the expectation; drift shows on later runs
-            rows = q(f"SELECT column_name, LOWER(data_type) FROM `{CATALOG}`.information_schema.columns "
+            rows = q(f"SELECT column_name, LOWER(data_type) FROM `{cur_catalog()}`.information_schema.columns "
                      f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(table)}' ORDER BY ordinal_position")
             params["expected"] = [[r[0], (r[1] or "").split("(")[0]] for r in rows]
         threshold = float(request.form.get("threshold", "0") or 0)
@@ -709,7 +750,7 @@ def add_monitor(table):
         vals = (f"'{esc(monitor_id)}', '{esc(table)}', '{esc(metric)}', '{esc(column)}', "
                f"{sqlval(threshold)}, {weight}, '{esc(severity)}', '{esc(json.dumps(params))}', "
                f"'pending', '{now}', '{now}'")
-        q(f"INSERT INTO {MONITOR_TABLE} ({cols}) VALUES ({vals})")
+        q(f"INSERT INTO {cur_catalog()}.dqcc_config.monitors ({cols}) VALUES ({vals})")
         return redirect(f"/table/{table}?added={monitor_id}")
     except Exception as exc:
         return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
@@ -719,7 +760,7 @@ def add_monitor(table):
 def deploy_monitor(table, monitor_id):
     require_rank(3)  # FR-16 gate: DQ Engineer+ only
     ident(table)
-    q(f"UPDATE {MONITOR_TABLE} SET status = 'deployed', updated_at = '{now_str()}' "
+    q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET status = 'deployed', updated_at = '{now_str()}' "
       f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
     return redirect(f"/table/{table}?deployed={monitor_id}")
 
@@ -728,7 +769,7 @@ def deploy_monitor(table, monitor_id):
 def cancel_monitor(table, monitor_id):
     require_rank(3)  # FR-16 gate: DQ Engineer+ only
     ident(table)
-    q(f"DELETE FROM {MONITOR_TABLE} WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
+    q(f"DELETE FROM {cur_catalog()}.dqcc_config.monitors WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
     return redirect(f"/table/{table}?cancelled={monitor_id}")
 
 

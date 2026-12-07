@@ -127,3 +127,7 @@ Every route is gated by rank: view routes 1+, run/propose/diagnose 2+ (steward),
 ### 6.4 Responsibilities display
 
 The login page shows each role's summary and responsibilities (section 2 above) on its role cards, so users see exactly what a role may do before choosing it. The header shows the signed-in user and active role with a sign-out link.
+
+### 6.5 Catalog selection (session environment)
+
+The login page also carries a **DQCC catalog selector**: it lists every catalog visible to the app that contains a DQCC deployment (a `dqcc_config` schema — discovered via `SHOW CATALOGS`, cached 10 minutes), defaulting to the app's configured `DQCC_CATALOG`. The chosen catalog is stored in the session and binds everything the user sees: monitors config, results, generated SQL targets, the table inspector's schema lookups, and the header environment label. Sign out resets to the default. Selecting a catalog without a DQCC deployment is refused at login. Role grants (`app_users`) remain app-level (default catalog) so a user keeps their granted rank in every environment.

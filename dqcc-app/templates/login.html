@@ -14,6 +14,14 @@
     {% if granted %}
     <div class="grant-note">Access on file: <strong>{{ granted }}</strong> — you may sign in as this role or any lower one.</div>
     {% endif %}
+    <div class="catalog-select">
+      <label>DQCC catalog (environment)
+        <select name="catalog">
+          {% for c in catalogs %}<option value="{{ c }}" {% if c == default_catalog %}selected{% endif %}>{{ c }}</option>{% endfor %}
+        </select>
+      </label>
+      <span class="note">The catalog monitored in this session — shown in the app header.</span>
+    </div>
     {% if error %}<div class="banner error">{{ error }}</div>{% endif %}
     <form method="post" class="role-form">
       {% for name, spec in roles.items() %}
