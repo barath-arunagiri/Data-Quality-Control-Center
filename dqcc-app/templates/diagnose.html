@@ -4,7 +4,7 @@
   <h2>AI-assisted diagnosis — ADVISORY ONLY</h2>
   <div class="ctx">
     <p><strong>Monitor:</strong> {{ m.monitor_id }} · {{ m.metric }}{% if m.column_name %} on {{ m.column_name }}{% endif %} · table {{ m.table_name }}</p>
-    <p><strong>Result:</strong> observed {{ r.observed_value }} vs threshold {{ m.threshold }} → <span class="badge {{ klasses[r.status] }}">{{ r.status }}</span></p>
+    <p><strong>Result:</strong> observed {% if r.observed_value is not none %}{{ '%g'|format(r.observed_value) }}{% else %}—{% endif %} vs threshold {{ m.threshold }} → <span class="badge {{ klasses[r.status] }}">{{ r.status }}</span></p>
     <p><strong>Evidence:</strong> <code>{{ r.evidence }}</code></p>
   </div>
   <pre class="diagnosis">{{ diagnosis }}</pre>

@@ -60,7 +60,7 @@
         <td>Open</td>
         <td>{{ a.monitor_id }}</td>
         <td><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
-        <td>{{ a.observed }}</td>
+        <td>{% if a.observed is not none %}{{ '%g'|format(a.observed) }}{% else %}—{% endif %}</td>
         <td>{{ a.threshold }}</td>
         <td><a class="btn" href="/table/{{ a.table }}/diagnose/{{ a.monitor_id }}">Auto-diagnose</a></td>
       </tr>
