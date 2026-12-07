@@ -773,6 +773,26 @@ def cancel_monitor(table, monitor_id):
     return redirect(f"/table/{table}?cancelled={monitor_id}")
 
 
+def _diag_bullets(s):
+    out = []
+    for line in re.split(r"\n+", s or ""):
+        line = line.strip().lstrip("-").strip()
+        if line:
+            out.append(line)
+    return out
+
+
+def parse_diagnosis(text):
+    """Split the model reply into PLAIN/WHY/NEXT/TECH sections; {} if not structured."""
+    d = {}
+    for key in ("PLAIN", "WHY", "NEXT", "TECH"):
+        m = re.search(rf"(?ims)^\s*{key}\s*:\s*(.*?)(?=^\s*(?:PLAIN|WHY|NEXT|TECH)\s*:|\Z)", text or "")
+        if m and m.group(1).strip():
+            val = m.group(1).strip()
+            d[key] = _diag_bullets(val) if key in ("WHY", "NEXT") else val
+    return d
+
+
 @app.route("/table/<table>/diagnose/<monitor_id>")
 def diagnose(table, monitor_id):
     require_rank(2)  # DQCC_05: steward or engineer may trigger advisory diagnosis
@@ -781,20 +801,29 @@ def diagnose(table, monitor_id):
     r = latest_results().get(monitor_id)
     if not m or not r:
         return redirect(f"/table/{table}?error=No+recorded+result+yet+for+{monitor_id}")
-    prompt = (f"Data quality check '{m['monitor_id']}' on table {CATALOG}.{SCHEMA}.{m['table_name']} "
-              f"(metric: {m['metric']}, column: {m.get('column_name') or 'table-level'}, "
-              f"threshold: {m['threshold']}, severity: {m['severity']}) observed value "
-              f"{r['observed_value']} with status {r['status']}. Evidence: {r['evidence']}. "
-              f"Acting as a data quality advisor giving advisory-only suggestions (no changes will be made), "
-              f"briefly list: 1) the most likely root causes, 2) what to verify upstream, "
-              f"3) one SQL query to investigate. Keep it under 250 words.")
+    metric_desc = METRICS.get(m["metric"], "")
+    prompt = (
+        f"Data quality check '{m['monitor_id']}' on table {CATALOG}.{SCHEMA}.{m['table_name']} "
+        f"(metric: {m['metric']} - {metric_desc}, column: {m.get('column_name') or 'table-level'}, "
+        f"threshold: {m['threshold']}, severity: {m['severity']}) observed value "
+        f"{r['observed_value']} with status {r['status']}. Evidence: {r['evidence']}. "
+        "You are a data quality advisor. Respond in EXACTLY this format with these four section "
+        "labels and no other headings (total under 250 words):\n"
+        "PLAIN: two or three sentences in plain, non-technical language explaining what this check "
+        "measures and what went wrong, written for a business user who has never used SQL.\n"
+        "WHY: 2-3 likely root causes, each on its own line starting with '- ', in plain language.\n"
+        "NEXT: 2-3 concrete next steps, each on its own line starting with '- ', saying what the "
+        "data team should check or do (avoid jargon where possible).\n"
+        "TECH: brief technical notes for data engineers, ending with one SQL query to investigate."
+    )
     try:
         rows = q(f"SELECT ai_query('{AI_MODEL}', '{esc(prompt)}') AS diagnosis")
         text = (rows[0][0] if rows and rows[0] else "Model returned no output.")
     except Exception as exc:
         text = f"AI diagnosis unavailable: {exc}"
     return render_template("diagnose.html", table=table, m=m, r=r,
-                           diagnosis=text, model=AI_MODEL)
+                           diagnosis=text, d=parse_diagnosis(text),
+                           model=AI_MODEL, metric_desc=metric_desc)
 
 
 if __name__ == "__main__":
