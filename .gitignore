@@ -1,0 +1,2 @@
+# Databricks pipeline definition assets are not supported by git folders
+*.dbpipeline.json
