@@ -71,6 +71,11 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .table-title { font-size: 22px; margin-bottom: 16px; }
 .back { font-size: 13px; color: var(--muted); text-decoration: none; margin-left: 12px; }
 
+@media (max-width: 900px) {
+  .topbar { flex-wrap: wrap; row-gap: 10px; }
+  .topbar-right { margin-left: 0; }
+}
+
 /* login & roles (DQCC_05 section 6) */
 .login-wrap { max-width: 780px; margin: 32px auto; }
 .login-panel h1 { font-size: 22px; margin: 0 0 16px; }
@@ -92,7 +97,13 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .role-summary { margin: 6px 0; font-size: 13px; color: var(--muted); }
 .role-resp { margin: 6px 0 0; padding-left: 20px; font-size: 12.5px; color: var(--text); }
 .role-resp li { margin: 2px 0; }
-.userchip { font-size: 12px; color: var(--text); }
-.userchip strong { color: var(--accent); }
-.logout { color: var(--red); text-decoration: none; margin-right: 6px; }
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.env-label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.user-block { display: flex; align-items: center; gap: 12px; }
+.userchip { display: flex; align-items: center; gap: 8px; background: #f8fafc; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px 4px 4px; }
+.userchip .avatar { width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; flex-shrink: 0; }
+.userchip .user-name { font-size: 13px; color: var(--text); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.role-badge { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 12px; font-weight: 600; background: rgba(47,111,237,.12); color: var(--accent); white-space: nowrap; }
+.logout { display: inline-block; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); color: var(--red); text-decoration: none; font-size: 12px; background: #ffffff; white-space: nowrap; }
+.logout:hover { border-color: var(--red); }
 .grant-form { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
