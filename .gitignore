@@ -1,2 +1,5 @@
 # Databricks pipeline definition assets are not supported by git folders
 *.dbpipeline.json
+# Databricks job marker files (job moved into the Git folder; definition is
+# platform-managed, readable export kept at jobs/dqcc_daily_quality_cycle.job.json)
+*.dbjob.json
