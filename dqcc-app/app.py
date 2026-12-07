@@ -47,6 +47,15 @@ METRICS = {
     "freshness": "days since the most recent record (max age)",
     "schema_check": "table-level: columns/types match expectation",
     "row_count": "table-level: row count within bounds",
+    # engine v1.1 extended metrics (DQCC_03 section 2a)
+    "null_count": "absolute count of NULL values in a column",
+    "blank_count": "non-null empty or whitespace-only strings",
+    "duplicate_percent": "share of rows that are duplicate keys (%)",
+    "distinct_count": "distinct values (pass when at least threshold)",
+    "negative_count": "numeric values below zero",
+    "last_updated_time": "hours since the column's most recent value",
+    "freshness_delay": "hours between the business timestamp and ingestion",
+    "row_count_deviation": "table-level: % deviation from an expected row count",
 }
 
 MONITOR_COLS = ["monitor_id", "table_name", "metric", "column_name", "threshold",
@@ -239,6 +248,35 @@ def build_sql(m):
         return f"SELECT COALESCE(DATEDIFF(CURRENT_DATE(), CAST(MAX({c}) AS DATE)), 0) AS age_days FROM {t}"
     if metric == "row_count":
         return f"SELECT COUNT(*) AS row_count FROM {t}"
+    if metric == "null_count":
+        c = ident(col)
+        return f"SELECT COUNT(CASE WHEN {c} IS NULL THEN 1 END) AS nulls FROM {t}"
+    if metric == "blank_count":
+        c = ident(col)
+        return (f"SELECT COUNT(CASE WHEN {c} IS NOT NULL AND TRIM(CAST({c} AS STRING)) = '' THEN 1 END) "
+                f"AS blanks FROM {t}")
+    if metric == "duplicate_percent":
+        c = ident(col)
+        return (f"SELECT (COUNT(*) - COUNT(DISTINCT {c}) - CASE WHEN COUNT({c}) < COUNT(*) THEN 1 ELSE 0 END) "
+                f"* 100.0 / NULLIF(COUNT(*), 0) AS duplicate_pct FROM {t}")
+    if metric == "distinct_count":
+        c = ident(col)
+        return f"SELECT COUNT(DISTINCT {c}) AS distinct_values FROM {t}"
+    if metric == "negative_count":
+        c = ident(col)
+        return f"SELECT COUNT(CASE WHEN {c} IS NOT NULL AND {c} < 0 THEN 1 END) AS negatives FROM {t}"
+    if metric == "last_updated_time":
+        c = ident(col)
+        return (f"SELECT COALESCE(FLOOR((UNIX_TIMESTAMP(CURRENT_TIMESTAMP()) - UNIX_TIMESTAMP(MAX({c}))) / 3600), 0) "
+                f"AS age_hours, MAX({c}) AS last_value FROM {t}")
+    if metric == "freshness_delay":
+        c = ident(col)
+        ing = ident(p.get("ingestion_column") or "ingestion_timestamp")
+        return (f"SELECT COALESCE(MAX(FLOOR((UNIX_TIMESTAMP({ing}) - UNIX_TIMESTAMP({c})) / 3600)), 0) AS max_delay_hours, "
+                f"COALESCE(ROUND(AVG(FLOOR((UNIX_TIMESTAMP({ing}) - UNIX_TIMESTAMP({c})) / 3600)), 2), 0) AS avg_delay_hours FROM {t}")
+    if metric == "row_count_deviation":
+        expected = float(p["expected_rows"])
+        return f"SELECT ABS(COUNT(*) - {expected}) * 100.0 / NULLIF({expected}, 0) AS deviation_pct FROM {t}"
     raise ValueError(f"unsupported metric: {metric}")
 
 
@@ -278,6 +316,24 @@ def execute_metric(m):
         return float(row[0] or 0), {"max_age_days": m["threshold"]}, sql
     if metric == "row_count":
         return float(row[0] or 0), {"min_rows": p.get("min_rows"), "max_rows": p.get("max_rows")}, sql
+    if metric == "null_count":
+        return float(row[0] or 0), {"null_count": int(row[0] or 0)}, sql
+    if metric == "blank_count":
+        return float(row[0] or 0), {"blank_count": int(row[0] or 0)}, sql
+    if metric == "duplicate_percent":
+        return float(row[0] or 0), {"duplicate_percent": round(float(row[0] or 0), 4)}, sql
+    if metric == "distinct_count":
+        return float(row[0] or 0), {"distinct_count": int(row[0] or 0)}, sql
+    if metric == "negative_count":
+        return float(row[0] or 0), {"negative_count": int(row[0] or 0)}, sql
+    if metric == "last_updated_time":
+        return float(row[0] or 0), {"last_updated_at": str(row[1]), "age_hours": float(row[0] or 0)}, sql
+    if metric == "freshness_delay":
+        return float(row[0] or 0), {"max_delay_hours": float(row[0] or 0),
+                                   "avg_delay_hours": float(row[1] or 0)}, sql
+    if metric == "row_count_deviation":
+        return float(row[0] or 0), {"expected_rows": p.get("expected_rows"),
+                                   "deviation_percent": round(float(row[0] or 0), 4)}, sql
     raise ValueError(metric)
 
 
@@ -288,6 +344,12 @@ def evaluate(m, observed):
         lo, hi = (m.get("params") or {}).get("min_rows"), (m.get("params") or {}).get("max_rows")
         ok = (lo is None or observed >= float(lo)) and (hi is None or observed <= float(hi))
         return "pass" if ok else "fail"
+    if m["metric"] == "distinct_count":  # higher-is-better: pass >= threshold, warning >= 50% of it
+        if observed >= m["threshold"]:
+            return "pass"
+        if observed >= m["threshold"] * 0.5:
+            return "warning"
+        return "fail"
     if observed <= m["threshold"]:
         return "pass"
     if observed <= m["threshold"] * WARNING_MULTIPLIER:
@@ -441,7 +503,7 @@ def add_monitor(table):
         if metric not in METRICS:
             raise ValueError("unknown metric")
         column = request.form.get("column", "").strip()
-        if metric in ("schema_check", "row_count"):
+        if metric in ("schema_check", "row_count", "row_count_deviation"):
             column = ""
         elif not column:
             raise ValueError("this metric needs a column")
@@ -476,6 +538,13 @@ def add_monitor(table):
                 v = request.form.get(k, "").strip()
                 if v:
                     params[k] = int(float(v))
+        elif metric == "freshness_delay":
+            params["ingestion_column"] = ident(request.form.get("ingestion_column", "").strip() or "ingestion_timestamp")
+        elif metric == "row_count_deviation":
+            ev = request.form.get("expected_rows", "").strip()
+            if not ev:
+                raise ValueError("expected rows required")
+            params["expected_rows"] = int(float(ev))
         elif metric == "schema_check":
             # snapshot the current schema as the expectation; drift shows on later runs
             rows = q(f"SELECT column_name, LOWER(data_type) FROM `{CATALOG}`.information_schema.columns "

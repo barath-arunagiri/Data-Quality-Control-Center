@@ -21,6 +21,7 @@ SCHEMA = "retail_raw"
 MONITORS_TABLE = f"{CATALOG}.dqcc_config.monitors"
 
 WARNING_MULTIPLIER = 2.0  # D1: warning band = threshold .. 2x threshold
+HIGHER_IS_BETTER = {"distinct_count"}  # pass when observed >= threshold (warning >= 50% of it)
 
 RESULT_SCHEMA = (
     "run_id STRING, run_date DATE, monitor_id STRING, table_name STRING, "
@@ -49,6 +50,12 @@ def _evaluate(monitor, observed):
         ok = (lo is None or observed >= float(lo)) and (hi is None or observed <= float(hi))
         return "pass" if ok else "fail"
     threshold = float(monitor["threshold"] or 0.0)
+    if monitor["metric"] in HIGHER_IS_BETTER:
+        if observed >= threshold:
+            return "pass"
+        if observed >= threshold * 0.5:
+            return "warning"
+        return "fail"
     if observed <= threshold:
         return "pass"
     if observed <= threshold * WARNING_MULTIPLIER:
@@ -171,6 +178,106 @@ def _run_metric(monitor):
         return float(total), {
             "min_rows": params.get("min_rows"),
             "max_rows": params.get("max_rows"),
+        }
+
+    # ---- engine v1.1 extended metrics (DQCC_03 section 2a) ----
+
+    if metric == "null_count":
+        c = _ident(column)
+        row = df.agg(
+            F.count(F.when(F.col(c).isNull(), 1)).alias("nulls"),
+            F.count(F.lit(1)).alias("total"),
+        ).first()
+        nulls, total = int(row["nulls"]), int(row["total"])
+        return float(nulls), {"null_count": nulls, "total_rows": total}
+
+    if metric == "blank_count":
+        c = _ident(column)
+        row = df.agg(
+            F.count(
+                F.when(F.col(c).isNotNull() & (F.trim(F.col(c).cast("string")) == ""), 1)
+            ).alias("blanks"),
+            F.count(F.lit(1)).alias("total"),
+        ).first()
+        blanks, total = int(row["blanks"]), int(row["total"])
+        return float(blanks), {"blank_count": blanks, "total_rows": total}
+
+    if metric == "duplicate_percent":
+        c = _ident(column)
+        row = df.agg(
+            F.count(F.lit(1)).alias("total"),
+            F.count(c).alias("non_null"),
+            F.countDistinct(c).alias("distinct"),
+        ).first()
+        total = int(row["total"])
+        non_null = int(row["non_null"])
+        distinct = int(row["distinct"])
+        groups = distinct + (1 if non_null < total else 0)
+        dupes = total - groups
+        pct = dupes / total * 100.0 if total else 0.0
+        return pct, {"duplicate_count": dupes, "total_rows": total, "duplicate_percent": round(pct, 4)}
+
+    if metric == "distinct_count":
+        c = _ident(column)
+        row = df.agg(
+            F.countDistinct(c).alias("distinct"),
+            F.count(F.lit(1)).alias("total"),
+        ).first()
+        distinct, total = int(row["distinct"]), int(row["total"])
+        return float(distinct), {"distinct_count": distinct, "total_rows": total}
+
+    if metric == "negative_count":
+        c = _ident(column)
+        row = df.agg(
+            F.count(F.when(F.col(c).isNotNull() & (F.col(c) < F.lit(0)), 1)).alias("negatives"),
+            F.count(F.lit(1)).alias("total"),
+        ).first()
+        negatives, total = int(row["negatives"]), int(row["total"])
+        return float(negatives), {"negative_count": negatives, "total_rows": total}
+
+    if metric == "last_updated_time":
+        # observed = hours elapsed since the column's most recent value
+        c = _ident(column)
+        row = df.agg(
+            F.max(F.col(c)).alias("last_value"),
+            F.floor(
+                (F.unix_timestamp(F.current_timestamp()) - F.unix_timestamp(F.max(F.col(c)))) / 3600
+            ).alias("hours"),
+        ).first()
+        last_value = row["last_value"]
+        if last_value is None:
+            raise ValueError("no non-null values to measure recency")
+        hours = float(row["hours"] or 0)
+        return hours, {"last_updated_at": str(last_value), "age_hours": hours}
+
+    if metric == "freshness_delay":
+        # observed = worst-case lag in hours between the business timestamp (column)
+        # and the ingestion timestamp (params.ingestion_column, default ingestion_timestamp)
+        c = _ident(column)
+        ing = _ident(params.get("ingestion_column") or "ingestion_timestamp")
+        lag_hours = F.floor((F.unix_timestamp(F.col(ing)) - F.unix_timestamp(F.col(c))) / 3600)
+        row = df.agg(
+            F.max(lag_hours).alias("max_lag"),
+            F.round(F.avg(lag_hours), 2).alias("avg_lag"),
+        ).first()
+        max_lag = float(row["max_lag"] or 0)
+        return max_lag, {
+            "ingestion_column": params.get("ingestion_column") or "ingestion_timestamp",
+            "max_delay_hours": max_lag,
+            "avg_delay_hours": float(row["avg_lag"] or 0),
+        }
+
+    if metric == "row_count_deviation":
+        total = df.count()
+        expected = params.get("expected_rows")
+        if expected is None:
+            raise ValueError("expected_rows parameter required")
+        expected = float(expected)
+        deviation = abs(total - expected) / expected * 100.0 if expected else 0.0
+        return deviation, {
+            "row_count": total,
+            "expected_rows": int(expected),
+            "deviation_percent": round(deviation, 4),
         }
 
     raise ValueError(f"Unsupported metric: {metric}")

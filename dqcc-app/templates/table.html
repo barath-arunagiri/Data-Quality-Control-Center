@@ -93,6 +93,8 @@
     <div class="param-field" data-for="consistency"><label>Value column <input name="value_col" placeholder="total_amount"></label> <label>Factor columns (comma-separated) <input name="factor_cols" placeholder="quantity, unit_price"></label> <label>Tolerance <input name="tolerance" type="number" step="any" value="0.01"></label></div>
     <div class="param-field" data-for="referential_integrity"><label>Ref table <input name="ref_table" placeholder="customers"></label> <label>Ref column <input name="ref_column" placeholder="customer_id"></label></div>
     <div class="param-field" data-for="row_count"><label>Min rows <input name="min_rows" type="number"></label> <label>Max rows <input name="max_rows" type="number"></label></div>
+    <div class="param-field" data-for="freshness_delay"><label>Ingestion column <input name="ingestion_column" placeholder="ingestion_timestamp"></label></div>
+    <div class="param-field" data-for="row_count_deviation"><label>Expected rows <input name="expected_rows" type="number" placeholder="1000" required></label></div>
 
     <button class="primary">Add as pending</button>
     <span class="note">New monitors are PENDING until an engineer explicitly deploys them.</span>

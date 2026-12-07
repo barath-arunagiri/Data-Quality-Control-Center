@@ -1,6 +1,6 @@
 # DQCC — DQ Rule Catalogue & Scoring Design
 
-**Deliverable:** 04 (per URS §7.1) · **Status:** Draft for review · **Date:** 2026-12-02 · **Platform:** Databricks Free Edition
+**Deliverable:** 04 (per URS §7.1) · **Status:** Draft for review · **Date:** 2026-12-02 · **Rev 1.1:** extended metric set added 2026-12-07 · **Platform:** Databricks Free Edition
 
 **Monitoring targets (verified):** `dqcc.retail_raw.customers` (1,002 rows), `dqcc.retail_raw.products` (103 rows), `dqcc.retail_raw.sales` (5,005 rows)
 
@@ -31,6 +31,38 @@
 | 10 | `row_count` | Volume/anomaly | Table | `min_rows`, `max_rows` (or baseline % band — deferred) | total rows | within bounds |
 
 `volume_anomaly` against a rolling baseline requires run history; in the initial POC `row_count` runs with static bounds and the drift variant is deferred (URS allows conditional features).
+
+### 2a. Extended metric set (v1.1, 2026-12-07)
+
+Sixteen proposed metrics were reviewed and mapped onto the engine's metric functions. Functions marked **NEW** ship in engine v1.1 (app, scheduled pipeline — identical semantics and evaluation everywhere). Existing seed monitors and scores are unchanged until monitors using the new functions are deployed through the approval gate.
+
+| # | Proposed metric | Function id | Status | Observed value | Default pass condition |
+|---|---|---|---|---|---|
+| 1 | Null Count | `null_count` | **NEW** | count of NULLs | observed ≤ threshold |
+| 2 | Null Percentage | `null_percent` | existing | % of NULLs | observed ≤ threshold |
+| 3 | Blank Value Count | `blank_count` | **NEW** | non-null empty/whitespace-only strings | observed ≤ threshold |
+| 4 | Duplicate Count | `duplicate_count` | existing | repeated keys (NULLs collapse to one group) | observed ≤ threshold |
+| 5 | Duplicate Percentage | `duplicate_percent` | **NEW** | % of rows that are duplicate keys | observed ≤ threshold |
+| 6 | Distinct Count | `distinct_count` | **NEW** | distinct non-null values | observed ≥ threshold (higher-is-better; warning ≥ 50% of threshold) |
+| 7 | Invalid Format | `format_validity` | existing | non-matching non-null values | observed ≤ threshold |
+| 8 | Negative Value Count | `negative_count` | **NEW** | numeric values below zero | observed ≤ threshold |
+| 9 | Range Validation | `range_validity` | existing | rows outside [min, max] | observed ≤ threshold |
+| 10 | Referential Integrity | `referential_integrity` | existing | orphaned keys | observed ≤ threshold |
+| 11 | Business Rule Validation | `consistency` | existing | rows violating an expression (e.g. total = qty × price) | observed ≤ threshold |
+| 12 | Last Updated Time | `last_updated_time` | **NEW** | hours since the column's most recent value (timestamp surfaced in evidence) | observed ≤ threshold (hours) |
+| 13 | Data Freshness Delay | `freshness_delay` | **NEW** | worst-case hours between the business timestamp and `ingestion_timestamp` | observed ≤ threshold (hours) |
+| 14 | Row Count | `row_count` | existing | total rows | within [min_rows, max_rows] |
+| 15 | Row Count Deviation | `row_count_deviation` | **NEW** | % deviation vs `params.expected_rows` (static baseline) | observed ≤ threshold (%) |
+| 16 | Schema Change Detection | `schema_check` | existing | missing/mistyped columns vs expected schema | observed ≤ threshold |
+
+New open decisions:
+
+| ID | Decision | Resolution |
+|---|---|---|
+| D6 | `distinct_count` direction | first higher-is-better function: pass ≥ threshold, warning ≥ 50% of threshold, fail below |
+| D7 | `row_count_deviation` baseline | static configured baseline (`expected_rows`); deviation vs the previous run's result requires reading run history inside the executor — documented deferral |
+
+These are custom SQL/execution functions owned by the DQCC engine — not native Lakehouse Monitoring profile metrics — so their semantics are fully governed by this catalogue.
 
 ---
 
