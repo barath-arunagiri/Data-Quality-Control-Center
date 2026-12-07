@@ -12,11 +12,12 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from flask import Flask, redirect, render_template, request
+from flask import Flask, redirect, render_template, request, session, abort
 
 from databricks.sdk import WorkspaceClient
 
 app = Flask(__name__)
+app.secret_key = os.environ.get("DQCC_SESSION_SECRET", "dqcc-poc-session-secret")  # set via app env var in production
 
 CATALOG = os.environ.get("DQCC_CATALOG", "dqcc")
 SCHEMA = os.environ.get("DQCC_SCHEMA", "retail_raw")
@@ -27,6 +28,7 @@ FRESHNESS_SLA_DAYS = 7  # D4 (proposed)
 MONITOR_TABLE = f"{CATALOG}.dqcc_config.monitors"
 SETTINGS_TABLE = f"{CATALOG}.dqcc_config.table_settings"
 RESULTS_TABLE = f"{CATALOG}.dqcc_results.monitor_results"
+APP_USERS_TABLE = f"{CATALOG}.dqcc_config.app_users"
 
 WARNING_MULTIPLIER = 2.0  # D1 (proposed): warning band = threshold .. 2x threshold
 CREDIT = {"pass": 1.0, "warning": 0.5, "fail": 0.0}  # D1 (proposed): warning earns half weight
@@ -34,6 +36,40 @@ CREDIT = {"pass": 1.0, "warning": 0.5, "fail": 0.0}  # D1 (proposed): warning ea
 SEVERITIES = ["low", "medium", "high", "critical"]
 SCHEDULES = ["on-demand", "hourly", "4h", "12h", "daily"]
 STATUS_CLASSES = {"pass": "pass", "warning": "warn", "fail": "fail", "execution_error": "err"}
+
+# In-app login roles (DQCC_05 sections 1 and 6). Rank orders authority;
+# self-select roles need no grant, gated roles require an active grant in app_users.
+ROLES = {
+    "Business User": {
+        "rank": 1, "self_select": True,
+        "summary": "Read-only: dashboard scores, alerts, run history and generated SQL.",
+        "resp": ["View overall/table DQ scores and trend", "Triage the active-alerts feed",
+                 "Inspect per-monitor results, evidence and generated SQL", "Review run history",
+                 "Cannot run checks, propose or change monitors"],
+    },
+    "Data Steward": {
+        "rank": 2, "self_select": True,
+        "summary": "Business persona: everything a Business User can, plus running checks and proposing monitors (pending only).",
+        "resp": ["Run all checks / per-table checks on demand",
+                 "Propose monitors via the no-code form (saved PENDING, never scores)",
+                 "Trigger AI auto-diagnose on failed checks (advisory only)",
+                 "View scores, alerts, history and SQL"],
+    },
+    "DQ Engineer": {
+        "rank": 3, "self_select": False,
+        "summary": "Engineering persona: gate authority — deploys or cancels pending monitors and owns the catalogue.",
+        "resp": ["Deploy / cancel pending monitors (approval gate: pending to deployed)",
+                 "Own thresholds, weights, severities and the metric catalogue",
+                 "Set per-table schedules", "Everything the Data Steward can do"],
+    },
+    "Platform Admin": {
+        "rank": 4, "self_select": False,
+        "summary": "Workspace administrator: full authority plus in-app user access management. No password — identity is the workspace login.",
+        "resp": ["Grant and revoke in-app roles for users (Users page)",
+                 "Everything the DQ Engineer can do",
+                 "App deployment (Git), UC grants and warehouse management (outside the app)"],
+    },
+}
 
 # No-code monitor catalogue (mirrors the DQ rule catalogue, deliverable 04).
 METRICS = {
@@ -385,7 +421,112 @@ def run_checks(tables=None):
 
 @app.context_processor
 def inject_globals():
-    return {"catalog": CATALOG, "schema": SCHEMA, "klasses": STATUS_CLASSES}
+    return {"catalog": CATALOG, "schema": SCHEMA, "klasses": STATUS_CLASSES,
+            "current_user": session.get("user"), "current_role": session.get("role"),
+            "is_admin": role_rank(session.get("role")) >= 4}
+
+
+# ---------------- login & roles (DQCC_05 section 6) ----------------
+
+
+def role_rank(role):
+    return ROLES.get(role, {}).get("rank", 0)
+
+
+def current_identity():
+    """Workspace identity from the Databricks Apps forwarded headers (no password)."""
+    email = (request.headers.get("X-Forwarded-Email")
+             or request.headers.get("X-Forwarded-User")
+             or "unknown@user").strip().lower()
+    if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+", email):
+        email = "unknown@user"
+    username = request.headers.get("X-Forwarded-Preferred-Username") or email
+    return email, username
+
+
+def fetch_granted_role(email):
+    rows = q(f"SELECT role FROM {APP_USERS_TABLE} "
+             f"WHERE lower(email) = '{esc(email)}' AND status = 'active' "
+             f"ORDER BY granted_at DESC LIMIT 1")
+    return rows[0][0] if rows and rows[0] else None
+
+
+def require_rank(rank):
+    """Gate a route by role authority (DQCC_05): 1 Business User .. 4 Platform Admin."""
+    if role_rank(session.get("role")) < rank:
+        abort(403)
+
+
+@app.before_request
+def login_gate():
+    if request.endpoint in ("login", "logout", "static"):
+        return
+    if "role" not in session or "user" not in session:
+        return redirect("/login")
+
+
+@app.errorhandler(403)
+def forbidden(_e):
+    return render_template("forbidden.html", current_role=session.get("role")), 403
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    email, username = current_identity()
+    granted = fetch_granted_role(email)
+    error = None
+    if request.method == "POST":
+        chosen = request.form.get("role", "")
+        spec = ROLES.get(chosen)
+        if not spec:
+            error = "Unknown role."
+        elif not spec["self_select"] and role_rank(granted) < spec["rank"]:
+            error = (f"'{chosen}' requires an access grant — request it from a Platform Admin "
+                     f"(admins manage grants under Users).")
+        else:
+            session["user"] = email
+            session["role"] = chosen
+            return redirect("/")
+    return render_template("login.html", email=email, username=username,
+                           granted=granted, roles=ROLES, error=error)
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect("/login")
+
+
+@app.route("/users")
+def users_page():
+    require_rank(4)
+    rows = q(f"SELECT email, role, granted_by, granted_at, status FROM {APP_USERS_TABLE} "
+             f"ORDER BY role, email")
+    users = [{"email": r[0], "role": r[1], "granted_by": r[2],
+              "granted_at": r[3], "status": r[4]} for r in rows]
+    return render_template("users.html", users=users, roles=list(ROLES))
+
+
+@app.route("/users/grant", methods=["POST"])
+def grant_role():
+    require_rank(4)
+    email = request.form.get("email", "").strip().lower()
+    role = request.form.get("role", "")
+    if role not in ROLES or not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+", email):
+        return redirect("/users?error=Invalid+email+or+role")
+    now = now_str()
+    q(f"DELETE FROM {APP_USERS_TABLE} WHERE lower(email) = '{esc(email)}'")
+    q(f"INSERT INTO {APP_USERS_TABLE} (email, role, granted_by, granted_at, status) "
+      f"VALUES ('{esc(email)}', '{esc(role)}', '{esc(session.get('user') or 'admin')}', '{now}', 'active')")
+    return redirect(f"/users?granted={quote(email)}")
+
+
+@app.route("/users/revoke", methods=["POST"])
+def revoke_role():
+    require_rank(4)
+    email = request.form.get("email", "").strip().lower()
+    q(f"DELETE FROM {APP_USERS_TABLE} WHERE lower(email) = '{esc(email)}'")
+    return redirect(f"/users?revoked={quote(email)}")
 
 
 @app.route("/")
@@ -443,6 +584,7 @@ def dashboard():
 
 @app.route("/run-all", methods=["POST"])
 def run_all():
+    require_rank(2)  # DQCC_05: Data Steward+ may run checks
     run_id, n = run_checks()
     return redirect(f"/?ran={run_id}")
 
@@ -475,6 +617,7 @@ def table_page(table):
 
 @app.route("/table/<table>/run", methods=["POST"])
 def run_table(table):
+    require_rank(2)
     ident(table)
     run_id, _n = run_checks(tables=[table])
     return redirect(f"/table/{table}?ran={run_id}")
@@ -482,6 +625,7 @@ def run_table(table):
 
 @app.route("/table/<table>/schedule", methods=["POST"])
 def set_schedule(table):
+    require_rank(3)  # DQCC_05: engineer owns schedule configuration
     ident(table)
     schedule = request.form.get("schedule", "on-demand")
     if schedule not in SCHEDULES:
@@ -497,6 +641,7 @@ def set_schedule(table):
 
 @app.route("/table/<table>/add-monitor", methods=["POST"])
 def add_monitor(table):
+    require_rank(2)
     ident(table)
     try:
         metric = request.form.get("metric", "")
@@ -572,6 +717,7 @@ def add_monitor(table):
 
 @app.route("/table/<table>/deploy/<monitor_id>", methods=["POST"])
 def deploy_monitor(table, monitor_id):
+    require_rank(3)  # FR-16 gate: DQ Engineer+ only
     ident(table)
     q(f"UPDATE {MONITOR_TABLE} SET status = 'deployed', updated_at = '{now_str()}' "
       f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
@@ -580,6 +726,7 @@ def deploy_monitor(table, monitor_id):
 
 @app.route("/table/<table>/cancel/<monitor_id>", methods=["POST"])
 def cancel_monitor(table, monitor_id):
+    require_rank(3)  # FR-16 gate: DQ Engineer+ only
     ident(table)
     q(f"DELETE FROM {MONITOR_TABLE} WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
     return redirect(f"/table/{table}?cancelled={monitor_id}")
@@ -587,6 +734,7 @@ def cancel_monitor(table, monitor_id):
 
 @app.route("/table/<table>/diagnose/<monitor_id>")
 def diagnose(table, monitor_id):
+    require_rank(2)  # DQCC_05: steward or engineer may trigger advisory diagnosis
     ident(table)
     m = next((x for x in fetch_monitors() if x["monitor_id"] == monitor_id), None)
     r = latest_results().get(monitor_id)

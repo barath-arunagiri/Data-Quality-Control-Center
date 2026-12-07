@@ -8,9 +8,10 @@ Defines who interacts with the Data Quality Control Center (DQCC), what each rol
 
 | Role | Who | Persona surface | Can execute |
 | --- | --- | --- | --- |
+| **Business User** | Any workspace user with app access | Read-only login role | View scores & alerts · Inspect results, evidence and generated SQL · Review run history |
 | **Data Steward / Business Analyst** | Domain owners of `customers`, `products`, `sales` | Business persona (dashboard, table inspector) | View scores & alerts · Run all checks · Propose monitors (pending) · View generated SQL · Request AI diagnosis |
 | **Data Quality Engineer** | DQ platform team | Engineering persona (same UI, gate authority) | Everything above · Deploy / cancel pending monitors · Manage schedules · Own catalogue & scoring scheme |
-| **Platform Administrator** | Workspace admin | Not in-app | App deployment (Git), UC grants to the app service principal, warehouse management |
+| **Platform Administrator** | Workspace admin (seeded from the workspace `admins` group) | In-app login role + Users page | App deployment (Git), UC grants to the app service principal, warehouse management · Grant/revoke in-app roles (section 6) |
 | **DQCC Application (service principal)** | `dqcc-app` automation identity | N/A (executes, no decisions) | Execute monitor SQL on the warehouse · Read/write config & results tables · Call `ai_query` for diagnosis |
 
 Separation of duties: the steward role can **propose** changes to what is measured; only the engineer role can **commit** them (FR-16 gate). One person may hold both roles in the POC, but the workflow keeps the two steps distinct.
@@ -71,6 +72,7 @@ Rationale: a monitor directly changes official DQ scores and opens/closes alerts
 | --- | --- | --- |
 | App service principal (`app-ih4nfh dqcc-app`) | `USE CATALOG` on `dqcc`; `USE SCHEMA, SELECT` on `dqcc.retail_raw`; `USE SCHEMA, SELECT, MODIFY` on `dqcc.dqcc_config` and `dqcc.dqcc_results` | Execute monitor SQL, persist config/results; no write access to monitored data |
 | App users | Workspace app access (browser auth) | UI only; SQL executes as the app service principal, not the viewer |
+| In-app roles | Granted in `dqcc.dqcc_config.app_users` (Platform Admin managed) | Role-based access inside the UI — see section 6 |
 | Engineer person | UC ownership/admin on `dqcc` | Grant management, catalogue governance |
 
 ---
@@ -98,3 +100,30 @@ R = Responsible · A = Accountable · C = Consulted · I = Informed
 2. **Score drops > 5 points run-over-run** → weekly review escalates to catalogue review (thresholds may be mis-tuned vs data drift)
 3. **Execution errors** (monitors crash, e.g. permissions/schema changes) → DQ Engineer + Platform Admin; FR-19 requires these surfaced, never silently dropped
 4. **Suspected false positive/negative** → raise against the catalogue (DQCC_03); fix follows the pending → deploy gate so the change is reviewed
+
+---
+
+## 6. In-app login & access granting (v1.2, 2026-12-07)
+
+The app now has a login page. **No passwords anywhere**: identity is the Databricks workspace login — the app reads `X-Forwarded-Email` / `X-Forwarded-User` from the headers Databricks Apps forwards with every request, so only users who can already open the app in the workspace reach the login page at all.
+
+### 6.1 Roles at login
+
+| Role | Rank | How it is obtained | Authority |
+| --- | --- | --- | --- |
+| **Business User** | 1 | self-select | view scores, alerts, run history, generated SQL (read-only) |
+| **Data Steward** | 2 | self-select | + run checks, propose monitors (pending only), AI diagnosis |
+| **DQ Engineer** | 3 | grant required | + deploy/cancel gate, schedule configuration, catalogue ownership |
+| **Platform Admin** | 4 | grant required — workspace admins only | + everything, and in-app user access management (Users page) |
+
+### 6.2 Granting and revoking
+
+Grants live in `dqcc.dqcc_config.app_users` (email, role, granted_by, granted_at, status). The two workspace admins are seeded as Platform Admin (`granted_by = workspace-admins-seed`). A Platform Admin grants or revokes roles from the in-app **Users** page; every grant records who made it (audit trail). A user may sign in with any role at or below their granted rank; selecting a higher role without a grant is refused with a message to request access from a Platform Admin.
+
+### 6.3 Enforcement
+
+Every route is gated by rank: view routes 1+, run/propose/diagnose 2+ (steward), deploy/cancel/schedule 3+ (engineer, preserving the FR-16 gate), Users/grant/revoke 4 (admin). Unauthorized attempts get a 403 page explaining which role is needed. Sessions are signed cookies (`DQCC_SESSION_SECRET` env var; POC fallback constant — set the env var in production deployments).
+
+### 6.4 Responsibilities display
+
+The login page shows each role's summary and responsibilities (section 2 above) on its role cards, so users see exactly what a role may do before choosing it. The header shows the signed-in user and active role with a sign-out link.

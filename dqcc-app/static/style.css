@@ -70,3 +70,29 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .foot { color: var(--muted); font-size: 11px; padding: 16px 24px; border-top: 1px solid var(--line); text-align: center; }
 .table-title { font-size: 22px; margin-bottom: 16px; }
 .back { font-size: 13px; color: var(--muted); text-decoration: none; margin-left: 12px; }
+
+/* login & roles (DQCC_05 section 6) */
+.login-wrap { max-width: 780px; margin: 32px auto; }
+.login-panel h1 { font-size: 22px; margin: 0 0 16px; }
+.identity-card { display: flex; gap: 14px; align-items: center; background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+.identity-avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 700; flex-shrink: 0; }
+.identity-name { font-weight: 700; }
+.identity-email { color: var(--muted); font-size: 13px; }
+.identity-note { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.grant-note { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+.role-form { display: flex; flex-direction: column; gap: 12px; }
+.role-card { display: flex; gap: 12px; align-items: flex-start; background: #ffffff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; cursor: pointer; margin: 0; }
+.role-card:hover { border-color: var(--accent); }
+.role-card:has(input:checked) { border-color: var(--accent); background: rgba(47,111,237,.05); }
+.role-card input { margin: 4px 0 0; }
+.role-body { flex: 1; }
+.role-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.role-name { font-weight: 700; font-size: 15px; }
+.badge.open { background: rgba(26,127,55,.12); color: var(--green); }
+.role-summary { margin: 6px 0; font-size: 13px; color: var(--muted); }
+.role-resp { margin: 6px 0 0; padding-left: 20px; font-size: 12.5px; color: var(--text); }
+.role-resp li { margin: 2px 0; }
+.userchip { font-size: 12px; color: var(--text); }
+.userchip strong { color: var(--accent); }
+.logout { color: var(--red); text-decoration: none; margin-right: 6px; }
+.grant-form { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }

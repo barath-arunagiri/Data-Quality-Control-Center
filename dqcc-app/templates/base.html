@@ -8,15 +8,20 @@
 <body>
 <header class="topbar">
   <div class="brand">DQCC <span>Data Quality Control Center</span></div>
-  <nav><a href="{{ url_for('dashboard') }}">Dashboard</a></nav>
-  <div class="meta">POC · Free Edition · {{ catalog }}.{{ schema }}</div>
+  <nav>
+    <a href="{{ url_for('dashboard') }}">Dashboard</a>
+    {% if is_admin %}<a href="{{ url_for('users_page') }}">Users</a>{% endif %}
+  </nav>
+  <div class="meta">
+    {% if current_user %}<span class="userchip">{{ current_user }} · <strong>{{ current_role }}</strong></span> <a class="logout" href="/logout">Sign out</a> · {% endif %}POC · Free Edition · {{ catalog }}.{{ schema }}
+  </div>
 </header>
 <main>
 {% block content %}{% endblock %}
 </main>
 <footer class="foot">
   AI output is suggestion-only; no data or configuration changes without explicit human confirmation.
-  POC: alerts are derived from check results; persona enforcement relies on Unity Catalog ACLs.
+  POC: alerts are derived from check results; roles are enforced in-app at login (DQCC_05 section 6).
 </footer>
 </body>
 </html>
