@@ -1,20 +1,21 @@
 # DQCC — User Roles and Responsibilities
 
-Defines who interacts with the Data Quality Control Center (DQCC), what each role may do, and where accountability sits. This document reflects the implemented application: the two-persona model from the URS/wireframe, the FR-16 approval gate, and the FR-15 advisory-only AI diagnosis.
+Defines who interacts with the Data Quality Control Center (DQCC), what each role may do, and where accountability sits. This document reflects the implemented application: the five-role model aligned with the URS roles matrix (Viewer, Data Steward, Data Ops, Data Engineer — plus a Platform Admin for grants), the FR-16 approval gate, domain-scoped steward visibility, weight-only steward edits, and the FR-15 advisory-only AI diagnosis.
 
 ---
 
 ## 1. Roles overview
 
-| Role | Who | Persona surface | Can execute |
+| Role | URS matrix role | Who | Can execute |
 | --- | --- | --- | --- |
-| **Business User** | Any workspace user with app access | Read-only login role | View scores & alerts · Inspect results, evidence and generated SQL · Review run history |
-| **Data Steward / Business Analyst** | Domain owners of `customers`, `products`, `sales` | Business persona (dashboard, table inspector) | View scores & alerts · Run all checks · Propose monitors (pending) · View generated SQL · Request AI diagnosis |
-| **Data Quality Engineer** | DQ platform team | Engineering persona (same UI, gate authority) | Everything above · Deploy / cancel pending monitors · Manage schedules · Own catalogue & scoring scheme |
-| **Platform Administrator** | Workspace admin (seeded from the workspace `admins` group) | In-app login role + Users page | App deployment (Git), UC grants to the app service principal, warehouse management · Grant/revoke in-app roles (section 6) |
-| **DQCC Application (service principal)** | `dqcc-app` automation identity | N/A (executes, no decisions) | Execute monitor SQL on the warehouse · Read/write config & results tables · Call `ai_query` for diagnosis |
+| **Viewer** | Viewer | Any workspace user with app access (self-select) | View scores & alerts · Inspect results, evidence and generated SQL · Review run history · AI auto-diagnose |
+| **Data Steward** | Steward | Domain owners of `customers`, `products`, `sales` (self-select; domain-scoped when granted) | Everything a Viewer can · Propose monitors (pending) · Change monitor **weight** only · Sees **own domain only** · AI auto-diagnose |
+| **Data Ops** | Data Ops | Operations team (grant required) | Everything a Viewer can · Run all checks on demand · Manage schedules · AI auto-diagnose · **cannot author or modify monitors** |
+| **Data Engineer** | Data Engineer | DQ platform team (grant required) | See all tables · Deploy / cancel / remove monitors · Change weight **and** threshold · Own catalogue & scoring scheme · AI auto-diagnose |
+| **Platform Admin** | — (extends the matrix) | Workspace admin (seeded from the workspace `admins` group) | Everything the Data Engineer can · Grant/revoke in-app roles and domains (Users page, section 6) · App deployment (Git), UC grants, warehouse management |
+| **DQCC Application (service principal)** | — | `dqcc-app` automation identity | N/A (executes, no decisions): execute monitor SQL on the warehouse · Read/write config & results tables · Call `ai_query` for diagnosis |
 
-Separation of duties: the steward role can **propose** changes to what is measured; only the engineer role can **commit** them (FR-16 gate). One person may hold both roles in the POC, but the workflow keeps the two steps distinct.
+Separation of duties (FR-16 gate preserved): stewards **propose** what is measured and may tune weights; only the engineer **commits** (deploy / cancel / remove) and may change thresholds. Data Ops runs the operation — checks and schedules — but can never author or alter monitors. One person may hold several roles in the POC, but the workflow keeps the steps distinct.
 
 ---
 
@@ -24,20 +25,22 @@ Separation of duties: the steward role can **propose** changes to what is measur
 
 | Activity | Responsibility | FR |
 | --- | --- | --- |
-| Review dashboard KPIs (overall/table scores, 7-day trend, checks 24h) | Data Steward — read and interpret | FR-01/02 |
-| Triage the active-alerts feed in severity order (critical → low) | Data Steward | FR-07/08 |
-| Run on-demand checks for a table before/after data drops | Data Steward (engineer on incidents) | FR-09 |
-| Inspect per-monitor results, observed values, evidence | Data Steward | FR-10 |
-| Review run history & score trend for regressions | Both | FR-11 |
+| Review dashboard KPIs (overall/table scores, 7-day trend, checks 24h) | Every role — read and interpret | FR-01/02 |
+| Triage the active-alerts feed in severity order (critical → low) | Data Steward (own domain only); other roles see all tables | FR-07/08 |
+| Run on-demand checks for a table before/after data drops | Data Ops (Data Engineer / Platform Admin on incidents) | FR-09 |
+| Inspect per-monitor results, observed values, evidence | Every role | FR-10 |
+| Review run history & score trend for regressions | Every role | FR-11 |
 
 ### 2.2 Monitor lifecycle (separated by the FR-16 gate)
 
 | Step | Role | Rules |
 | --- | --- | --- |
-| Propose a monitor via the no-code form — pick one of the **19 active metrics** from the catalogue (`dqcc.dqcc_config.metric_functions`, see section 2.2.1), choose the target column where the metric requires one, and supply that metric's parameters plus threshold, weight, severity | Data Steward | Saved as **pending**; never executes or scores; weight 1–50 (presets 5/10/20); threshold semantics follow the metric's `pass_condition` (e.g. null_percent = maximum % allowed, duplicate_count = maximum duplicate rows allowed); FR-04/05/06 |
-| Review pending config — validate the metric choice, its **metric-specific parameters** (regex, allowed values, ref table/column, min/max, tolerance, expected schema), threshold semantics, weight fairness | Data Quality Engineer | Use **Copy JSON** to export the definition for review/ticket/PR |
-| **Deploy** (explicit confirmation) or **Cancel** | Data Quality Engineer only | Deploy flips `pending → deployed`; monitor starts executing and contributing weight on the next run |
-| Own the deployed catalogue and the metric dictionary (`dqcc.dqcc_config.metric_functions`): thresholds, weights, severity assignments, seed set of 21 monitors across customers/products/sales | Data Quality Engineer | Changes follow the same pending → deploy path; adding a brand-new metric type is a Git code change (app + notebook engine + pipeline + catalogue row), never an in-app action |
+| Add a monitor via the no-code form — pick one of the **19 active metrics** from the catalogue (`dqcc.dqcc_config.metric_functions`, see section 2.2.1), choose the target column where the metric requires one, and supply that metric's parameters plus threshold, weight, severity | Data Steward · Data Engineer · Platform Admin | Saved as **pending**; never executes or scores; weight 1–50 (presets 5/10/20); threshold semantics follow the metric's `pass_condition` (e.g. null_percent = maximum % allowed, duplicate_count = maximum duplicate rows allowed); **Data Ops and Viewer cannot author monitors** (URS matrix); FR-04/05/06 |
+| Change monitor **weight** only | Data Steward · Data Engineer · Platform Admin | Applied immediately to a deployed monitor, audited via `updated_at`; the steward may never change thresholds (URS matrix) |
+| Review pending config — validate the metric choice, its **metric-specific parameters** (regex, allowed values, ref table/column, min/max, tolerance, expected schema) · change **weight AND threshold** | Data Engineer · Platform Admin | Use **Copy JSON** to export the definition for review/ticket/PR; a steward who wants a different threshold proposes a new monitor |
+| **Deploy** (explicit confirmation) or **Cancel** | Data Engineer (Platform Admin inherits) | Deploy flips `pending → deployed`; monitor starts executing and contributing weight on the next run |
+| **Remove** a deployed monitor | Data Engineer only | Flagged `removed`: stops executing and scoring but stays stored for audit — never silently deleted |
+| Own the deployed catalogue and the metric dictionary (`dqcc.dqcc_config.metric_functions`): thresholds, weights, severity assignments, seed set of 21 monitors across customers/products/sales | Data Engineer | Changes follow the same pending → deploy path; adding a brand-new metric type is a Git code change (app + notebook engine + pipeline + catalogue row), never an in-app action |
 
 Rationale: a monitor directly changes official DQ scores and opens/closes alerts. Gatekeeping keeps the score trustworthy and creates an audit trail of who committed each definition.
 
@@ -79,16 +82,16 @@ How thresholds read per metric (the steward sets them, the engineer validates):
 
 | Activity | Role | Rules |
 | --- | --- | --- |
-| Select per-table schedule (on-demand / daily / weekly) | Data Quality Engineer | Stored in `dqcc.dqcc_config.table_settings` |
+| Select per-table schedule (on-demand / daily / weekly) | Data Ops (URS matrix: run checks / change schedule) | Stored in `dqcc.dqcc_config.table_settings` |
 | Wire an actual scheduler | Out of POC scope | Documented deferral: runs are on-demand; stored schedule is configuration only |
 
 ### 2.4 AI diagnosis (FR-15)
 
 | Activity | Role | Rules |
 | --- | --- | --- |
-| Trigger **Auto-diagnose** on a failed check | Data Steward or Engineer | Sends monitor definition + observed value + evidence to the LLM (`ai_query`, foundation model) |
+| Trigger **Auto-diagnose** on a failed check | Every role — Viewer included (URS matrix) | Sends monitor definition + observed value + evidence to the LLM (`ai_query`, foundation model) |
 | Interpret the returned root-cause hypothesis | Reader | Output is labelled **ADVISORY ONLY** — it never modifies monitors, scores, or data |
-| Decide and execute remediation | Data Quality Engineer | Decisions stay with humans; AI output is a lead, not an action |
+| Decide and execute remediation | Data Engineer | Decisions stay with humans; AI output is a lead, not an action |
 
 ### 2.5 Transparency & audit (FR-19, FR-20)
 
@@ -113,16 +116,18 @@ How thresholds read per metric (the steward sets them, the engineer validates):
 
 ## 4. RACI summary
 
-| Activity | Data Steward | DQ Engineer | Platform Admin |
-| --- | --- | --- | --- |
-| View scores / alerts / history | R | A | I |
-| Run all checks | R | A | — |
-| Propose monitor | R | A | — |
-| Deploy / cancel monitor | C | **R/A** | — |
-| Set thresholds, weights, severities | C | **R/A** | — |
-| Schedule configuration | I | **R/A** | — |
-| AI diagnosis interpretation | R | A | — |
-| App deploy / grants / warehouse | — | C | **R/A** |
+| Activity | Viewer | Data Steward | Data Ops | Data Engineer | Platform Admin |
+| --- | --- | --- | --- | --- | --- |
+| View scores / alerts / history | R | R (domain) | R | R | R |
+| Run all checks | — | — | R | **A** | — |
+| Propose monitor | — | R | — | **A** | — |
+| Change weight | — | R | — | **A** | — |
+| Change threshold | — | — | — | **R/A** | — |
+| Deploy / cancel / remove monitor | — | — | — | **R/A** | — |
+| Schedule configuration | — | — | R | **A** | — |
+| AI diagnosis | R | R | R | R | R |
+| Grant / revoke users (Users page) | — | — | — | — | **R/A** |
+| App deploy / UC grants / warehouse | — | — | — | C | **R/A** |
 
 R = Responsible · A = Accountable · C = Consulted · I = Informed
 
@@ -145,18 +150,19 @@ The app now has a login page. **No passwords anywhere**: identity is the Databri
 
 | Role | Rank | How it is obtained | Authority |
 | --- | --- | --- | --- |
-| **Business User** | 1 | self-select | view scores, alerts, run history, generated SQL (read-only) |
-| **Data Steward** | 2 | self-select | + run checks, propose monitors (pending only), AI diagnosis |
-| **DQ Engineer** | 3 | grant required | + deploy/cancel gate, schedule configuration, catalogue ownership |
-| **Platform Admin** | 4 | grant required — workspace admins only | + everything, and in-app user access management (Users page) |
+| **Viewer** | 1 | self-select | view scores, alerts, run history, generated SQL · AI auto-diagnose |
+| **Data Steward** | 2 | self-select (grant adds domain scoping) | + propose monitors (pending only), change monitor weight only, own-domain visibility |
+| **Data Ops** | 3 | grant required | + run checks on demand, manage schedules; cannot author monitors |
+| **Data Engineer** | 4 | grant required | + deploy/cancel/remove gate, weight & threshold changes, catalogue ownership |
+| **Platform Admin** | 5 | grant required — workspace admins only | + everything, and in-app user access management (Users page) |
 
 ### 6.2 Granting and revoking
 
-Grants live in `dqcc.dqcc_config.app_users` (email, role, granted_by, granted_at, status). The two workspace admins are seeded as Platform Admin (`granted_by = workspace-admins-seed`). A Platform Admin grants or revokes roles from the in-app **Users** page; every grant records who made it (audit trail). At sign-in, the granted role is offered directly — a single "Continue as <role>" button, no role cards. Users without a grant see only the two self-select roles (Business User, Data Steward) plus a note that DQ Engineer and Platform Admin are granted by a Platform Admin; selecting a gated role without a grant is refused server-side.
+Grants live in `dqcc.dqcc_config.app_users` (email, role, domain, granted_by, granted_at, status). The **domain** column scopes a Data Steward's visibility — `all`, or a comma-separated table list such as `customers,sales` — set when granting; every other role sees all tables regardless. The two workspace admins are seeded as Platform Admin (`granted_by = workspace-admins-seed`). A Platform Admin grants or revokes roles from the in-app **Users** page; every grant records who made it (audit trail). At sign-in, the granted role is offered directly — a single "Continue as <role>" button, no role cards. Users without a grant see only the two self-select roles (Viewer, Data Steward) plus a note that Data Ops, Data Engineer and Platform Admin are granted by a Platform Admin; selecting a gated role without a grant is refused server-side.
 
 ### 6.3 Enforcement
 
-Every route is gated by rank: view routes 1+, run/propose/diagnose 2+ (steward), deploy/cancel/schedule 3+ (engineer, preserving the FR-16 gate), Users/grant/revoke 4 (admin). Unauthorized attempts get a 403 page explaining which role is needed. Sessions are signed cookies (`DQCC_SESSION_SECRET` env var; POC fallback constant — set the env var in production deployments).
+Every route is gated by rank with role-based capability checks (URS matrix): view routes 1+ (Viewer), **auto-diagnose 1+ (every role)**, run-checks and schedules 3+ (Data Ops), deploy / cancel / remove / weight+threshold edits 4+ (Data Engineer), Users/grant/revoke 5 (Platform Admin). Authoring routes — adding monitors and weight-only edits — are restricted to the AUTHOR roles (Data Steward, Data Engineer, Platform Admin), so Data Ops, though senior to the steward, cannot author monitors. A domain-scoped steward is additionally gated per table (403 outside the domain). Unauthorized attempts get a 403 page explaining which role is needed. Sessions are signed cookies (`DQCC_SESSION_SECRET` env var; POC fallback constant — set the env var in production deployments).
 
 ### 6.4 Responsibilities display
 

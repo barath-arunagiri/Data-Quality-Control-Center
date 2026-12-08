@@ -9,12 +9,13 @@
   {% if request.args.get('revoked') %}<div class="banner ok">Revoked {{ request.args.get('revoked') }}</div>{% endif %}
   {% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
   <table class="grid">
-    <thead><tr><th>Email</th><th>Role</th><th>Granted by</th><th>Granted at</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>Email</th><th>Role</th><th>Domain</th><th>Granted by</th><th>Granted at</th><th>Status</th><th></th></tr></thead>
     <tbody>
     {% for u in users %}
       <tr>
         <td>{{ u.email }}</td>
         <td><span class="badge {{ 'deployed' if u.role == 'Platform Admin' else 'pending' }}">{{ u.role }}</span></td>
+        <td>{{ u.domain }}</td>
         <td>{{ u.granted_by }}</td>
         <td>{{ u.granted_at }}</td>
         <td>{{ u.status }}</td>
@@ -26,7 +27,7 @@
         </td>
       </tr>
     {% else %}
-      <tr><td colspan="6" class="empty">No grants yet</td></tr>
+      <tr><td colspan="7" class="empty">No grants yet</td></tr>
     {% endfor %}
     </tbody>
   </table>
@@ -37,9 +38,12 @@
         {% for r in roles %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
       </select>
     </label>
+    <label>Domain
+      <input name="domain" placeholder="all or table list, e.g. customers,sales" value="all">
+    </label>
     <button class="primary">Grant role</button>
   </form>
-  <p class="note">Business User and Data Steward are self-select at login; DQ Engineer and Platform Admin require a grant made here.</p>
+  <p class="note">Viewer and Data Steward are self-select at login. Data Ops, Data Engineer and Platform Admin require a grant made here. The domain scopes a Data Steward's visibility ('all', or comma-separated table names).</p>
   <h2 class="table-title">Role reference</h2>
   <span class="note">Exactly what each role may do (DQCC_05 section 2) — review before granting.</span>
   <div class="role-ref-grid">

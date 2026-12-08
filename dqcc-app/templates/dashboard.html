@@ -36,9 +36,11 @@
 <section class="panel">
   <div class="panel-head">
     <h2>Checks — latest run ({{ latest_run_at or 'no runs yet' }})</h2>
+    {% if can_run %}
     <form method="post" action="/run-all">
       <button class="primary">Run all checks</button>
     </form>
+    {% endif %}
   </div>
   <div class="breakdown">
     <span class="badge pass">Pass {{ overall.counts['pass'] }}</span>
@@ -72,7 +74,7 @@
 </section>
 
 <section class="panel">
-  <h2>Monitored objects</h2>
+  <h2>Monitored objects {% if current_role == 'Data Steward' %}<span class="badge pending">your domain only</span>{% endif %}</h2>
   <div class="tree">
     <div class="tree-node">📁 {{ catalog }}</div>
     <div class="tree-node indent">📁 {{ schema }} (domain)</div>

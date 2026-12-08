@@ -8,14 +8,19 @@
 {% if request.args.get('deployed') %}<div class="banner ok">Monitor {{ request.args.get('deployed') }} deployed — it is scored from the next run.</div>{% endif %}
 {% if request.args.get('cancelled') %}<div class="banner ok">Pending monitor {{ request.args.get('cancelled') }} cancelled and deleted.</div>{% endif %}
 {% if request.args.get('schedule') %}<div class="banner ok">Schedule saved: {{ request.args.get('schedule') }} (POC: stored, not yet wired to a scheduler).</div>{% endif %}
+{% if request.args.get('weighted') %}<div class="banner ok">Weight updated for {{ request.args.get('weighted') }} — applied from the next run.</div>{% endif %}
+{% if request.args.get('configured') %}<div class="banner ok">Weight + threshold updated for {{ request.args.get('configured') }} — applied from the next run.</div>{% endif %}
+{% if request.args.get('removed') %}<div class="banner ok">Monitor {{ request.args.get('removed') }} removed — it no longer executes or scores (kept for audit).</div>{% endif %}
 {% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
 
 <section class="panel">
   <div class="panel-head">
     <h2>Attached monitors · DQ score {% if stats.score is not none %}{{ stats.score }}%{% else %}—{% endif %} ({{ stats.earned_weight }}/{{ stats.total_weight }} weight)</h2>
+    {% if can_run %}
     <form method="post" action="/table/{{ table }}/run">
       <button class="primary">Run all checks</button>
     </form>
+    {% endif %}
   </div>
   <table class="grid">
     <thead><tr><th>Monitor</th><th>Metric</th><th>Column</th><th>Threshold</th><th>Weight</th><th>Severity</th><th>Config status</th><th>Last observed</th><th>Last result</th><th></th></tr></thead>
@@ -35,6 +40,22 @@
         {% if m.monitor_id in results and results[m.monitor_id].status in ('fail', 'warning') %}
           <a class="btn" href="/table/{{ table }}/diagnose/{{ m.monitor_id }}">Auto-diagnose</a>
         {% endif %}
+        {% if m.status == 'deployed' and can_author %}
+        <form method="post" action="/table/{{ table }}/edit-weight/{{ m.monitor_id }}" class="inline-form">
+          <label class="mini">weight <input name="weight" type="number" min="1" max="50" value="{{ m.weight }}" style="width:5ch"></label>
+          <button class="btn">Set</button>
+        </form>
+        {% endif %}
+        {% if m.status == 'deployed' and can_gate %}
+        <form method="post" action="/table/{{ table }}/edit-config/{{ m.monitor_id }}" class="inline-form">
+          <label class="mini">threshold <input name="threshold" type="number" step="any" value="{{ m.threshold }}" style="width:7ch"></label>
+          <button class="btn">Save</button>
+        </form>
+        <form method="post" action="/table/{{ table }}/remove/{{ m.monitor_id }}"
+              onsubmit="return confirm('Remove {{ m.monitor_id }}? It stops scoring but stays stored for audit.')">
+          <button class="danger">Remove</button>
+        </form>
+        {% endif %}
       </td>
     </tr>
     {% endfor %}
@@ -46,6 +67,7 @@
       <div class="sqlitem"><strong>{{ m.monitor_id }}</strong><pre>{{ m.sql }}</pre></div>
     {% endfor %}
   </details>
+  {% if can_run %}
   <form method="post" action="/table/{{ table }}/schedule" class="inline-form">
     <label>Schedule:
       <select name="schedule">
@@ -55,8 +77,10 @@
     <button>Save</button>
     <span class="note">POC: runs are on-demand; the schedule is stored but no scheduler is wired.</span>
   </form>
+  {% endif %}
 </section>
 
+{% if can_author %}
 <section class="panel">
   <h2>Add monitor — no-code</h2>
   <form method="post" action="/table/{{ table }}/add-monitor" class="addform">
@@ -97,10 +121,12 @@
     <div class="param-field" data-for="row_count_deviation"><label>Expected rows <input name="expected_rows" type="number" placeholder="1000" required></label></div>
 
     <button class="primary">Add as pending</button>
-    <span class="note">New monitors are PENDING until an engineer explicitly deploys them.</span>
+    <span class="note">New monitors are PENDING until a Data Engineer explicitly deploys them.</span>
   </form>
 </section>
+{% endif %}
 
+{% if can_gate %}
 <section class="panel">
   <h2>Engineering — pending deployment (approval gate)</h2>
   {% if pending %}
@@ -123,6 +149,7 @@
   {% endfor %}
   {% else %}<p class="empty">No pending monitors.</p>{% endif %}
 </section>
+{% endif %}
 
 <script>
   const sel = document.getElementById('metric');

@@ -37,39 +37,56 @@ SEVERITIES = ["low", "medium", "high", "critical"]
 SCHEDULES = ["on-demand", "hourly", "4h", "12h", "daily"]
 STATUS_CLASSES = {"pass": "pass", "warning": "warn", "fail": "fail", "execution_error": "err"}
 
-# In-app login roles (DQCC_05 sections 1 and 6). Rank orders authority;
-# self-select roles need no grant, gated roles require an active grant in app_users.
+# In-app login roles (DQCC_05 sections 1, 2 and 6) — aligned with the URS
+# roles matrix (Viewer / Data Steward / Data Ops / Data Engineer, plus a
+# Platform Admin for grants). Rank orders authority; self-select roles need
+# no grant, gated roles require an active grant in app_users.
+# NOTE: capability checks are NOT purely rank-based — proposing monitors and
+# editing weights belong to the AUTHOR roles (steward/engineer/admin) while
+# Data Ops outranks the steward but must not author monitors (URS matrix).
 ROLES = {
-    "Business User": {
+    "Viewer": {
         "rank": 1, "self_select": True,
-        "summary": "Read-only: dashboard scores, alerts, run history and generated SQL.",
+        "summary": "Read-only: dashboard scores, alerts, run history, generated SQL — plus AI auto-diagnose on failures.",
         "resp": ["View overall/table DQ scores and trend", "Triage the active-alerts feed",
                  "Inspect per-monitor results, evidence and generated SQL", "Review run history",
-                 "Cannot run checks, propose or change monitors"],
+                 "Trigger AI auto-diagnose on a failed check (advisory only)",
+                 "Cannot run checks, author or change monitors"],
     },
     "Data Steward": {
         "rank": 2, "self_select": True,
-        "summary": "Business persona: everything a Business User can, plus running checks and proposing monitors (pending only).",
-        "resp": ["Run all checks / per-table checks on demand",
+        "summary": "Domain persona: proposes monitors (pending only) and may adjust monitor weights — sees own domain only.",
+        "resp": ["See catalogs, tables and alerts for the OWN DOMAIN only",
                  "Propose monitors via the no-code form (saved PENDING, never scores)",
-                 "Trigger AI auto-diagnose on failed checks (advisory only)",
-                 "View scores, alerts, history and SQL"],
+                 "Change monitor WEIGHT only (threshold changes need an engineer)",
+                 "Trigger AI auto-diagnose (advisory only)",
+                 "Cannot run checks, change schedules, deploy or remove monitors"],
     },
-    "DQ Engineer": {
+    "Data Ops": {
         "rank": 3, "self_select": False,
-        "summary": "Engineering persona: gate authority — deploys or cancels pending monitors and owns the catalogue.",
-        "resp": ["Deploy / cancel pending monitors (approval gate: pending to deployed)",
-                 "Own thresholds, weights, severities and the metric catalogue",
-                 "Set per-table schedules", "Everything the Data Steward can do"],
+        "summary": "Operational persona: runs checks on demand and manages schedules — cannot author or modify monitors.",
+        "resp": ["Run all checks / per-table checks on demand",
+                 "Change per-table schedules",
+                 "Trigger AI auto-diagnose", "Cannot add, edit, deploy or remove monitors"],
+    },
+    "Data Engineer": {
+        "rank": 4, "self_select": False,
+        "summary": "Gate authority: deploys, cancels, removes monitors; owns weights, thresholds, severities and the catalogue.",
+        "resp": ["Deploy / cancel / remove monitors (approval gate: pending to deployed)",
+                 "Change monitor weight AND threshold", "See all catalogs and tables",
+                 "Own the metric catalogue and scoring scheme",
+                 "Trigger AI auto-diagnose"],
     },
     "Platform Admin": {
-        "rank": 4, "self_select": False,
+        "rank": 5, "self_select": False,
         "summary": "Workspace administrator: full authority plus in-app user access management. No password — identity is the workspace login.",
         "resp": ["Grant and revoke in-app roles for users (Users page)",
-                 "Everything the DQ Engineer can do",
+                 "Everything the Data Engineer can do",
                  "App deployment (Git), UC grants and warehouse management (outside the app)"],
     },
 }
+
+AUTHOR_ROLES = ("Data Steward", "Data Engineer", "Platform Admin")  # may propose/weight-edit (not Data Ops)
 
 # No-code monitor catalogue (mirrors the DQ rule catalogue, deliverable 04).
 METRICS = {
@@ -190,11 +207,13 @@ def sqlval(v):
 # ---------------- config / results access ----------------
 
 
-def fetch_monitors(status=None, table=None):
+def fetch_monitors(status=None, table=None, include_removed=False):
     sql = f"SELECT {', '.join(MONITOR_COLS)} FROM {cur_catalog()}.dqcc_config.monitors"
     conds = []
     if status:
         conds.append(f"status = '{esc(status)}'")
+    elif not include_removed:  # removed monitors stay stored for audit but never surface
+        conds.append("status != 'removed'")
     if table:
         conds.append(f"table_name = '{esc(table)}'")
     if conds:
@@ -457,9 +476,13 @@ def run_checks(tables=None):
 
 @app.context_processor
 def inject_globals():
+    role = session.get("role")
     return {"catalog": cur_catalog(), "schema": SCHEMA, "klasses": STATUS_CLASSES,
-            "current_user": session.get("user"), "current_role": session.get("role"),
-            "is_admin": role_rank(session.get("role")) >= 4}
+            "current_user": session.get("user"), "current_role": role,
+            "is_admin": role_rank(role) >= 5,
+            "can_author": role in AUTHOR_ROLES,
+            "can_run": role_rank(role) >= 3,
+            "can_gate": role_rank(role) >= 4}
 
 
 # ---------------- login & roles (DQCC_05 section 6) ----------------
@@ -480,16 +503,48 @@ def current_identity():
     return email, username
 
 
-def fetch_granted_role(email):
-    rows = q(f"SELECT role FROM {APP_USERS_TABLE} "
+def fetch_grant(email):
+    """(role, domain) of the latest active grant, or (None, None)."""
+    rows = q(f"SELECT role, COALESCE(domain, 'all') FROM {APP_USERS_TABLE} "
              f"WHERE lower(email) = '{esc(email)}' AND status = 'active' "
              f"ORDER BY granted_at DESC LIMIT 1")
-    return rows[0][0] if rows and rows[0] else None
+    return (rows[0][0], rows[0][1]) if rows and rows[0] else (None, None)
 
 
 def require_rank(rank):
-    """Gate a route by role authority (DQCC_05): 1 Business User .. 4 Platform Admin."""
+    """Gate a route by role authority (DQCC_05): 1 Viewer .. 5 Platform Admin."""
     if role_rank(session.get("role")) < rank:
+        abort(403)
+
+
+def require_author():
+    """Author roles only: propose monitors / edit weights (URS matrix: Data Ops
+    outranks the steward but must not author monitors)."""
+    if session.get("role") not in AUTHOR_ROLES:
+        abort(403)
+
+
+def allowed_domain():
+    """Set of table names the session may see, or None for every table.
+    URS matrix: a Data Steward sees 'own domain only'; every other role sees All.
+    Domain comes from the grant in app_users (self-selected stewards are 'all'
+    until a Platform Admin scopes them via the Users page)."""
+    if session.get("role") != "Data Steward":
+        return None
+    dom = (session.get("domain") or "all").strip()
+    if dom.lower() == "all":
+        return None
+    return {t.strip() for t in dom.split(",") if t.strip()}
+
+
+def visible_tables(tables):
+    dom = allowed_domain()
+    return sorted(t for t in tables if dom is None or t in dom)
+
+
+def require_table_visible(table):
+    dom = allowed_domain()
+    if dom is not None and table not in dom:
         abort(403)
 
 
@@ -509,7 +564,7 @@ def forbidden(_e):
 @app.route("/login", methods=["GET", "POST"])
 def login():
     email, username = current_identity()
-    granted = fetch_granted_role(email)
+    granted, granted_domain = fetch_grant(email)
     catalogs = dqcc_catalogs()
     error = None
     if request.method == "POST":
@@ -527,6 +582,9 @@ def login():
             session["user"] = email
             session["role"] = chosen
             session["catalog"] = catalog
+            # URS matrix: steward visibility is domain-scoped from the grant;
+            # self-selected stewards and all other roles see every table.
+            session["domain"] = granted_domain if chosen == "Data Steward" and granted == "Data Steward" else "all"
             return redirect("/")
     return render_template("login.html", email=email, username=username,
                            granted=granted, roles=ROLES, error=error,
@@ -541,31 +599,37 @@ def logout():
 
 @app.route("/users")
 def users_page():
-    require_rank(4)
-    rows = q(f"SELECT email, role, granted_by, granted_at, status FROM {APP_USERS_TABLE} "
+    require_rank(5)
+    rows = q(f"SELECT email, role, granted_by, granted_at, status, COALESCE(domain, 'all') FROM {APP_USERS_TABLE} "
              f"ORDER BY role, email")
     users = [{"email": r[0], "role": r[1], "granted_by": r[2],
-              "granted_at": r[3], "status": r[4]} for r in rows]
+              "granted_at": r[3], "status": r[4], "domain": r[5]} for r in rows]
     return render_template("users.html", users=users, roles=ROLES)
 
 
 @app.route("/users/grant", methods=["POST"])
 def grant_role():
-    require_rank(4)
+    require_rank(5)
     email = request.form.get("email", "").strip().lower()
     role = request.form.get("role", "")
+    domain = request.form.get("domain", "all").strip() or "all"
+    # domain: 'all' or comma-separated table names (used for Data Steward scoping)
+    if domain.lower() != "all":
+        for part in domain.split(","):
+            ident(part.strip())
+        domain = ",".join(p.strip() for p in domain.split(",") if p.strip())
     if role not in ROLES or not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+", email):
         return redirect("/users?error=Invalid+email+or+role")
     now = now_str()
     q(f"DELETE FROM {APP_USERS_TABLE} WHERE lower(email) = '{esc(email)}'")
-    q(f"INSERT INTO {APP_USERS_TABLE} (email, role, granted_by, granted_at, status) "
-      f"VALUES ('{esc(email)}', '{esc(role)}', '{esc(session.get('user') or 'admin')}', '{now}', 'active')")
+    q(f"INSERT INTO {APP_USERS_TABLE} (email, role, granted_by, granted_at, status, domain) "
+      f"VALUES ('{esc(email)}', '{esc(role)}', '{esc(session.get('user') or 'admin')}', '{now}', 'active', '{esc(domain)}')")
     return redirect(f"/users?granted={quote(email)}")
 
 
 @app.route("/users/revoke", methods=["POST"])
 def revoke_role():
-    require_rank(4)
+    require_rank(5)
     email = request.form.get("email", "").strip().lower()
     q(f"DELETE FROM {APP_USERS_TABLE} WHERE lower(email) = '{esc(email)}'")
     return redirect(f"/users?revoked={quote(email)}")
@@ -573,11 +637,12 @@ def revoke_role():
 
 @app.route("/")
 def dashboard():
-    all_monitors = fetch_monitors()
+    all_monitors = [m for m in fetch_monitors()
+                    if allowed_domain() is None or m["table_name"] in allowed_domain()]
     deployed = [m for m in all_monitors if m["status"] == "deployed"]
     results = latest_results()
     overall = compute_scores(deployed, results)
-    tables = sorted({m["table_name"] for m in all_monitors})
+    tables = visible_tables({m["table_name"] for m in all_monitors})
     per_table = {t: compute_scores([m for m in deployed if m["table_name"] == t], results)
                  for t in tables}
 
@@ -626,7 +691,7 @@ def dashboard():
 
 @app.route("/run-all", methods=["POST"])
 def run_all():
-    require_rank(2)  # DQCC_05: Data Steward+ may run checks
+    require_rank(3)  # DQCC_05 / URS matrix: Data Ops+ runs checks (steward cannot)
     run_id, n = run_checks()
     return redirect(f"/?ran={run_id}")
 
@@ -634,6 +699,7 @@ def run_all():
 @app.route("/table/<table>")
 def table_page(table):
     ident(table)
+    require_table_visible(table)  # URS matrix: steward sees own domain only
     monitors = fetch_monitors(table=table)
     for m in monitors:
         try:
@@ -659,7 +725,7 @@ def table_page(table):
 
 @app.route("/table/<table>/run", methods=["POST"])
 def run_table(table):
-    require_rank(2)
+    require_rank(3)  # DQCC_05 / URS matrix: Data Ops+ runs checks
     ident(table)
     run_id, _n = run_checks(tables=[table])
     return redirect(f"/table/{table}?ran={run_id}")
@@ -667,7 +733,7 @@ def run_table(table):
 
 @app.route("/table/<table>/schedule", methods=["POST"])
 def set_schedule(table):
-    require_rank(3)  # DQCC_05: engineer owns schedule configuration
+    require_rank(3)  # DQCC_05 / URS matrix: Data Ops+ manages schedules
     ident(table)
     schedule = request.form.get("schedule", "on-demand")
     if schedule not in SCHEDULES:
@@ -683,8 +749,9 @@ def set_schedule(table):
 
 @app.route("/table/<table>/add-monitor", methods=["POST"])
 def add_monitor(table):
-    require_rank(2)
+    require_author()  # URS matrix: Data Ops must not add monitors
     ident(table)
+    require_table_visible(table)
     try:
         metric = request.form.get("metric", "")
         if metric not in METRICS:
@@ -759,7 +826,7 @@ def add_monitor(table):
 
 @app.route("/table/<table>/deploy/<monitor_id>", methods=["POST"])
 def deploy_monitor(table, monitor_id):
-    require_rank(3)  # FR-16 gate: DQ Engineer+ only
+    require_rank(4)  # FR-16 gate: Data Engineer+ only
     ident(table)
     q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET status = 'deployed', updated_at = '{now_str()}' "
       f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
@@ -768,10 +835,53 @@ def deploy_monitor(table, monitor_id):
 
 @app.route("/table/<table>/cancel/<monitor_id>", methods=["POST"])
 def cancel_monitor(table, monitor_id):
-    require_rank(3)  # FR-16 gate: DQ Engineer+ only
+    require_rank(4)  # FR-16 gate: Data Engineer+ only
     ident(table)
     q(f"DELETE FROM {cur_catalog()}.dqcc_config.monitors WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
     return redirect(f"/table/{table}?cancelled={monitor_id}")
+
+
+@app.route("/table/<table>/remove/<monitor_id>", methods=["POST"])
+def remove_monitor(table, monitor_id):
+    require_rank(4)  # URS matrix: only the Data Engineer removes monitors
+    ident(table)
+    # audit-friendly: flag as removed (kept, never executed) instead of deleting
+    q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET status = 'removed', updated_at = '{now_str()}' "
+      f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed'")
+    return redirect(f"/table/{table}?removed={monitor_id}")
+
+
+@app.route("/table/<table>/edit-weight/<monitor_id>", methods=["POST"])
+def edit_weight(table, monitor_id):
+    require_author()  # URS matrix: steward may change WEIGHT only (Data Ops cannot)
+    ident(table)
+    try:
+        weight = int(float(request.form.get("weight", "")))
+        if not 1 <= weight <= 50:
+            raise ValueError("weight must be within 1-50 (D2 proposed)")
+        q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET weight = {weight}, updated_at = '{now_str()}' "
+          f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed'")
+        return redirect(f"/table/{table}?weighted={monitor_id}")
+    except Exception as exc:
+        return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
+
+
+@app.route("/table/<table>/edit-config/<monitor_id>", methods=["POST"])
+def edit_config(table, monitor_id):
+    require_rank(4)  # URS matrix: only the Data Engineer changes weight AND threshold
+    ident(table)
+    try:
+        weight = int(float(request.form.get("weight", "")))
+        threshold = float(request.form.get("threshold", ""))
+        if not 1 <= weight <= 50:
+            raise ValueError("weight must be within 1-50 (D2 proposed)")
+        if threshold < 0:
+            raise ValueError("threshold must be >= 0")
+        q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET weight = {weight}, threshold = {threshold}, "
+          f"updated_at = '{now_str()}' WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed'")
+        return redirect(f"/table/{table}?configured={monitor_id}")
+    except Exception as exc:
+        return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
 
 
 def _diag_bullets(s):
@@ -796,8 +906,9 @@ def parse_diagnosis(text):
 
 @app.route("/table/<table>/diagnose/<monitor_id>")
 def diagnose(table, monitor_id):
-    require_rank(2)  # DQCC_05: steward or engineer may trigger advisory diagnosis
+    require_rank(1)  # URS matrix: auto-diagnose is open to every role
     ident(table)
+    require_table_visible(table)  # steward domain scoping still applies
     m = next((x for x in fetch_monitors() if x["monitor_id"] == monitor_id), None)
     r = latest_results().get(monitor_id)
     if not m or not r:
