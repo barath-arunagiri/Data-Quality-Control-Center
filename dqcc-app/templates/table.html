@@ -38,6 +38,7 @@
       <td>{% if m.monitor_id in results and results[m.monitor_id].observed_value is not none %}{{ '%g'|format(results[m.monitor_id].observed_value) }}{% else %}—{% endif %}</td>
       <td>{% if m.monitor_id in results %}<span class="badge {{ klasses[results[m.monitor_id].status] }}">{{ results[m.monitor_id].status }}</span>{% else %}—{% endif %}</td>
       <td>
+        <div class="row-actions">
         {% if m.monitor_id in results and results[m.monitor_id].status in ('fail', 'warning') %}
           <a class="btn" href="/table/{{ table }}/diagnose/{{ m.monitor_id }}">Auto-diagnose</a>
         {% endif %}
@@ -57,6 +58,7 @@
           <button class="danger">Remove</button>
         </form>
         {% endif %}
+        </div>
       </td>
     </tr>
     {% endfor %}

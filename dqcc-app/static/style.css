@@ -140,9 +140,12 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .alerts-table td form select { margin: 0; font-size: 12px; padding: 3px 6px; }
 /* monitors grid: top-align each row so the Actions control stack lines up with the row data */
 #mon-grid td { vertical-align: top; }
-#mon-grid td:last-child .inline-form { margin-top: 8px; }
-#mon-grid td:last-child form { margin-top: 8px; }
-#mon-grid td:last-child .btn { margin-top: 2px; }
+#mon-grid td:last-child { white-space: nowrap; width: 1%; }
+.row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.row-actions .inline-form { margin: 0; gap: 6px; }
+.row-actions label.mini { margin: 0; }
+.row-actions input { margin-left: 4px; padding: 4px 6px; }
+.row-actions .btn, .row-actions button { padding: 3px 10px; font-size: 12px; }
 .badge.astate { margin-right: 6px; }
 .sqlitem strong { margin-right: 8px; }
 .copy-sql { font-size: 11px; padding: 2px 8px; }
