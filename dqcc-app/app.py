@@ -236,6 +236,46 @@ def fetch_settings():
     return {r[0]: r[1] for r in q(f"SELECT table_name, schedule FROM {cur_catalog()}.dqcc_config.table_settings")}
 
 
+# Alert triage states (wireframe: Open/Acknowledged/Investigating/Resolved).
+# States are set manually by Data Ops+ and persist in dqcc_config.alert_states;
+# the alert itself is still derived from failed/warning check results.
+ALERT_STATES = ["Open", "Acknowledged", "Investigating", "Resolved"]
+
+
+def ago_str(ts):
+    """Humanised 'x min ago' from a 'YYYY-MM-DD HH:MM:SS' UTC timestamp."""
+    try:
+        dt = datetime.strptime(str(ts)[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return str(ts)
+    secs = max(0.0, (datetime.now(timezone.utc) - dt).total_seconds())
+    if secs < 60:
+        return "just now"
+    if secs < 3600:
+        return f"{int(secs // 60)} min ago"
+    if secs < 86400:
+        return f"{int(secs // 3600)} h ago"
+    return f"{int(secs // 86400)} d ago"
+
+
+def alert_states_table():
+    return f"{cur_catalog()}.dqcc_config.alert_states"
+
+
+def ensure_alert_states():
+    q(f"CREATE TABLE IF NOT EXISTS {alert_states_table()} "
+      f"(monitor_id STRING, state STRING, updated_by STRING, updated_at STRING)")
+
+
+def fetch_alert_states():
+    """monitor_id -> {'state', 'updated_at'} for manually triaged alerts (default Open)."""
+    try:
+        rows = q(f"SELECT monitor_id, state, updated_at FROM {alert_states_table()}")
+    except Exception:  # table missing in an older DQCC deployment
+        return {}
+    return {r[0]: {"state": r[1], "updated_at": r[2]} for r in rows if r and r[0]}
+
+
 def latest_results():
     """monitor_id -> latest result row (by executed_at)."""
     cols = ", ".join(f"r.{c}" for c in RESULT_COLS)
@@ -646,6 +686,7 @@ def dashboard():
     per_table = {t: compute_scores([m for m in deployed if m["table_name"] == t], results)
                  for t in tables}
 
+    states = fetch_alert_states()
     alerts = []
     for m in deployed:
         r = results.get(m["monitor_id"])
@@ -657,11 +698,15 @@ def dashboard():
             sev = "CRITICAL"
         else:
             sev = "WARNING"
+        st = states.get(m["monitor_id"]) or {}
         alerts.append({"monitor_id": m["monitor_id"], "table": m["table_name"],
                       "severity": sev, "observed": r["observed_value"],
-                      "threshold": m["threshold"]})
+                      "threshold": m["threshold"],
+                      "state": st.get("state") or "Open",
+                      "state_at": st.get("updated_at")})
     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
-    alerts.sort(key=lambda a: order[a["severity"]])
+    state_order = {"Open": 0, "Acknowledged": 1, "Investigating": 1, "Resolved": 2}
+    alerts.sort(key=lambda a: (order[a["severity"]], state_order.get(a["state"], 0)))
 
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
     checks_24h = int((q(f"SELECT COUNT(*) AS n FROM {cur_catalog()}.dqcc_results.monitor_results WHERE executed_at >= '{cutoff}'")
@@ -682,11 +727,29 @@ def dashboard():
                 fresh[m["table_name"]] = d if cur is None else min(cur, d)
     fresh_ok = all(v <= FRESHNESS_SLA_DAYS for v in fresh.values()) if fresh else None
 
+    # per-table last-run timestamps for the tree (wireframe: "last run 4 min ago")
+    last_run = {}
+    for m in deployed:
+        r = results.get(m["monitor_id"])
+        if r and r.get("executed_at"):
+            t = m["table_name"]
+            if t not in last_run or str(r["executed_at"]) > str(last_run[t]):
+                last_run[t] = r["executed_at"]
+    last_ago = {t: ago_str(ts) for t, ts in last_run.items()}
+
+    # 14-day trend chart: daily average of the overall score (wireframe: "last 14 days")
+    by_day = {}
+    for r in runs:
+        if r["score"] is not None and r["executed_at"]:
+            by_day.setdefault(str(r["executed_at"])[:10], []).append(r["score"])
+    chart = [{"day": d, "score": round(sum(v) / len(v), 1)} for d, v in sorted(by_day.items())][-14:]
+
     return render_template("dashboard.html", overall=overall, tables=tables,
                            per_table=per_table, alerts=alerts, checks_24h=checks_24h,
                            week_avg=week_avg, trend=runs[-10:], fresh=fresh,
                            fresh_ok=fresh_ok, sla_days=FRESHNESS_SLA_DAYS,
-                           latest_run_at=max((r["executed_at"] for r in results.values()), default=None))
+                           latest_run_at=max((r["executed_at"] for r in results.values()), default=None),
+                           last_ago=last_ago, chart=chart, alert_states=ALERT_STATES)
 
 
 @app.route("/run-all", methods=["POST"])
@@ -694,6 +757,25 @@ def run_all():
     require_rank(3)  # DQCC_05 / URS matrix: Data Ops+ runs checks (steward cannot)
     run_id, n = run_checks()
     return redirect(f"/?ran={run_id}")
+
+
+@app.route("/alert-state/<monitor_id>", methods=["POST"])
+def set_alert_state(monitor_id):
+    """Manual alert triage (Open/Acknowledged/Investigating/Resolved) — Data Ops+ (URS matrix)."""
+    require_rank(3)
+    state = request.form.get("state", "Open")
+    if state not in ALERT_STATES:
+        state = "Open"
+    m = next((x for x in fetch_monitors() if x["monitor_id"] == monitor_id), None)
+    if not m:
+        abort(404)
+    require_table_visible(m["table_name"])  # steward domain scoping still applies
+    ensure_alert_states()
+    now = now_str()
+    q(f"DELETE FROM {alert_states_table()} WHERE monitor_id = '{esc(monitor_id)}'")
+    q(f"INSERT INTO {alert_states_table()} (monitor_id, state, updated_by, updated_at) "
+      f"VALUES ('{esc(monitor_id)}', '{esc(state)}', '{esc(session.get('user') or '')}', '{now}')")
+    return redirect(f"/?state={quote(f'{monitor_id}: {state}')}")
 
 
 @app.route("/table/<table>")

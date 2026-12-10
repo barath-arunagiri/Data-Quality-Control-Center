@@ -59,7 +59,16 @@
     {% for a in alerts %}
       <tr>
         <td><span class="badge {{ a.severity }}">{{ a.severity }}</span></td>
-        <td>Open</td>
+        <td>
+          <span class="badge astate {{ 'pending' if a.state == 'Open' else ('pass' if a.state == 'Resolved' else 'warn') }}">{{ a.state }}</span>
+          {% if can_run %}
+          <form method="post" action="/alert-state/{{ a.monitor_id }}">
+            <select name="state" onchange="this.form.submit()" title="Triage state (Data Ops+)">
+              {% for s in alert_states %}<option value="{{ s }}" {% if s == a.state %}selected{% endif %}>{{ s }}</option>{% endfor %}
+            </select>
+          </form>
+          {% endif %}
+        </td>
         <td>{{ a.monitor_id }}</td>
         <td><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
         <td>{% if a.observed is not none %}{{ '%g'|format(a.observed) }}{% else %}—{% endif %}</td>
@@ -70,11 +79,12 @@
     </tbody>
   </table>
   {% else %}<p class="empty">No open alerts.</p>{% endif %}
-  <p class="note">POC: states Open/Acknowledged/Investigating/Resolved — this build derives Open alerts from failed checks; other states and notifications are a documented deferral.</p>
+  <p class="note">Alerts are derived from failed/warning checks; triage states (Open/Acknowledged/Investigating/Resolved) are set manually by Data Ops+ and persist in dqcc_config.alert_states. Notifications remain a documented deferral.</p>
 </section>
 
 <section class="panel">
   <h2>Monitored objects {% if current_role == 'Data Steward' %}<span class="badge pending">your domain only</span>{% endif %}</h2>
+  <input class="tree-search" type="text" placeholder="Filter tables by name…" oninput="dqccFilter(this, '.tree-row')">
   <div class="tree">
     <div class="tree-node">📁 {{ catalog }}</div>
     <div class="tree-node indent">📁 {{ schema }} (domain)</div>
@@ -83,11 +93,28 @@
       <span>🗄 {{ t }}</span>
       <span>score {% if per_table[t].score is not none %}{{ per_table[t].score }}%{% else %}—{% endif %}</span>
       <span>{{ per_table[t].counts['fail'] }} failed checks</span>
-      <span>{% if t in fresh %}{{ fresh[t] }}d old{% else %}freshness n/a{% endif %}</span>
+      <span>{% if t in fresh %}{{ fresh[t] }}d · <span class="chip {{ 'ok' if fresh[t] <= sla_days else 'bad' }}">{{ 'Within SLA' if fresh[t] <= sla_days else 'SLA breach' }}</span>{% else %}freshness n/a{% endif %}</span>
+      <span class="note">{% if t in last_ago %}last run {{ last_ago[t] }}{% else %}no runs yet{% endif %}</span>
       <a class="btn" href="/table/{{ t }}">Inspect →</a>
     </div>
     {% endfor %}
   </div>
+</section>
+
+<section class="panel">
+  <h2>DQ score trend — daily average, last 14 days</h2>
+  {% if chart %}
+  <div class="trendchart" role="img" aria-label="Daily average overall DQ score for the last 14 days">
+    {% for c in chart %}
+    <div class="tbar" title="{{ c.day }} — {{ c.score }}%">
+      <span class="tval">{{ c.score }}</span>
+      <div class="tfill {{ 'pass' if c.score >= 90 else ('warn' if c.score >= 70 else 'fail') }}" style="height: {{ c.score }}%"></div>
+      <span class="tday">{{ c.day[5:] }}</span>
+    </div>
+    {% endfor %}
+  </div>
+  <p class="note">Each bar is the day's average overall score (earned weight / total weight × 100).</p>
+  {% else %}<p class="empty">No runs recorded yet — use “Run all checks”.</p>{% endif %}
 </section>
 
 <section class="panel">

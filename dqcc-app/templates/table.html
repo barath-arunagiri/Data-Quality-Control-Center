@@ -22,7 +22,8 @@
     </form>
     {% endif %}
   </div>
-  <table class="grid">
+  <input class="tree-search" type="text" placeholder="Filter monitors by id, metric or column…" oninput="dqccFilter(this, '#mon-grid tbody tr')">
+  <table class="grid" id="mon-grid">
     <thead><tr><th>Monitor</th><th>Metric</th><th>Column</th><th>Threshold</th><th>Weight</th><th>Severity</th><th>Config status</th><th>Last observed</th><th>Last result</th><th></th></tr></thead>
     <tbody>
     {% for m in monitors %}
@@ -64,7 +65,9 @@
   <details class="sqlbox">
     <summary>Read-only: generated SQL for each monitor</summary>
     {% for m in monitors %}
-      <div class="sqlitem"><strong>{{ m.monitor_id }}</strong><pre>{{ m.sql }}</pre></div>
+      <div class="sqlitem"><strong>{{ m.monitor_id }}</strong>
+        <button class="btn copy-sql" data-target="sql-{{ m.monitor_id }}">Copy</button>
+        <pre id="sql-{{ m.monitor_id }}">{{ m.sql }}</pre></div>
     {% endfor %}
   </details>
   {% if can_run %}

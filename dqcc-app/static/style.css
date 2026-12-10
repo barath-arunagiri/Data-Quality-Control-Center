@@ -120,3 +120,22 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .diag-tech { grid-column: 1 / -1; }
 .diag-tech summary { cursor: pointer; font-weight: 600; font-size: 14px; }
 .diag-tech pre { margin: 10px 0 0; white-space: pre-wrap; }
+
+/* wireframe fits, 2026-12-10: trend chart, SLA chips, live filter, alert triage, SQL copy */
+.trendchart { display: flex; align-items: flex-end; gap: 6px; height: 150px; padding: 10px 4px 0; border-bottom: 1px solid var(--line); }
+.tbar { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+.tfill { width: 70%; max-width: 34px; border-radius: 4px 4px 0 0; background: var(--accent); }
+.tfill.pass { background: var(--green); }
+.tfill.warn { background: var(--amber); }
+.tfill.fail { background: var(--red); }
+.tval { font-size: 10px; color: var(--muted); margin-bottom: 2px; }
+.tday { font-size: 10px; color: var(--muted); margin-top: 6px; white-space: nowrap; }
+.chip { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+.chip.ok { background: rgba(26,127,55,.12); color: var(--green); }
+.chip.bad { background: rgba(207,34,46,.12); color: var(--red); }
+.tree-search { width: 100%; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+td form { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+td form select { margin: 0; font-size: 12px; padding: 3px 6px; }
+.badge.astate { margin-right: 6px; }
+.sqlitem strong { margin-right: 8px; }
+.copy-sql { font-size: 11px; padding: 2px 8px; }
