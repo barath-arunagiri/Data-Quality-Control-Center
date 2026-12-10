@@ -138,6 +138,11 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 /* scoped to the dashboard alerts table only — must not restyle the action forms on table pages */
 .alerts-table td form { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
 .alerts-table td form select { margin: 0; font-size: 12px; padding: 3px 6px; }
+/* monitors grid: top-align each row so the Actions control stack lines up with the row data */
+#mon-grid td { vertical-align: top; }
+#mon-grid td:last-child .inline-form { margin-top: 8px; }
+#mon-grid td:last-child form { margin-top: 8px; }
+#mon-grid td:last-child .btn { margin-top: 2px; }
 .badge.astate { margin-right: 6px; }
 .sqlitem strong { margin-right: 8px; }
 .copy-sql { font-size: 11px; padding: 2px 8px; }
