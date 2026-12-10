@@ -42,17 +42,26 @@
         {% if m.monitor_id in results and results[m.monitor_id].status in ('fail', 'warning') %}
           <a class="btn" href="/table/{{ table }}/diagnose/{{ m.monitor_id }}">Auto-diagnose</a>
         {% endif %}
-        {% if m.status == 'deployed' and can_author %}
-        <form method="post" action="/table/{{ table }}/edit-weight/{{ m.monitor_id }}" class="inline-form">
-          <label class="mini">weight <input name="weight" type="number" min="1" max="50" value="{{ m.weight }}" style="width:5ch"></label>
-          <button class="btn">Set</button>
-        </form>
+        {% if m.status == 'deployed' and (can_author or can_gate) %}
+        <details class="row-edit">
+          <summary class="btn">Edit ▾</summary>
+          <div class="row-edit-pop">
+            {% if can_author %}
+            <form method="post" action="/table/{{ table }}/edit-weight/{{ m.monitor_id }}" class="inline-form">
+              <label class="mini">weight <input name="weight" type="number" min="1" max="50" value="{{ m.weight }}" style="width:5ch"></label>
+              <button class="btn">Set</button>
+            </form>
+            {% endif %}
+            {% if can_gate %}
+            <form method="post" action="/table/{{ table }}/edit-config/{{ m.monitor_id }}" class="inline-form">
+              <label class="mini">threshold <input name="threshold" type="number" step="any" value="{{ m.threshold }}" style="width:7ch"></label>
+              <button class="btn">Save</button>
+            </form>
+            {% endif %}
+          </div>
+        </details>
         {% endif %}
         {% if m.status == 'deployed' and can_gate %}
-        <form method="post" action="/table/{{ table }}/edit-config/{{ m.monitor_id }}" class="inline-form">
-          <label class="mini">threshold <input name="threshold" type="number" step="any" value="{{ m.threshold }}" style="width:7ch"></label>
-          <button class="btn">Save</button>
-        </form>
         <form method="post" action="/table/{{ table }}/remove/{{ m.monitor_id }}"
               onsubmit="return confirm('Remove {{ m.monitor_id }}? It stops scoring but stays stored for audit.')">
           <button class="danger">Remove</button>

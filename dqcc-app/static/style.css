@@ -140,12 +140,16 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .alerts-table td form select { margin: 0; font-size: 12px; padding: 3px 6px; }
 /* monitors grid: top-align each row so the Actions control stack lines up with the row data */
 #mon-grid td { vertical-align: top; }
-#mon-grid td:last-child { white-space: nowrap; width: 1%; }
-.row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-.row-actions .inline-form { margin: 0; gap: 6px; }
-.row-actions label.mini { margin: 0; }
-.row-actions input { margin-left: 4px; padding: 4px 6px; }
+#mon-grid td:last-child { white-space: nowrap; }
+.row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .row-actions .btn, .row-actions button { padding: 3px 10px; font-size: 12px; }
+.row-edit { position: relative; display: inline-block; }
+.row-edit summary { list-style: none; cursor: pointer; }
+.row-edit summary::-webkit-details-marker { display: none; }
+.row-edit-pop { position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; display: flex; flex-direction: column; gap: 8px; min-width: 230px; background: #ffffff; border: 1px solid var(--line); border-radius: 8px; padding: 12px; box-shadow: 0 8px 20px rgba(31,39,51,.14); }
+.row-edit-pop .inline-form { margin: 0; gap: 6px; }
+.row-edit-pop label.mini { margin: 0; white-space: nowrap; }
+.row-edit-pop input { margin-left: 4px; padding: 4px 6px; }
 .badge.astate { margin-right: 6px; }
 .sqlitem strong { margin-right: 8px; }
 .copy-sql { font-size: 11px; padding: 2px 8px; }
