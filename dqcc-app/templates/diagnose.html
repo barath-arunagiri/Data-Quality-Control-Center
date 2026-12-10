@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="advisory">
+<section class="panel advisory">
   <h2>AI-assisted diagnosis — advisory only</h2>
   <div class="ctx">
     <p><strong>Monitor:</strong> {{ m.monitor_id }} · {{ m.metric }}{% if m.column_name %} on {{ m.column_name }}{% endif %} · table {{ m.table_name }}</p>

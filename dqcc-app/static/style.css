@@ -65,6 +65,7 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .sqlbox { margin-top: 14px; }
 .sqlitem { margin-bottom: 10px; }
 .advisory { border-color: var(--amber); }
+.actions { margin-top: 16px; }
 .diagnosis { min-height: 80px; }
 .ctx p { margin: 4px 0; }
 .foot { color: var(--muted); font-size: 11px; padding: 16px 24px; border-top: 1px solid var(--line); text-align: center; }
@@ -134,8 +135,9 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .chip.ok { background: rgba(26,127,55,.12); color: var(--green); }
 .chip.bad { background: rgba(207,34,46,.12); color: var(--red); }
 .tree-search { width: 100%; margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
-td form { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
-td form select { margin: 0; font-size: 12px; padding: 3px 6px; }
+/* scoped to the dashboard alerts table only — must not restyle the action forms on table pages */
+.alerts-table td form { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.alerts-table td form select { margin: 0; font-size: 12px; padding: 3px 6px; }
 .badge.astate { margin-right: 6px; }
 .sqlitem strong { margin-right: 8px; }
 .copy-sql { font-size: 11px; padding: 2px 8px; }
