@@ -4,6 +4,20 @@
 {% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}
 {% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
 
+<section class="panel domain-panel">
+  <div class="panel-head">
+    <h2>Domains</h2>
+    <span class="note">{% if assigned_label %}Assigned to you: {{ assigned_label }}{% else %}All monitored tables are available to you{% endif %}</span>
+  </div>
+  <div class="domain-chips">
+    <a class="dchip {{ 'sel' if all_on else '' }}" href="{{ all_href }}">All Domains</a>
+    {% for d in domain_items %}<a class="dchip {{ 'sel' if d.on else '' }}" href="{{ d.href }}">{{ d.name }}</a>{% endfor %}
+    {% if sel is not none and sel|length > 0 %}<a class="dchip clear" href="/?domains=">Clear selection</a>{% endif %}
+  </div>
+  <span class="note">Chip selection filters tables, checks, alerts and diagnosis for your session.</span>
+  {% if sel is not none and sel|length == 0 %}<div class="banner error" style="margin-top:10px">No domains selected — pick chips above or choose All Domains.</div>{% endif %}
+</section>
+
 <section class="kpis">
   <div class="kpi">
     <div class="label">Overall DQ score</div>

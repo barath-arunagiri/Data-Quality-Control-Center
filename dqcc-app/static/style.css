@@ -153,3 +153,26 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .badge.astate { margin-right: 6px; }
 .sqlitem strong { margin-right: 8px; }
 .copy-sql { font-size: 11px; padding: 2px 8px; }
+
+/* chip-based domain selector + user management (2026-12-11) */
+.domain-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 6px; }
+.dchip { display: inline-block; padding: 4px 14px; border-radius: 999px; border: 1px solid var(--line); background: #ffffff; color: var(--text); font-size: 13px; cursor: pointer; text-decoration: none; }
+.dchip:hover { border-color: var(--accent); }
+.dchip.sel { background: var(--accent); border-color: var(--accent); color: #ffffff; font-weight: 600; }
+.dchip.clear { border-color: var(--red); color: var(--red); }
+.um-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
+.um-toolbar input[type="text"] { margin-left: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; min-width: 220px; }
+.um-toolbar select { padding: 5px 8px; }
+.um-form { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; background: #f8fafc; }
+.um-form.hidden { display: none; }
+.um-form h2 { margin-bottom: 10px; }
+.um-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.um-grid label { margin-bottom: 0; font-weight: 600; }
+.um-grid input, .um-grid select { margin-left: 6px; }
+.um-domains { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+.chipbox { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; cursor: pointer; font-size: 13px; margin: 0; background: #ffffff; }
+.chipbox input { margin: 0; }
+.chipbox.on { background: rgba(47,111,237,.1); border-color: var(--accent); }
+.badge.active { background: rgba(26,127,55,.12); color: var(--green); }
+.badge.inactive { background: rgba(100,116,139,.16); color: var(--muted); }
+#um-table td { vertical-align: middle; }

@@ -551,6 +551,68 @@ def fetch_grant(email):
     return (rows[0][0], rows[0][1]) if rows and rows[0] else (None, None)
 
 
+def ensure_app_users_columns():
+    """Add user_name / updated_at to app_users if an older deployment lacks them
+    (reuse the existing user-management table — no new backend table)."""
+    try:
+        q(f"ALTER TABLE {APP_USERS_TABLE} ADD COLUMN IF NOT EXISTS user_name STRING")
+        q(f"ALTER TABLE {APP_USERS_TABLE} ADD COLUMN IF NOT EXISTS updated_at STRING")
+    except Exception:
+        pass
+
+
+def fetch_user_row(email):
+    """Latest app_users row for the email regardless of status, or None."""
+    rows = q(f"SELECT email, COALESCE(user_name, ''), role, status, "
+             f"COALESCE(domain, 'all'), granted_by, granted_at, "
+             f"COALESCE(updated_at, granted_at) FROM {APP_USERS_TABLE} "
+             f"WHERE lower(email) = '{esc(email)}' ORDER BY granted_at DESC LIMIT 1")
+    if not rows:
+        return None
+    r = rows[0]
+    return {"email": r[0], "user_name": r[1], "role": r[2], "status": r[3],
+            "domain": r[4], "granted_by": r[5], "granted_at": r[6], "updated_at": r[7]}
+
+
+_INACTIVE_CACHE = {"at": 0.0, "emails": set()}
+
+
+def inactive_emails():
+    """Emails marked inactive in app_users, cached 60s (mid-session lockout)."""
+    now = time.time()
+    if now - _INACTIVE_CACHE["at"] > 60:
+        try:
+            _INACTIVE_CACHE["emails"] = {str(r[0]).lower() for r in q(
+                f"SELECT email FROM {APP_USERS_TABLE} WHERE status = 'inactive'")}
+        except Exception:
+            _INACTIVE_CACHE["emails"] = set()
+        _INACTIVE_CACHE["at"] = now
+    return _INACTIVE_CACHE["emails"]
+
+
+def all_domains():
+    """Selectable domains = the monitored tables (customers, products, sales)."""
+    try:
+        return sorted({m["table_name"] for m in fetch_monitors(include_removed=True)})
+    except Exception:
+        return []
+
+
+def _clean_domains(raw):
+    """'all' or a validated, deduplicated comma-separated domain list."""
+    parts = [p.strip() for p in (raw or "").split(",") if p.strip()]
+    if not parts or parts == ["all"]:
+        return "all"
+    for p in parts:
+        ident(p)
+    seen, out = set(), []
+    for p in parts:
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return ",".join(out)
+
+
 def require_rank(rank):
     """Gate a route by role authority (DQCC_05): 1 Viewer .. 5 Platform Admin."""
     if role_rank(session.get("role")) < rank:
@@ -566,15 +628,22 @@ def require_author():
 
 def allowed_domain():
     """Set of table names the session may see, or None for every table.
-    URS matrix: a Data Steward sees 'own domain only'; every other role sees All.
-    Domain comes from the grant in app_users (self-selected stewards are 'all'
-    until a Platform Admin scopes them via the Users page)."""
-    if session.get("role") != "Data Steward":
-        return None
+    Two layers: (1) assigned domains from the grant in app_users ('all' or a
+    list — enforced for ANY role, URS matrix read-only-on-assigned-domains);
+    (2) the chip selection on the dashboard (session 'sel_domains', None = no
+    chip filter). Assignment is the ceiling — the chip selection can only
+    narrow what the grant already allows."""
     dom = (session.get("domain") or "all").strip()
-    if dom.lower() == "all":
-        return None
-    return {t.strip() for t in dom.split(",") if t.strip()}
+    granted = None
+    if dom.lower() != "all":
+        granted = {t.strip() for t in dom.split(",") if t.strip()}
+    sel = session.get("sel_domains")
+    if sel is None:
+        return granted
+    selset = {s for s in sel if s}
+    if granted is None:
+        return selset
+    return granted & selset
 
 
 def visible_tables(tables):
@@ -594,6 +663,10 @@ def login_gate():
         return
     if "role" not in session or "user" not in session:
         return redirect("/login")
+    user = (session.get("user") or "").lower()
+    if user and user in inactive_emails():
+        session.clear()
+        return redirect("/login?error=" + quote("Your access was deactivated — contact a Platform Admin."))
 
 
 @app.errorhandler(403)
@@ -607,25 +680,35 @@ def login():
     granted, granted_domain = fetch_grant(email)
     catalogs = dqcc_catalogs()
     error = None
+    ensure_app_users_columns()
+    try:
+        urow = fetch_user_row(email)
+    except Exception:
+        urow = None
+    inactive = bool(urow and urow["status"] == "inactive")
     if request.method == "POST":
-        chosen = request.form.get("role", "") or granted or ""
-        catalog = request.form.get("catalog", CATALOG).strip()
-        spec = ROLES.get(chosen)
-        if not spec:
-            error = "Unknown role."
-        elif catalog not in catalogs:
-            error = f"Catalog '{catalog}' has no DQCC deployment."
-        elif not spec["self_select"] and role_rank(granted) < spec["rank"]:
-            error = (f"'{chosen}' requires an access grant — request it from a Platform Admin "
-                     f"(admins manage grants under Users).")
+        if inactive:
+            error = "Your access was deactivated — contact a Platform Admin to reactivate it."
         else:
-            session["user"] = email
-            session["role"] = chosen
-            session["catalog"] = catalog
-            # URS matrix: steward visibility is domain-scoped from the grant;
-            # self-selected stewards and all other roles see every table.
-            session["domain"] = granted_domain if chosen == "Data Steward" and granted == "Data Steward" else "all"
-            return redirect("/")
+            chosen = request.form.get("role", "") or granted or ""
+            catalog = request.form.get("catalog", CATALOG).strip()
+            spec = ROLES.get(chosen)
+            if not spec:
+                error = "Unknown role."
+            elif catalog not in catalogs:
+                error = f"Catalog '{catalog}' has no DQCC deployment."
+            elif not spec["self_select"] and role_rank(granted) < spec["rank"]:
+                error = (f"'{chosen}' requires an access grant — request it from a Platform Admin "
+                         f"(admins manage grants under Users).")
+            else:
+                session["user"] = email
+                session["role"] = chosen
+                session["catalog"] = catalog
+                # assigned domains from the grant scope ANY role that logs in
+                # with that grant; self-selected logins see every table.
+                session["domain"] = granted_domain if (granted == chosen and granted_domain) else "all"
+                session["sel_domains"] = None  # chip filter starts at All Domains
+                return redirect("/")
     return render_template("login.html", email=email, username=username,
                            granted=granted, roles=ROLES, error=error,
                            catalogs=catalogs, default_catalog=CATALOG)
@@ -640,43 +723,139 @@ def logout():
 @app.route("/users")
 def users_page():
     require_rank(5)
-    rows = q(f"SELECT email, role, granted_by, granted_at, status, COALESCE(domain, 'all') FROM {APP_USERS_TABLE} "
-             f"ORDER BY role, email")
-    users = [{"email": r[0], "role": r[1], "granted_by": r[2],
-              "granted_at": r[3], "status": r[4], "domain": r[5]} for r in rows]
-    return render_template("users.html", users=users, roles=ROLES)
+    ensure_app_users_columns()
+    rows = q(f"SELECT email, COALESCE(user_name, '') AS user_name, role, "
+             f"COALESCE(domain, 'all') AS domain, granted_by, granted_at, status, "
+             f"COALESCE(updated_at, granted_at) AS updated_at FROM {APP_USERS_TABLE} "
+             f"ORDER BY status, role, email")
+    users = [{"email": r[0], "user_name": r[1], "role": r[2], "domain": r[3],
+              "granted_by": r[4], "granted_at": r[5], "status": r[6],
+              "updated_at": r[7]} for r in rows]
+    return render_template("users.html", users=users, roles=ROLES, domains=all_domains())
 
 
-@app.route("/users/grant", methods=["POST"])
-def grant_role():
+USER_STATUS = ("active", "inactive")
+
+
+@app.route("/users/add", methods=["POST"])
+def add_user():
     require_rank(5)
+    ensure_app_users_columns()
+    name = request.form.get("user_name", "").strip()
     email = request.form.get("email", "").strip().lower()
     role = request.form.get("role", "")
-    domain = request.form.get("domain", "all").strip() or "all"
-    # domain: 'all' or comma-separated table names (used for Data Steward scoping)
-    if domain.lower() != "all":
-        for part in domain.split(","):
-            ident(part.strip())
-        domain = ",".join(p.strip() for p in domain.split(",") if p.strip())
-    if role not in ROLES or not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+", email):
-        return redirect("/users?error=Invalid+email+or+role")
-    now = now_str()
-    q(f"DELETE FROM {APP_USERS_TABLE} WHERE lower(email) = '{esc(email)}'")
-    q(f"INSERT INTO {APP_USERS_TABLE} (email, role, granted_by, granted_at, status, domain) "
-      f"VALUES ('{esc(email)}', '{esc(role)}', '{esc(session.get('user') or 'admin')}', '{now}', 'active', '{esc(domain)}')")
-    return redirect(f"/users?granted={quote(email)}")
+    status = request.form.get("status", "active")
+    try:
+        if not name:
+            raise ValueError("user name is required")
+        if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+", email):
+            raise ValueError("a valid email address is required")
+        if role not in ROLES:
+            raise ValueError("a valid role is required")
+        if status not in USER_STATUS:
+            raise ValueError("invalid status")
+        domain = _clean_domains(request.form.get("domains", "all"))
+        if fetch_user_row(email):
+            raise ValueError(f"{email} already exists — use Edit instead")
+        now = now_str()
+        q(f"INSERT INTO {APP_USERS_TABLE} (email, user_name, role, granted_by, granted_at, status, domain, updated_at) "
+          f"VALUES ('{esc(email)}', '{esc(name)}', '{esc(role)}', '{esc(session.get('user') or 'admin')}', "
+          f"'{now}', '{esc(status)}', '{esc(domain)}', '{now}')")
+        return redirect(f"/users?added={quote(email)}")
+    except Exception as exc:
+        return redirect(f"/users?error={quote(str(exc)[:300])}")
 
 
-@app.route("/users/revoke", methods=["POST"])
-def revoke_role():
+@app.route("/users/edit", methods=["POST"])
+def edit_user():
     require_rank(5)
+    ensure_app_users_columns()
+    orig = request.form.get("orig_email", "").strip().lower()
+    name = request.form.get("user_name", "").strip()
     email = request.form.get("email", "").strip().lower()
-    q(f"DELETE FROM {APP_USERS_TABLE} WHERE lower(email) = '{esc(email)}'")
-    return redirect(f"/users?revoked={quote(email)}")
+    role = request.form.get("role", "")
+    status = request.form.get("status", "active")
+    try:
+        old = fetch_user_row(orig)
+        if not old:
+            raise ValueError("user no longer exists")
+        if not name:
+            raise ValueError("user name is required")
+        if not re.fullmatch(r"[a-z0-9._%+-]+@[a-z0-9.-]+", email):
+            raise ValueError("a valid email address is required")
+        if role not in ROLES:
+            raise ValueError("a valid role is required")
+        if status not in USER_STATUS:
+            raise ValueError("invalid status")
+        domain = _clean_domains(request.form.get("domains", "all"))
+        if email != orig and fetch_user_row(email):
+            raise ValueError(f"{email} already exists")
+        if status == "inactive" and email == (session.get("user") or "").lower():
+            raise ValueError("you cannot deactivate your own account")
+        now = now_str()
+        # app_users has no key constraint: replace the row, keeping the
+        # original grantor and grant date for audit.
+        q(f"DELETE FROM {APP_USERS_TABLE} WHERE lower(email) = '{esc(orig)}'")
+        q(f"INSERT INTO {APP_USERS_TABLE} (email, user_name, role, granted_by, granted_at, status, domain, updated_at) "
+          f"VALUES ('{esc(email)}', '{esc(name)}', '{esc(role)}', '{esc(old['granted_by'])}', "
+          f"'{old['granted_at']}', '{esc(status)}', '{esc(domain)}', '{now}')")
+        _INACTIVE_CACHE["at"] = 0.0
+        return redirect(f"/users?updated={quote(email)}")
+    except Exception as exc:
+        return redirect(f"/users?error={quote(str(exc)[:300])}")
+
+
+@app.route("/users/status", methods=["POST"])
+def set_user_status():
+    require_rank(5)
+    ensure_app_users_columns()
+    email = request.form.get("email", "").strip().lower()
+    status = request.form.get("status", "")
+    try:
+        if status not in USER_STATUS:
+            raise ValueError("invalid status")
+        if not fetch_user_row(email):
+            raise ValueError("user not found")
+        if status == "inactive" and email == (session.get("user") or "").lower():
+            raise ValueError("you cannot deactivate your own account")
+        now = now_str()
+        q(f"UPDATE {APP_USERS_TABLE} SET status = '{esc(status)}', updated_at = '{now}' "
+          f"WHERE lower(email) = '{esc(email)}'")
+        _INACTIVE_CACHE["at"] = 0.0  # lockout check sees the change immediately
+        return redirect(f"/users?status={quote(f'{email}: {status}')}")
+    except Exception as exc:
+        return redirect(f"/users?error={quote(str(exc)[:300])}")
 
 
 @app.route("/")
 def dashboard():
+    # chip-based domain selection (session-persisted; the grant is the ceiling).
+    # ?domains=__all__ resets to All Domains; ?domains= (empty) clears the
+    # selection; ?domains=a,b toggles to exactly that set.
+    granted_dom = (session.get("domain") or "all").strip()
+    assigned = None if granted_dom.lower() == "all" else [d.strip() for d in granted_dom.split(",") if d.strip()]
+    assigned_label = ", ".join(assigned) if assigned is not None else None
+    pool = assigned if assigned is not None else all_domains()
+    raw = request.args.get("domains")
+    if raw is not None:
+        if raw == "__all__":
+            session["sel_domains"] = None
+        else:
+            poolset = set(pool)
+            session["sel_domains"] = [p.strip() for p in raw.split(",") if p.strip() in poolset]
+    sel = session.get("sel_domains")
+    current = list(sel) if sel is not None else list(pool)
+    curset = set(current)
+    domain_items = []
+    for d in pool:
+        if d in curset:
+            new, on = [x for x in current if x != d], True
+        else:
+            new, on = sorted(curset | {d}), False
+        domain_items.append({"name": d, "on": on,
+                             "href": "/?domains=" + quote(",".join(new))})
+    all_on = sel is None
+
     all_monitors = [m for m in fetch_monitors()
                     if allowed_domain() is None or m["table_name"] in allowed_domain()]
     deployed = [m for m in all_monitors if m["status"] == "deployed"]
@@ -749,7 +928,10 @@ def dashboard():
                            week_avg=week_avg, trend=runs[-10:], fresh=fresh,
                            fresh_ok=fresh_ok, sla_days=FRESHNESS_SLA_DAYS,
                            latest_run_at=max((r["executed_at"] for r in results.values()), default=None),
-                           last_ago=last_ago, chart=chart, alert_states=ALERT_STATES)
+                           last_ago=last_ago, chart=chart, alert_states=ALERT_STATES,
+                           domain_items=domain_items, all_on=all_on,
+                           all_href="/?domains=__all__", assigned_label=assigned_label,
+                           sel=sel)
 
 
 @app.route("/run-all", methods=["POST"])
