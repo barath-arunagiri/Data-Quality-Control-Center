@@ -543,6 +543,73 @@ def current_identity():
     return email, username
 
 
+def user_workspace_client():
+    """WorkspaceClient acting as the logged-in app user (user authorization),
+    or None when no user token was forwarded. Scoped to the app's configured
+    user API scopes (default: read-only identity/permissions) — never log
+    the token."""
+    tok = request.headers.get("x-forwarded-access-token")
+    if not tok:
+        return None
+    try:
+        return WorkspaceClient(host=os.environ.get("DATABRICKS_HOST") or w.config.host, token=tok)
+    except Exception:
+        return None
+
+
+def is_workspace_admin():
+    """True when the logged-in user can manage this workspace. Verified with
+    Databricks itself via the forwarded user token (permission summary, SCIM
+    groups as fallback) — the app never decides on its own. Any failure falls
+    back to False, so access then needs a manual Platform Admin grant."""
+    uw = user_workspace_client()
+    if uw is None:
+        return False
+    for path in ("/api/2.0/permissions/workspace", "/api/2.0/preview/permissions/workspace"):
+        try:
+            r = uw.api_client.do("GET", path)
+            if (r or {}).get("permission_level") == "CAN_MANAGE":
+                return True
+        except Exception:
+            pass
+    try:
+        me = uw.api_client.do("GET", "/api/2.0/preview/scim/v2/me")
+        names = " ".join(str((g or {}).get("display") or (g or {}).get("value") or "")
+                         for g in ((me or {}).get("groups") or []))
+        if "admin" in names.lower():
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def ensure_platform_admin_grant(email):
+    """Persist a Platform Admin grant in app_users for a verified workspace
+    admin (granted_by='workspace-admin-auto'). Never downgrades, deactivates
+    or resurrects: an existing row keeps its grantor/grant date and domain,
+    and a row deactivated by an admin is never auto-reactivated."""
+    try:
+        ensure_app_users_columns()
+        row = fetch_user_row(email)
+        if row and row["status"] != "active":
+            return  # deactivated by an admin — never auto-resurrect
+        if row and row["role"] == "Platform Admin":
+            return
+        now = now_str()
+        if row:
+            q(f"DELETE FROM {APP_USERS_TABLE} WHERE lower(email) = '{esc(email)}'")
+            q(f"INSERT INTO {APP_USERS_TABLE} (email, user_name, role, granted_by, granted_at, status, domain, updated_at) "
+              f"VALUES ('{esc(email)}', '{esc(row['user_name'] or '')}', 'Platform Admin', "
+              f"'{esc(row['granted_by'] or 'workspace-admin-auto')}', '{row['granted_at']}', "
+              f"'active', '{esc(row['domain'] or 'all')}', '{now}')")
+        else:
+            q(f"INSERT INTO {APP_USERS_TABLE} (email, user_name, role, granted_by, granted_at, status, domain, updated_at) "
+              f"VALUES ('{esc(email)}', '', 'Platform Admin', 'workspace-admin-auto', "
+              f"'{now}', 'active', 'all', '{now}')")
+    except Exception:
+        pass
+
+
 def fetch_grant(email):
     """(role, domain) of the latest active grant, or (None, None)."""
     rows = q(f"SELECT role, COALESCE(domain, 'all') FROM {APP_USERS_TABLE} "
@@ -700,6 +767,13 @@ def forbidden(_e):
 def login():
     email, username = current_identity()
     granted, granted_domain = fetch_grant(email)
+    if is_workspace_admin():
+        # workspace admins get the Platform Admin grant automatically — the
+        # admin status is verified by Databricks via the forwarded user token,
+        # and the grant is persisted in app_users like any manual grant.
+        ensure_platform_admin_grant(email)
+        g2, d2 = fetch_grant(email)
+        granted, granted_domain = (g2, d2) if g2 else ("Platform Admin", "all")
     catalogs = dqcc_catalogs()
     error = None
     ensure_app_users_columns()
