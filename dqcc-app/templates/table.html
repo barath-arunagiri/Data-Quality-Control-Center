@@ -8,8 +8,9 @@
 {% if request.args.get('deployed') %}<div class="banner ok">Monitor {{ request.args.get('deployed') }} deployed — it is scored from the next run.</div>{% endif %}
 {% if request.args.get('cancelled') %}<div class="banner ok">Pending monitor {{ request.args.get('cancelled') }} cancelled and deleted.</div>{% endif %}
 {% if request.args.get('schedule') %}<div class="banner ok">Schedule saved: {{ request.args.get('schedule') }} (POC: stored, not yet wired to a scheduler).</div>{% endif %}
-{% if request.args.get('weighted') %}<div class="banner ok">Weight updated for {{ request.args.get('weighted') }} — applied from the next run.</div>{% endif %}
-{% if request.args.get('configured') %}<div class="banner ok">Weight + threshold updated for {{ request.args.get('configured') }} — applied from the next run.</div>{% endif %}
+{% if request.args.get('edit-saved') %}<div class="banner ok">Proposed changes saved for {{ request.args.get('edit-saved') }} — the deployed configuration stays active until an engineer deploys them.</div>{% endif %}
+{% if request.args.get('edit-deployed') %}<div class="banner ok">Proposed changes for {{ request.args.get('edit-deployed') }} deployed — the DQ score recomputes on the next run of quality checks.</div>{% endif %}
+{% if request.args.get('edit-discarded') %}<div class="banner ok">Proposed changes for {{ request.args.get('edit-discarded') }} discarded — the active configuration is unchanged.</div>{% endif %}
 {% if request.args.get('removed') %}<div class="banner ok">Monitor {{ request.args.get('removed') }} removed — it no longer executes or scores (kept for audit).</div>{% endif %}
 {% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
 
@@ -35,7 +36,7 @@
       <td>{{ fmt_obs(m.metric, m.threshold) }}</td>
       <td>{{ m.weight }}</td>
       <td>{{ m.severity }}</td>
-      <td><span class="badge {{ 'pending' if m.status == 'pending' else 'deployed' }}">{{ m.status }}</span></td>
+      <td><span class="badge {{ 'pending' if m.status == 'pending' else 'deployed' }}">{{ m.status }}</span>{% if m.status == 'deployed' and m.pending_threshold is not none %} <span class="badge pending">edit pending</span>{% endif %}</td>
       <td>{% if m.monitor_id in results and results[m.monitor_id].observed_value is not none %}{{ fmt_obs(m.metric, results[m.monitor_id].observed_value) }}{% else %}—{% endif %}</td>
       <td>{% if m.monitor_id in results %}<span class="badge {{ klasses[results[m.monitor_id].status] }}">{{ results[m.monitor_id].status }}</span>{% else %}—{% endif %}</td>
       <td class="action-col">
@@ -44,23 +45,12 @@
           <a class="btn" href="/table/{{ table }}/diagnose/{{ m.monitor_id }}">Auto-diagnose</a>
         {% endif %}
         {% if m.status == 'deployed' and (can_author or can_gate) %}
-        <details class="row-edit">
-          <summary class="btn">Edit ▾</summary>
-          <div class="row-edit-pop">
-            {% if can_author %}
-            <form method="post" action="/table/{{ table }}/edit-weight/{{ m.monitor_id }}" class="inline-form">
-              <label class="mini">weight <input name="weight" type="number" min="1" max="50" value="{{ m.weight }}" style="width:5ch"></label>
-              <button class="btn">Set</button>
-            </form>
-            {% endif %}
-            {% if can_gate %}
-            <form method="post" action="/table/{{ table }}/edit-config/{{ m.monitor_id }}" class="inline-form">
-              <label class="mini">threshold <input name="threshold" type="number" step="any" value="{{ m.threshold }}" style="width:7ch"></label>
-              <button class="btn">Save</button>
-            </form>
-            {% endif %}
-          </div>
-        </details>
+        <button class="btn" data-mid="{{ m.monitor_id }}" data-metric="{{ m.metric }}"
+                data-col="{{ m.column_name or '' }}" data-thr="{{ m.threshold }}" data-wt="{{ m.weight }}"
+                data-sev="{{ m.severity }}"
+                {% if m.pending_threshold is not none %}data-pthr="{{ m.pending_threshold }}" data-pwt="{{ m.pending_weight }}"
+                data-psev="{{ m.pending_severity }}" data-pby="{{ m.proposed_by }}" data-pat="{{ m.proposed_at }}"{% endif %}
+                onclick="openEditModal(this)">Edit</button>
         {% endif %}
         {% if m.status == 'deployed' and can_gate %}
         <form method="post" action="/table/{{ table }}/remove/{{ m.monitor_id }}"
@@ -95,6 +85,40 @@
   </form>
   {% endif %}
 </section>
+
+{% if can_author or can_gate %}
+<section class="panel">
+  <h2>Proposed configuration changes — approval gate</h2>
+  <p class="note">Proposals keep the deployed configuration active. A Data Engineer deploys them here (the existing deployment confirmation is the approval gate); the DQ score recomputes only when quality checks next run.</p>
+  {% if pending_edits %}
+  {% for m in pending_edits %}
+  <div class="pending-card">
+    <div class="pending-head"><strong>{{ m.monitor_id }}</strong> — {{ m.metric }} on {{ m.column_name or 'table' }} · proposed by {{ m.proposed_by }} at {{ m.proposed_at }}</div>
+    <table class="grid edit-diff">
+      <thead><tr><th>Setting</th><th>Active (current)</th><th>Proposed</th></tr></thead>
+      <tbody>
+        <tr><td>Threshold</td><td>{{ fmt_obs(m.metric, m.threshold) }}</td><td class="new">{{ fmt_obs(m.metric, m.pending_threshold) }}</td></tr>
+        <tr><td>Weight</td><td>{{ m.weight }}</td><td class="new">{{ m.pending_weight }}</td></tr>
+        <tr><td>Severity</td><td>{{ m.severity }}</td><td class="new">{{ m.pending_severity }}</td></tr>
+      </tbody>
+    </table>
+    <div class="inline-form">
+      {% if can_gate %}
+      <form method="post" action="/table/{{ table }}/deploy-edit/{{ m.monitor_id }}"
+            onsubmit="return confirm('Deploy the proposed changes for {{ m.monitor_id }}? They become active and the DQ score recomputes on the next run.')">
+        <button class="primary">Deploy</button>
+      </form>
+      {% endif %}
+      <form method="post" action="/table/{{ table }}/discard-edit/{{ m.monitor_id }}"
+            onsubmit="return confirm('Discard the proposed changes for {{ m.monitor_id }}? The active configuration stays unchanged.')">
+        <button class="danger">Discard</button>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+  {% else %}<p class="empty">No proposed configuration changes.</p>{% endif %}
+</section>
+{% endif %}
 
 {% if can_author %}
 <section class="panel">
@@ -167,14 +191,81 @@
 </section>
 {% endif %}
 
+<div class="modal-backdrop" id="edit-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="em-title">
+    <div class="modal-head">
+      <h3 id="em-title">Edit monitor</h3>
+      <button type="button" class="modal-x" onclick="closeEditModal()" aria-label="Close">×</button>
+    </div>
+    <form method="post" id="em-form">
+      <div class="modal-body">
+        <div class="ro-grid">
+          <div><span class="ro-label">Monitor ID</span><span class="ro-val" id="em-id"></span></div>
+          <div><span class="ro-label">Metric</span><span class="ro-val" id="em-metric"></span></div>
+          <div><span class="ro-label">Column</span><span class="ro-val" id="em-col"></span></div>
+        </div>
+        <label class="modal-field">Threshold
+          <input type="number" step="any" min="0" name="threshold" id="em-threshold"
+                 {% if not can_gate %}disabled title="Data Engineer+ only"{% endif %}>
+        </label>
+        <label class="modal-field">Weight
+          <input type="number" min="1" max="50" name="weight" id="em-weight" required>
+        </label>
+        <label class="modal-field">Severity
+          <select name="severity" id="em-severity" {% if not can_gate %}disabled title="Data Engineer+ only"{% endif %}>
+            {% for s in severities %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+          </select>
+        </label>
+        <p class="note" id="em-note"></p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" onclick="closeEditModal()">Cancel</button>
+        <button type="submit" class="primary">Save Changes</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <script>
+  // Add-monitor form (authors only): show metric-specific parameter fields.
   const sel = document.getElementById('metric');
   function syncParams() {
     document.querySelectorAll('.param-field').forEach(el => {
       el.style.display = el.dataset.for === sel.value ? '' : 'none';
     });
   }
-  sel.addEventListener('change', syncParams);
-  syncParams();
+  if (sel) {
+    sel.addEventListener('change', syncParams);
+    syncParams();
+  }
+
+  // Edit Monitor modal: read-only identity fields; changes are saved as a
+  // pending configuration — the deployed monitor keeps running until deployed.
+  function openEditModal(btn) {
+    const d = btn.dataset;
+    document.getElementById('em-id').textContent = d.mid;
+    document.getElementById('em-metric').textContent = d.metric;
+    document.getElementById('em-col').textContent = d.col || '—';
+    document.getElementById('em-form').action =
+      '/table/{{ table }}/edit-monitor/' + encodeURIComponent(d.mid);
+    const thr = document.getElementById('em-threshold'),
+          wt = document.getElementById('em-weight'),
+          sev = document.getElementById('em-severity'),
+          note = document.getElementById('em-note');
+    if ('pthr' in d) {  // a proposal already exists — edit starts from the proposed values
+      thr.value = d.pthr; wt.value = d.pwt; sev.value = d.psev;
+      note.textContent = 'Pending proposal by ' + d.pby + ' (' + d.pat +
+        ') — saving replaces it. The deployed configuration stays active until it is deployed.';
+    } else {
+      thr.value = d.thr; wt.value = d.wt; sev.value = d.sev;
+      note.textContent = 'Changes are saved as a pending configuration — the monitor keeps running with its current values until an engineer deploys them.';
+    }
+    document.getElementById('edit-backdrop').hidden = false;
+  }
+  function closeEditModal() { document.getElementById('edit-backdrop').hidden = true; }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeEditModal(); });
+  document.getElementById('edit-backdrop').addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeEditModal();
+  });
 </script>
 {% endblock %}

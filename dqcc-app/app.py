@@ -114,6 +114,11 @@ METRICS = {
 
 MONITOR_COLS = ["monitor_id", "table_name", "metric", "column_name", "threshold",
                 "weight", "severity", "params", "status", "created_at", "updated_at"]
+# Edit Monitor modal: proposed values live beside the active ones in the same
+# row; the deployed configuration keeps running until an engineer deploys the
+# proposal (the existing deployment confirmation is the approval gate).
+PENDING_EDIT_COLS = ["pending_threshold", "pending_weight", "pending_severity",
+                     "proposed_by", "proposed_at"]
 RESULT_COLS = ["run_id", "monitor_id", "table_name", "metric", "column_name",
                "threshold", "observed_value", "status", "weight", "severity",
                "evidence", "error", "executed_at"]
@@ -207,8 +212,45 @@ def sqlval(v):
 # ---------------- config / results access ----------------
 
 
+_MONITOR_EDIT_ENSURED = set()
+
+
+def monitor_edit_history_table():
+    return f"{cur_catalog()}.dqcc_config.monitor_edit_history"
+
+
+def ensure_monitor_edit_support():
+    """Pending-edit columns on monitors + edit-history audit table.
+    Idempotent (ADD COLUMN / CREATE IF NOT EXISTS); never deletes or rewrites
+    existing monitor records."""
+    cat = cur_catalog()
+    if cat in _MONITOR_EDIT_ENSURED:
+        return
+    for col, typ in (("pending_threshold", "DOUBLE"), ("pending_weight", "INT"),
+                     ("pending_severity", "STRING"), ("proposed_by", "STRING"),
+                     ("proposed_at", "STRING")):
+        q(f"ALTER TABLE {cat}.dqcc_config.monitors ADD COLUMN IF NOT EXISTS {col} {typ}")
+    q(f"CREATE TABLE IF NOT EXISTS {monitor_edit_history_table()} ("
+      f"monitor_id STRING, table_name STRING, action STRING, "
+      f"prev_threshold STRING, prev_weight STRING, prev_severity STRING, "
+      f"new_threshold STRING, new_weight STRING, new_severity STRING, "
+      f"actor STRING, at STRING)")
+    _MONITOR_EDIT_ENSURED.add(cat)
+
+
+def _log_monitor_edit(m, action, new_threshold, new_weight, new_severity, actor, at):
+    """Audit row: keeps the previous (active) and modified values for every
+    edit event (proposed / deployed / discarded)."""
+    q(f"INSERT INTO {monitor_edit_history_table()} VALUES ("
+      f"'{esc(m['monitor_id'])}', '{esc(m['table_name'])}', '{esc(action)}', "
+      f"'{m['threshold']}', '{m['weight']}', '{esc(m['severity'])}', "
+      f"'{new_threshold}', '{new_weight}', '{esc(new_severity)}', '{esc(actor)}', '{esc(at)}')")
+
+
 def fetch_monitors(status=None, table=None, include_removed=False):
-    sql = f"SELECT {', '.join(MONITOR_COLS)} FROM {cur_catalog()}.dqcc_config.monitors"
+    ensure_monitor_edit_support()  # pending-edit columns must exist for the SELECT
+    cols = MONITOR_COLS + PENDING_EDIT_COLS
+    sql = f"SELECT {', '.join(cols)} FROM {cur_catalog()}.dqcc_config.monitors"
     conds = []
     if status:
         conds.append(f"status = '{esc(status)}'")
@@ -221,13 +263,15 @@ def fetch_monitors(status=None, table=None, include_removed=False):
     sql += " ORDER BY table_name, monitor_id"
     out = []
     for row in q(sql):
-        d = dict(zip(MONITOR_COLS, row))
+        d = dict(zip(cols, row))
         try:
             d["params"] = json.loads(d.get("params") or "{}")
         except ValueError:
             d["params"] = {}
         d["threshold"] = float(d["threshold"]) if d["threshold"] is not None else 0.0
         d["weight"] = int(d["weight"]) if d["weight"] is not None else 0
+        d["pending_threshold"] = float(d["pending_threshold"]) if d["pending_threshold"] is not None else None
+        d["pending_weight"] = int(d["pending_weight"]) if d["pending_weight"] is not None else None
         out.append(d)
     return out
 
@@ -304,8 +348,10 @@ def compute_scores(monitors, results):
         counts[r["status"]] = counts.get(r["status"], 0) + 1
         if r["status"] == "execution_error":
             continue  # D3 (proposed): excluded from score
-        total += m["weight"]
-        earned += m["weight"] * CREDIT.get(r["status"], 0.0)
+        rw = int(r.get("weight") or 0)  # execution-time weight: score recomputes only on the next run
+        wgt = rw if rw > 0 else m["weight"]
+        total += wgt
+        earned += wgt * CREDIT.get(r["status"], 0.0)
     return {"score": round(earned / total * 100, 1) if total else None,
             "counts": counts, "total_weight": total, "earned_weight": round(earned, 1)}
 
@@ -1105,6 +1151,8 @@ def table_page(table):
     stats = compute_scores(deployed, results)
     return render_template("table.html", table=table, monitors=monitors,
                            pending=[m for m in monitors if m["status"] == "pending"],
+                           pending_edits=[m for m in monitors if m["status"] == "deployed"
+                                           and m.get("pending_threshold") is not None],
                            results=results, columns=columns, settings=fetch_settings(),
                            stats=stats, metrics=METRICS, severities=SEVERITIES,
                            schedules=SCHEDULES)
@@ -1238,35 +1286,97 @@ def remove_monitor(table, monitor_id):
     return redirect(f"/table/{table}?removed={monitor_id}")
 
 
-@app.route("/table/<table>/edit-weight/<monitor_id>", methods=["POST"])
-def edit_weight(table, monitor_id):
-    require_author()  # URS matrix: steward may change WEIGHT only (Data Ops cannot)
+@app.route("/table/<table>/edit-monitor/<monitor_id>", methods=["POST"])
+def edit_monitor(table, monitor_id):
+    """Save threshold/weight/severity changes as a PENDING configuration.
+    The deployed monitor keeps running with its active values until an
+    engineer deploys the proposal (original config stays active)."""
+    require_author()  # URS matrix: Data Ops cannot propose monitor edits
     ident(table)
+    require_table_visible(table)
     try:
-        weight = int(float(request.form.get("weight", "")))
+        gate = role_rank(session.get("role")) >= 4  # steward may change WEIGHT only
+        ms = [m for m in fetch_monitors(table=table)
+              if m["monitor_id"] == monitor_id and m["status"] == "deployed"]
+        if not ms:
+            raise ValueError("monitor not found or not deployed")
+        m = ms[0]
+        weight = int(float(request.form.get("weight", "") or m["weight"]))
         if not 1 <= weight <= 50:
             raise ValueError("weight must be within 1-50 (D2 proposed)")
-        q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET weight = {weight}, updated_at = '{now_str()}' "
+        if gate:
+            threshold = float(request.form.get("threshold", "") or m["threshold"])
+            if threshold < 0:
+                raise ValueError("threshold must be >= 0")
+            severity = request.form.get("severity") or m["severity"]
+            if severity not in SEVERITIES:
+                raise ValueError("bad severity")
+        else:  # steward proposals are weight-only (URS matrix)
+            threshold, severity = m["threshold"], m["severity"]
+        if (threshold, weight, severity) == (m["threshold"], m["weight"], m["severity"]):
+            raise ValueError("no changes to save")
+        now = now_str()
+        actor = session.get("user") or "unknown"
+        q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET "
+          f"pending_threshold = {sqlval(threshold)}, pending_weight = {weight}, "
+          f"pending_severity = '{esc(severity)}', proposed_by = '{esc(actor)}', proposed_at = '{now}' "
           f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed'")
-        return redirect(f"/table/{table}?weighted={monitor_id}")
+        _log_monitor_edit(m, "proposed", threshold, weight, severity, actor, now)
+        return redirect(f"/table/{table}?edit-saved={monitor_id}")
     except Exception as exc:
         return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
 
 
-@app.route("/table/<table>/edit-config/<monitor_id>", methods=["POST"])
-def edit_config(table, monitor_id):
-    require_rank(4)  # URS matrix: only the Data Engineer changes weight AND threshold
+@app.route("/table/<table>/deploy-edit/<monitor_id>", methods=["POST"])
+def deploy_edit(table, monitor_id):
+    """Apply the pending configuration — the existing deployment confirmation
+    is the human approval gate. The DQ score recomputes only when quality
+    checks next run (results carry execution-time weights)."""
+    require_rank(4)  # FR-16 gate: Data Engineer+ only
     ident(table)
+    require_table_visible(table)
     try:
-        weight = int(float(request.form.get("weight", "")))
-        threshold = float(request.form.get("threshold", ""))
-        if not 1 <= weight <= 50:
-            raise ValueError("weight must be within 1-50 (D2 proposed)")
-        if threshold < 0:
-            raise ValueError("threshold must be >= 0")
-        q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET weight = {weight}, threshold = {threshold}, "
-          f"updated_at = '{now_str()}' WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed'")
-        return redirect(f"/table/{table}?configured={monitor_id}")
+        ms = [m for m in fetch_monitors(table=table)
+              if m["monitor_id"] == monitor_id and m["status"] == "deployed"
+              and m["pending_threshold"] is not None]
+        if not ms:
+            raise ValueError("no pending edit for this monitor")
+        m = ms[0]
+        now = now_str()
+        actor = session.get("user") or "unknown"
+        q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET "
+          f"threshold = pending_threshold, weight = pending_weight, severity = pending_severity, "
+          f"updated_at = '{now}', pending_threshold = NULL, pending_weight = NULL, "
+          f"pending_severity = NULL, proposed_by = NULL, proposed_at = NULL "
+          f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed' AND pending_threshold IS NOT NULL")
+        _log_monitor_edit(m, "deployed", m["pending_threshold"], m["pending_weight"],
+                          m["pending_severity"], actor, now)
+        return redirect(f"/table/{table}?edit-deployed={monitor_id}")
+    except Exception as exc:
+        return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
+
+
+@app.route("/table/<table>/discard-edit/<monitor_id>", methods=["POST"])
+def discard_edit(table, monitor_id):
+    """Discard the pending configuration; the active values are untouched."""
+    require_author()
+    ident(table)
+    require_table_visible(table)
+    try:
+        ms = [m for m in fetch_monitors(table=table)
+              if m["monitor_id"] == monitor_id and m["status"] == "deployed"
+              and m["pending_threshold"] is not None]
+        if not ms:
+            raise ValueError("no pending edit for this monitor")
+        m = ms[0]
+        now = now_str()
+        actor = session.get("user") or "unknown"
+        q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET pending_threshold = NULL, pending_weight = NULL, "
+          f"pending_severity = NULL, proposed_by = NULL, proposed_at = NULL "
+          f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed' AND pending_threshold IS NOT NULL")
+        _log_monitor_edit(m, "discarded", m["pending_threshold"], m["pending_weight"],
+                          m["pending_severity"], actor, now)
+        return redirect(f"/table/{table}?edit-discarded={monitor_id}")
     except Exception as exc:
         return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
 

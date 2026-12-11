@@ -211,3 +211,23 @@ button:disabled { opacity: .5; cursor: not-allowed; }
   .um-toolbar input[type="text"] { min-width: 0; width: 100%; }
 }
 
+/* Edit-monitor modal + proposed-change cards (blue/white theme) */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(31,39,51,.45); display: flex; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
+.modal-backdrop[hidden] { display: none; }
+.modal { background: #ffffff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 32px rgba(31,39,51,.22); width: 100%; max-width: 440px; }
+.modal-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.modal-head h3 { margin: 0; font-size: 15px; }
+.modal-x { border: none; background: transparent; font-size: 18px; line-height: 1; cursor: pointer; color: var(--muted); border-radius: 6px; padding: 2px 8px; }
+.modal-x:hover { background: rgba(47,111,237,.1); color: var(--accent); }
+.modal-body { padding: 14px 16px; display: grid; gap: 12px; }
+.ro-grid { display: grid; gap: 6px; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.ro-grid > div { display: flex; gap: 10px; font-size: 13px; align-items: baseline; }
+.ro-label { color: var(--muted); min-width: 84px; }
+.ro-val { font-weight: 600; }
+.modal-field { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text); margin: 0; }
+.modal-field input, .modal-field select { width: 100%; margin-left: 0; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.edit-diff { margin: 10px 0; }
+.edit-diff td.new { color: var(--accent); font-weight: 700; }
+@media (max-width: 640px) { .modal { max-width: 100%; } }
+
