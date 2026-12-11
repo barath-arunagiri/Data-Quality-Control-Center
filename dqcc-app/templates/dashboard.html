@@ -1,144 +1,73 @@
-{% extends "base.html" %}
-{% block content %}
+{% extends "base.html" %} {% block content %} {% if request.args.get('ran') %}
+Run {{ request.args.get('ran') }} recorded.
+{% endif %} {% if request.args.get('error') %}
+{{ request.args.get('error') }}
+{% endif %}
+Domains
+{% if assigned_label %}Assigned to you: {{ assigned_label }}{% else %}All monitored tables are available to you{% endif %}
+All Domains {% for d in domain_items %}{{ d.name }}{% if d.on %} ×{% endif %}{% endfor %} {% if sel is not none and sel|length > 0 %}Clear selection{% endif %}
+Chip selection filters tables, checks, alerts and diagnosis for your session. {% if sel is not none and sel|length == 0 %}
+No domains selected — pick chips above or choose All Domains.
+{% endif %}
+Overall DQ score
+{% if overall.score is not none %}{{ overall.score }}%{% else %}—{% endif %}
+7-day avg: {% if week_avg is not none %}{{ week_avg }}%{% else %}—{% endif %}
+Formula: earned weight / total weight × 100
+Tables monitored
+{{ tables|length }}
+{{ catalog }}.{{ schema }}
+Checks run (24h)
+{{ checks_24h }}
+{{ overall.counts.values()|sum }} checks in latest run
+Open alerts
+{{ alerts|length }}
+{{ alerts|selectattr('severity','equalto','CRITICAL')|list|length }} critical · {{ alerts|selectattr('severity','equalto','WARNING')|list|length }} warning
+Freshness SLA ({{ sla_days }}d)
+{% if fresh %}{{ 'OK' if fresh_ok else 'BREACH' }}{% else %}—{% endif %}
+{% for t, d in fresh.items() %}{{ t }}: {{ d }}d{% if not loop.last %} · {% endif %}{% endfor %}
+Checks — latest run ({{ latest_run_at or 'no runs yet' }})
+{% if can_run %}
+Run all checks
+{% endif %}
+Pass {{ overall.counts['pass'] }} Warning {{ overall.counts['warning'] }} Fail {{ overall.counts['fail'] }} Exec error {{ overall.counts['execution_error'] }}
+Active alerts
+{% if alerts %} {% for a in alerts %} {% endfor %}
+Severity	State	Monitor	Table	Observed	Threshold	Actions
+{{ a.severity }}	{{ a.state }} {% if can_run %}
 
-{% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}
-{% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
+{{ s }}
+{% endif %}	{{ a.monitor_id }}	{{ a.table }}	{{ a.observed_disp }}	{{ a.threshold_disp }}	Auto-diagnose
+{% else %}
+No open alerts.
 
-<section class="panel domain-panel">
-  <div class="panel-head">
-    <h2>Domains</h2>
-    <span class="note">{% if assigned_label %}Assigned to you: {{ assigned_label }}{% else %}All monitored tables are available to you{% endif %}</span>
-  </div>
-  <div class="domain-chips">
-    <a class="dchip {{ 'sel' if all_on else '' }}" href="{{ all_href }}">All Domains</a>
-    {% for d in domain_items %}<a class="dchip {{ 'sel' if d.on else '' }}" href="{{ d.href }}">{{ d.name }}</a>{% endfor %}
-    {% if sel is not none and sel|length > 0 %}<a class="dchip clear" href="/?domains=">Clear selection</a>{% endif %}
-  </div>
-  <span class="note">Chip selection filters tables, checks, alerts and diagnosis for your session.</span>
-  {% if sel is not none and sel|length == 0 %}<div class="banner error" style="margin-top:10px">No domains selected — pick chips above or choose All Domains.</div>{% endif %}
-</section>
+{% endif %}
+Alerts are derived from failed/warning checks; triage states (Open/Acknowledged/Investigating/Resolved) are set manually by Data Ops+ and persist in dqcc_config.alert_states. Notifications remain a documented deferral.
 
-<section class="kpis">
-  <div class="kpi">
-    <div class="label">Overall DQ score</div>
-    <div class="value">{% if overall.score is not none %}{{ overall.score }}%{% else %}—{% endif %}</div>
-    <div class="sub">7-day avg: {% if week_avg is not none %}{{ week_avg }}%{% else %}—{% endif %}</div>
-    <div class="sub">Formula: earned weight / total weight × 100</div>
-  </div>
-  <div class="kpi">
-    <div class="label">Tables monitored</div>
-    <div class="value">{{ tables|length }}</div>
-    <div class="sub">{{ catalog }}.{{ schema }}</div>
-  </div>
-  <div class="kpi">
-    <div class="label">Checks run (24h)</div>
-    <div class="value">{{ checks_24h }}</div>
-    <div class="sub">{{ overall.counts.values()|sum }} checks in latest run</div>
-  </div>
-  <div class="kpi">
-    <div class="label">Open alerts</div>
-    <div class="value">{{ alerts|length }}</div>
-    <div class="sub">{{ alerts|selectattr('severity','equalto','CRITICAL')|list|length }} critical · {{ alerts|selectattr('severity','equalto','WARNING')|list|length }} warning</div>
-  </div>
-  <div class="kpi">
-    <div class="label">Freshness SLA ({{ sla_days }}d)</div>
-    <div class="value {% if fresh %}{{ 'ok' if fresh_ok else 'breach' }}{% endif %}">{% if fresh %}{{ 'OK' if fresh_ok else 'BREACH' }}{% else %}—{% endif %}</div>
-    <div class="sub">{% for t, d in fresh.items() %}{{ t }}: {{ d }}d{% if not loop.last %} · {% endif %}{% endfor %}</div>
-  </div>
-</section>
+Monitored objects {% if current_role == 'Data Steward' %}your domain only{% endif %}
+Filter tables by name…
+📁 {{ catalog }}
+📁 {{ schema }} (domain)
+{% for t in tables %}
+🗄 {{ t }} score {% if per_table[t].score is not none %}{{ per_table[t].score }}%{% else %}—{% endif %} {{ per_table[t].counts['fail'] }} failed checks {% if t in fresh %}{{ fresh[t] }}d · {{ 'Within SLA' if fresh[t] <= sla_days else 'SLA breach' }}{% else %}freshness n/a{% endif %} {% if t in last_ago %}last run {{ last_ago[t] }}{% else %}no runs yet{% endif %} Inspect →
+{% endfor %}
+DQ score trend — daily average, last 14 days
+{% if chart %}
+{% for c in chart %}
+{{ c.score }}%
+{{ c.day[5:] }}
+{% endfor %}
+Each bar is the day's average overall score (earned weight / total weight × 100).
 
-<section class="panel">
-  <div class="panel-head">
-    <h2>Checks — latest run ({{ latest_run_at or 'no runs yet' }})</h2>
-    {% if can_run %}
-    <form method="post" action="/run-all">
-      <button class="primary">Run all checks</button>
-    </form>
-    {% endif %}
-  </div>
-  <div class="breakdown">
-    <span class="badge pass">Pass {{ overall.counts['pass'] }}</span>
-    <span class="badge warn">Warning {{ overall.counts['warning'] }}</span>
-    <span class="badge fail">Fail {{ overall.counts['fail'] }}</span>
-    <span class="badge err">Exec error {{ overall.counts['execution_error'] }}</span>
-  </div>
-</section>
+{% else %}
+No runs recorded yet — use “Run all checks”.
 
-<section class="panel">
-  <h2>Active alerts</h2>
-  {% if alerts %}
-  <table class="grid alerts-table">
-    <thead><tr><th>Severity</th><th>State</th><th>Monitor</th><th>Table</th><th>Observed</th><th>Threshold</th><th></th></tr></thead>
-    <tbody>
-    {% for a in alerts %}
-      <tr>
-        <td><span class="badge {{ a.severity }}">{{ a.severity }}</span></td>
-        <td>
-          <span class="badge astate {{ 'pending' if a.state == 'Open' else ('pass' if a.state == 'Resolved' else 'warn') }}">{{ a.state }}</span>
-          {% if can_run %}
-          <form method="post" action="/alert-state/{{ a.monitor_id }}">
-            <select name="state" onchange="this.form.submit()" title="Triage state (Data Ops+)">
-              {% for s in alert_states %}<option value="{{ s }}" {% if s == a.state %}selected{% endif %}>{{ s }}</option>{% endfor %}
-            </select>
-          </form>
-          {% endif %}
-        </td>
-        <td>{{ a.monitor_id }}</td>
-        <td><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
-        <td>{{ a.observed_disp }}</td>
-        <td>{{ a.threshold_disp }}</td>
-        <td><a class="btn" href="/table/{{ a.table }}/diagnose/{{ a.monitor_id }}">Auto-diagnose</a></td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  {% else %}<p class="empty">No open alerts.</p>{% endif %}
-  <p class="note">Alerts are derived from failed/warning checks; triage states (Open/Acknowledged/Investigating/Resolved) are set manually by Data Ops+ and persist in dqcc_config.alert_states. Notifications remain a documented deferral.</p>
-</section>
+{% endif %}
+Score trend — run history
+{% if trend %} {% for r in trend %}{% endfor %}
+Run	Executed at (UTC)	Overall score
+{{ r.run_id }}	{{ r.executed_at }}	{% if r.score is not none %}{{ r.score }}%{% else %}—{% endif %}
+{% else %}
+No runs recorded yet — use “Run all checks”.
 
-<section class="panel">
-  <h2>Monitored objects {% if current_role == 'Data Steward' %}<span class="badge pending">your domain only</span>{% endif %}</h2>
-  <input class="tree-search" type="text" placeholder="Filter tables by name…" oninput="dqccFilter(this, '.tree-row')">
-  <div class="tree">
-    <div class="tree-node">📁 {{ catalog }}</div>
-    <div class="tree-node indent">📁 {{ schema }} (domain)</div>
-    {% for t in tables %}
-    <div class="tree-row">
-      <span>🗄 {{ t }}</span>
-      <span>score {% if per_table[t].score is not none %}{{ per_table[t].score }}%{% else %}—{% endif %}</span>
-      <span>{{ per_table[t].counts['fail'] }} failed checks</span>
-      <span>{% if t in fresh %}{{ fresh[t] }}d · <span class="chip {{ 'ok' if fresh[t] <= sla_days else 'bad' }}">{{ 'Within SLA' if fresh[t] <= sla_days else 'SLA breach' }}</span>{% else %}freshness n/a{% endif %}</span>
-      <span class="note">{% if t in last_ago %}last run {{ last_ago[t] }}{% else %}no runs yet{% endif %}</span>
-      <a class="btn" href="/table/{{ t }}">Inspect →</a>
-    </div>
-    {% endfor %}
-  </div>
-</section>
-
-<section class="panel">
-  <h2>DQ score trend — daily average, last 14 days</h2>
-  {% if chart %}
-  <div class="trendchart" role="img" aria-label="Daily average overall DQ score for the last 14 days">
-    {% for c in chart %}
-    <div class="tbar" title="{{ c.day }} — {{ c.score }}%">
-      <span class="tval">{{ c.score }}</span>
-      <div class="tfill {{ 'pass' if c.score >= 90 else ('warn' if c.score >= 70 else 'fail') }}" style="height: {{ c.score }}%"></div>
-      <span class="tday">{{ c.day[5:] }}</span>
-    </div>
-    {% endfor %}
-  </div>
-  <p class="note">Each bar is the day's average overall score (earned weight / total weight × 100).</p>
-  {% else %}<p class="empty">No runs recorded yet — use “Run all checks”.</p>{% endif %}
-</section>
-
-<section class="panel">
-  <h2>Score trend — run history</h2>
-  {% if trend %}
-  <table class="grid">
-    <thead><tr><th>Run</th><th>Executed at (UTC)</th><th>Overall score</th></tr></thead>
-    <tbody>{% for r in trend %}<tr><td>{{ r.run_id }}</td><td>{{ r.executed_at }}</td><td>{% if r.score is not none %}{{ r.score }}%{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
-  </table>
-  {% else %}<p class="empty">No runs recorded yet — use “Run all checks”.</p>{% endif %}
-</section>
-
+{% endif %}
 {% endblock %}

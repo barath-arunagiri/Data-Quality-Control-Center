@@ -3,171 +3,101 @@
 # [tool.databricks.environment]
 # environment_version = "6"
 # ///
-# DQCC - Table Inspector
-# Purpose: Discover and inspect tables registered in Unity Catalog.
-# Catalog: dqcc
-# Schema: retail_raw
-#
-# This notebook develops and validates the backend logic that will later
-# power the Table Inspector section of the DQCC Databricks App.
-# It does not modify source tables.
+# MAGIC %md
+# MAGIC # DQCC – Optimized Table Inspector (Task 2)
+# MAGIC Read-only source inspection; one combined profiling aggregation per table.
+# MAGIC Optional persistence uses a separate staging table until the app's table_settings contract is confirmed.
 
 # COMMAND ----------
 
-# 1. Initialize environment
+from pyspark.sql import functions as F, types as T
+from datetime import datetime, timezone
+import time
 
-from pyspark.sql import functions as F
+CATALOG = 'dqcc'
+SOURCE_SCHEMA = 'retail_raw'
+CONFIG_SCHEMA = 'dqcc_config'
+dbutils.widgets.dropdown('persist_profile', 'false', ['false', 'true'])
+PERSIST_PROFILE = dbutils.widgets.get('persist_profile') == 'true'
+START = time.perf_counter()
+profiled_at = datetime.now(timezone.utc)
 
-CATALOG = "dqcc"
-SCHEMA = "retail_raw"
+def quote(name):
+    return '`' + name.replace('`', '``') + '`'
 
-spark.sql(f"USE CATALOG `{CATALOG}`")
-spark.sql(f"USE SCHEMA `{SCHEMA}`")
-
-print("DQCC Table Inspector initialized")
-print(f"Catalog: {CATALOG}")
-print(f"Schema: {SCHEMA}")
+def qualified(*parts):
+    return '.'.join(quote(p) for p in parts)
 
 # COMMAND ----------
 
-# 2. Discover tables dynamically
-
-tables_df = spark.sql(f"SHOW TABLES IN `{CATALOG}`.`{SCHEMA}`")
-
-display(tables_df)
-
-table_names = sorted(
-    row["tableName"] for row in tables_df.select("tableName").collect()
-)
-
+# Discover tables without previewing source records.
+namespace = qualified(CATALOG, SOURCE_SCHEMA)
+table_names = sorted({r.tableName for r in spark.sql(f'SHOW TABLES IN {namespace}').collect() if not r.isTemporary})
 if not table_names:
-    raise RuntimeError(
-        f"No tables were found in {CATALOG}.{SCHEMA}. "
-        "Confirm that the tables have been created and are accessible."
-    )
-
-print(f"Discovered {len(table_names)} table(s): {table_names}")
+    raise RuntimeError(f'No tables discovered in {namespace}')
+print(f'Discovered {len(table_names)} tables: {table_names}')
 
 # COMMAND ----------
 
-# 3. Retrieve table metadata and schema
-
-metadata_rows = []
-
+# Retrieve schema and calculate all column null counts and row count together.
+metadata_rows, overview_rows, profile_rows, combined_rows = [], [], [], []
 for table_name in table_names:
-    full_table_name = f"`{CATALOG}`.`{SCHEMA}`.`{table_name}`"
-    print(f"\nTable: {CATALOG}.{SCHEMA}.{table_name}")
-
-    describe_df = spark.sql(f"DESCRIBE TABLE {full_table_name}")
-    display(describe_df)
-
-    table_df = spark.table(f"{CATALOG}.{SCHEMA}.{table_name}")
-
-    for field in table_df.schema.fields:
-        metadata_rows.append(
-            (
-                table_name,
-                field.name,
-                field.dataType.simpleString(),
-                field.nullable
-            )
-        )
-
-schema_summary_df = spark.createDataFrame(
-    metadata_rows,
-    ["table_name", "column_name", "data_type", "nullable"]
-)
-
-display(schema_summary_df)
+    df = spark.table(qualified(CATALOG, SOURCE_SCHEMA, table_name))
+    fields = df.schema.fields
+    expressions = [F.count(F.lit(1)).alias('_total_rows')]
+    expressions += [F.count(F.when(F.col(quote(field.name)).isNull(), 1)).alias(f'_null_{i}') for i, field in enumerate(fields)]
+    values = df.agg(*expressions).first()
+    total = int(values['_total_rows'])
+    overview_rows.append((table_name, total, len(fields)))
+    for i, field in enumerate(fields):
+        nulls = int(values[f'_null_{i}'])
+        if not 0 <= nulls <= total:
+            raise ValueError(f'Invalid null count: {table_name}.{field.name}')
+        dtype = field.dataType.simpleString()
+        metadata_rows.append((table_name, field.name, dtype, field.nullable))
+        profile_rows.append((table_name, field.name, nulls))
+        combined_rows.append((CATALOG, SOURCE_SCHEMA, table_name, field.name, dtype, field.nullable, total, nulls, 100.0 * nulls / total if total else None, profiled_at))
+    print(f'{table_name}: {total} rows, {len(fields)} columns')
 
 # COMMAND ----------
 
-# 4. Preview records from a selected table
-
-# Change this value to inspect another discovered table.
-selected_table = "customers"
-
-if selected_table not in table_names:
-    raise ValueError(
-        f"'{selected_table}' was not discovered. "
-        f"Available tables: {table_names}"
-    )
-
-selected_df = spark.table(f"{CATALOG}.{SCHEMA}.{selected_table}")
-
-print(f"Preview: {CATALOG}.{SCHEMA}.{selected_table}")
-display(selected_df.limit(10))
+# Preserve the original notebook's three DataFrame interfaces.
+schema_summary_df = spark.createDataFrame(metadata_rows, 'table_name string, column_name string, data_type string, nullable boolean')
+overview_df = spark.createDataFrame(overview_rows, 'table_name string, row_count long, column_count int')
+profile_df = spark.createDataFrame(profile_rows, 'table_name string, column_name string, null_count long')
+profile_snapshot_df = spark.createDataFrame(combined_rows, 'catalog_name string, schema_name string, table_name string, column_name string, data_type string, nullable boolean, row_count long, null_count long, null_percent double, profiled_at timestamp')
 
 # COMMAND ----------
 
-# 5. Table overview: row counts and column counts
-
-overview_rows = []
-
-for table_name in table_names:
-    table_df = spark.table(f"{CATALOG}.{SCHEMA}.{table_name}")
-
-    overview_rows.append(
-        (
-            table_name,
-            table_df.count(),
-            len(table_df.columns)
-        )
-    )
-
-overview_df = spark.createDataFrame(
-    overview_rows,
-    ["table_name", "row_count", "column_count"]
-)
-
-display(overview_df)
+# Validate the full snapshot before any write.
+expected_columns = sum(r[2] for r in overview_rows)
+assert len(combined_rows) == expected_columns, 'Incomplete column profiling'
+assert len({(r[2], r[3]) for r in combined_rows}) == expected_columns, 'Duplicate column metadata'
+assert len(overview_rows) == len(table_names), 'Incomplete table profiling'
 
 # COMMAND ----------
 
-# 6. Basic column profiling: null counts
-
-# This is an initial profile for inspection. It is not yet the configurable
-# DQ rule execution engine and does not change any source data.
-
-profile_rows = []
-
-for table_name in table_names:
-    table_df = spark.table(f"{CATALOG}.{SCHEMA}.{table_name}")
-
-    if not table_df.columns:
-        continue
-
-    expressions = [
-        F.count(F.when(F.col(column_name).isNull(), 1)).alias(column_name)
-        for column_name in table_df.columns
-    ]
-
-    null_counts = table_df.agg(*expressions).first().asDict()
-
-    for column_name in table_df.columns:
-        null_count = int(null_counts[column_name] or 0)
-        profile_rows.append(
-            (
-                table_name,
-                column_name,
-                null_count
-            )
-        )
-
-profile_df = spark.createDataFrame(
-    profile_rows,
-    ["table_name", "column_name", "null_count"]
-)
-
-display(profile_df)
+# Optional persistence: isolated snapshot, never overwrite application settings.
+# Enable persist_profile=true only after reviewing the proposed staging schema.
+if PERSIST_PROFILE:
+    target = qualified(CATALOG, CONFIG_SCHEMA, 'table_profile_snapshot')
+    spark.sql(f'CREATE SCHEMA IF NOT EXISTS {qualified(CATALOG, CONFIG_SCHEMA)}')
+    profile_snapshot_df.write.format('delta').mode('overwrite').saveAsTable(target)
+    print(f'Profile snapshot saved to {target}')
+else:
+    print('Persistence disabled. Existing table_settings remains unchanged.')
 
 # COMMAND ----------
 
-# 7. Final validation summary
+print(f'DQCC Table Inspector completed: {len(table_names)} tables, {expected_columns} columns; elapsed {time.perf_counter()-START:.2f} seconds')
+print('Source tables were inspected only; no source data was modified.')
 
-print("DQCC Table Inspector validation completed.")
-print(f"Catalog: {CATALOG}")
-print(f"Schema: {SCHEMA}")
-print(f"Tables discovered: {len(table_names)}")
-print(f"Tables: {', '.join(table_names)}")
-print("Source tables were inspected only; no source data was modified.")
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC select * from dqcc.dqcc_config.table_settings;
+
+# COMMAND ----------
+
+# MAGIC %sql
+# MAGIC DESCRIBE TABLE dqcc.dqcc_config.table_settings;

@@ -176,3 +176,18 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .badge.active { background: rgba(26,127,55,.12); color: var(--green); }
 .badge.inactive { background: rgba(100,116,139,.16); color: var(--muted); }
 #um-table td { vertical-align: middle; }
+
+/* Review feedback: responsive width and right-aligned actions */
+main { max-width: none; width: 100%; padding: 0 clamp(12px, 2vw, 28px); }
+.topbar { flex-wrap: wrap; }
+.kpis { grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+.panel { min-width: 0; }
+.table-scroll { overflow-x: auto; }
+.row-actions, .actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.grid th:last-child.action-col, .grid td.action-col, #mon-grid th:last-child, #mon-grid td:last-child, #um-table th:last-child, #um-table td:last-child { text-align: right; }
+.row-edit-pop { left: auto; right: 0; }
+.um-tabs { display: flex; gap: 8px; margin: 16px 0; }
+.um-tabs [aria-pressed=true] { background: var(--accent); color: white; }
+[hidden] { display: none !important; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 900px) { .panel { overflow-x: auto; } .tree-row { flex-wrap: wrap; padding-left: 12px; } .topbar-right { margin-left: 0; } }

@@ -35,14 +35,16 @@ def _with_score(df):
 def scheduled_score_summary():
     r = spark.read.table(RESULTS)
 
+    # DECIMAL, not DOUBLE: SUM over DOUBLE is non-deterministic, which blocks
+    # incremental refresh and forces a full recompute of this view.
     credit = (
         F.when(F.col("status") == "pass", F.lit(1.0))
         .when(F.col("status") == "warning", F.lit(0.5))
         .when(F.col("status") == "fail", F.lit(0.0))
-    )
+    ).cast("decimal(6,2)")
     scored = r.select(
         "run_date", "run_id", "table_name", "status", "weight",
-        (credit * F.col("weight")).alias("earned"),
+        (credit * F.col("weight").cast("decimal(10,2)")).alias("earned"),
     )
 
     scorable = F.col("status") != "execution_error"
@@ -53,7 +55,7 @@ def scheduled_score_summary():
         F.sum(F.when(F.col("status") == "fail", 1).otherwise(0)).alias("checks_fail"),
         F.sum(F.when(~scorable, 1).otherwise(0)).alias("checks_error"),
         F.sum(F.when(scorable, F.col("weight")).otherwise(F.lit(0))).alias("total_weight"),
-        F.sum(F.col("earned")).alias("earned_weight"),
+        F.coalesce(F.sum(F.col("earned")), F.lit(0.0)).alias("earned_weight"),
     )
 
     overall = per_table.groupBy("run_date", "run_id").agg(
@@ -63,7 +65,10 @@ def scheduled_score_summary():
         F.sum("checks_fail").alias("checks_fail"),
         F.sum("checks_error").alias("checks_error"),
         F.sum("total_weight").alias("total_weight"),
-        F.round(F.sum("earned_weight"), 1).alias("earned_weight"),
+        # cast before SUM so this aggregation is incrementalizable too
+        F.round(F.sum(F.col("earned_weight").cast("decimal(20,4)")), 1)
+        .cast("double")
+        .alias("earned_weight"),
     ).withColumn("table_name", F.lit("(overall)"))
 
     tables = _with_score(per_table).withColumn("scope", F.lit("table"))
