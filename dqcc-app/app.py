@@ -626,6 +626,28 @@ def require_author():
         abort(403)
 
 
+# Metrics whose observed/threshold value is a share in percent (display-only:
+# the engine, scoring and stored values are unchanged).
+PERCENT_METRICS = {"null_percent", "duplicate_percent", "row_count_deviation"}
+
+
+def fmt_observed(metric, value):
+    """Human display for an observed or threshold value: percent metrics get a
+    rounded % suffix; counts and day/hour metrics stay plain numbers."""
+    if value is None:
+        return "—"
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if metric in PERCENT_METRICS:
+        return f"{v:.2f}".rstrip("0").rstrip(".") + "%"
+    return f"{v:g}"
+
+
+app.jinja_env.globals["fmt_obs"] = fmt_observed
+
+
 def allowed_domain():
     """Set of table names the session may see, or None for every table.
     Two layers: (1) assigned domains from the grant in app_users ('all' or a
@@ -881,6 +903,8 @@ def dashboard():
         alerts.append({"monitor_id": m["monitor_id"], "table": m["table_name"],
                       "severity": sev, "observed": r["observed_value"],
                       "threshold": m["threshold"],
+                      "observed_disp": fmt_observed(m["metric"], r["observed_value"]),
+                      "threshold_disp": fmt_observed(m["metric"], m["threshold"]),
                       "state": st.get("state") or "Open",
                       "state_at": st.get("updated_at")})
     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}

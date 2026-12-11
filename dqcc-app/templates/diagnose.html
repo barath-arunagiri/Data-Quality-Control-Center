@@ -5,7 +5,7 @@
   <div class="ctx">
     <p><strong>Monitor:</strong> {{ m.monitor_id }} · {{ m.metric }}{% if m.column_name %} on {{ m.column_name }}{% endif %} · table {{ m.table_name }}</p>
     {% if metric_desc %}<p><strong>This check measures:</strong> {{ metric_desc }}</p>{% endif %}
-    <p><strong>Result:</strong> observed {% if r.observed_value is not none %}{{ '%g'|format(r.observed_value) }}{% else %}—{% endif %} vs threshold {{ m.threshold }} → <span class="badge {{ klasses[r.status] }}">{{ r.status }}</span></p>
+    <p><strong>Result:</strong> observed {{ fmt_obs(m.metric, r.observed_value) }} vs threshold {{ fmt_obs(m.metric, m.threshold) }} → <span class="badge {{ klasses[r.status] }}">{{ r.status }}</span></p>
     <p><strong>Evidence:</strong> <code>{{ r.evidence }}</code></p>
   </div>
   {% if d %}

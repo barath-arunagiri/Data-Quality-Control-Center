@@ -31,11 +31,11 @@
       <td>{{ m.monitor_id }}</td>
       <td>{{ m.metric }}</td>
       <td>{{ m.column_name or '—' }}</td>
-      <td>{{ m.threshold }}</td>
+      <td>{{ fmt_obs(m.metric, m.threshold) }}</td>
       <td>{{ m.weight }}</td>
       <td>{{ m.severity }}</td>
       <td><span class="badge {{ 'pending' if m.status == 'pending' else 'deployed' }}">{{ m.status }}</span></td>
-      <td>{% if m.monitor_id in results and results[m.monitor_id].observed_value is not none %}{{ '%g'|format(results[m.monitor_id].observed_value) }}{% else %}—{% endif %}</td>
+      <td>{% if m.monitor_id in results and results[m.monitor_id].observed_value is not none %}{{ fmt_obs(m.metric, results[m.monitor_id].observed_value) }}{% else %}—{% endif %}</td>
       <td>{% if m.monitor_id in results %}<span class="badge {{ klasses[results[m.monitor_id].status] }}">{{ results[m.monitor_id].status }}</span>{% else %}—{% endif %}</td>
       <td>
         <div class="row-actions">
