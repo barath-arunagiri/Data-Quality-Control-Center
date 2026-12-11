@@ -191,3 +191,23 @@ main { max-width: none; width: 100%; padding: 0 clamp(12px, 2vw, 28px); }
 [hidden] { display: none !important; }
 button:disabled { opacity: .5; cursor: not-allowed; }
 @media (max-width: 900px) { .panel { overflow-x: auto; } .tree-row { flex-wrap: wrap; padding-left: 12px; } .topbar-right { margin-left: 0; } }
+
+/* searchable chip selector (LinkedIn-style) — user form + dashboard domain filter */
+.chipsel, .domsel { position: relative; max-width: 680px; }
+.chipsel-box { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; min-height: 30px; }
+.chipsel-chip { display: inline-flex; align-items: center; gap: 6px; background: rgba(47,111,237,.1); border: 1px solid var(--accent); color: var(--accent); border-radius: 999px; padding: 3px 6px 3px 12px; font-size: 13px; font-weight: 600; }
+.chipsel-x { border: none; background: transparent; color: inherit; font-size: 14px; line-height: 1; padding: 0 5px; cursor: pointer; border-radius: 50%; }
+.chipsel-x:hover { background: rgba(207,34,46,.15); color: var(--red); }
+.chipsel-search { width: 100%; margin-left: 0; }
+.chipsel-drop { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; right: 0; background: #ffffff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 20px rgba(31,39,51,.14); max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; }
+.chipsel-opt { text-align: left; background: #ffffff; border: none; border-bottom: 1px solid var(--line); padding: 8px 12px; font-size: 13px; cursor: pointer; border-radius: 0; }
+.chipsel-opt:last-child { border-bottom: none; }
+.chipsel-opt:hover { background: rgba(47,111,237,.08); }
+.chipsel-opt.allopt { font-weight: 700; color: var(--accent); }
+.chipsel-empty { color: var(--muted); font-size: 12px; padding: 8px 12px; }
+.um-tabs button { border-radius: 8px 8px 0 0; }
+@media (max-width: 640px) {
+  .chipsel, .domsel { max-width: 100%; }
+  .um-toolbar input[type="text"] { min-width: 0; width: 100%; }
+}
+

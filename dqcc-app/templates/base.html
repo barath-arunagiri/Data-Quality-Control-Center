@@ -1,8 +1,139 @@
-DQCC Data Quality Control Center
-Dashboard {% if is_admin %}Users{% endif %}
-POC · Free Edition · {{ catalog }}.{{ schema }} {% if current_user %}
-{{ current_user[0]|upper }} {{ current_user }} {{ current_role }}
-Sign out
-{% endif %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DQCC — Data Quality Control Center</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">DQCC <span>Data Quality Control Center</span></div>
+  <nav>
+    <a href="{{ url_for('dashboard') }}">Dashboard</a>
+    {% if is_admin %}<a href="{{ url_for('users_page') }}">Users</a>{% endif %}
+  </nav>
+  <div class="topbar-right">
+    <span class="env-label">POC · Free Edition · {{ catalog }}.{{ schema }}</span>
+    {% if current_user %}
+    <div class="user-block">
+      <div class="userchip">
+        <span class="avatar">{{ current_user[0]|upper }}</span>
+        <span class="user-name">{{ current_user }}</span>
+        <span class="role-badge">{{ current_role }}</span>
+      </div>
+      <a class="logout" href="/logout">Sign out</a>
+    </div>
+    {% endif %}
+  </div>
+</header>
+<main>
 {% block content %}{% endblock %}
-AI output is suggestion-only; no data or configuration changes without explicit human confirmation. POC: alerts are derived from check results; roles are enforced in-app at login (DQCC_05 section 6).
+</main>
+<footer class="foot">
+  AI output is suggestion-only; no data or configuration changes without explicit human confirmation.
+  POC: alerts are derived from check results; roles are enforced in-app at login (DQCC_05 section 6).
+</footer>
+<script>
+  // DQCC shared UI helpers (wireframe fits: live filter + copy-to-clipboard)
+  function dqccFilter(input, selector) {
+    const v = input.value.trim().toLowerCase();
+    document.querySelectorAll(selector).forEach(function (row) {
+      row.style.display = row.textContent.toLowerCase().indexOf(v) !== -1 ? '' : 'none';
+    });
+  }
+  document.addEventListener('click', function (e) {
+    const b = e.target.closest('.copy-sql');
+    if (!b) return;
+    const el = document.getElementById(b.dataset.target);
+    if (!el) return;
+    navigator.clipboard.writeText(el.textContent).then(function () {
+      b.textContent = 'Copied';
+      setTimeout(function () { b.textContent = 'Copy'; }, 1500);
+    });
+  });
+
+  // Searchable LinkedIn-style chip selector. Options come from data-options
+  // (JSON [{value,label}]); the selection lives in a hidden input. The special
+  // value "__all__" is All Domains — an EXPLICIT choice; selecting a specific
+  // option clears it, and an empty selection never means unrestricted access.
+  function dqccChipInit(root) {
+    (root || document).querySelectorAll('.chipsel').forEach(function (cs) {
+      if (cs.__init) return;
+      cs.__init = true;
+      const options = JSON.parse(cs.dataset.options || '[]');
+      const hidden = cs.querySelector('input[type=hidden]');
+      const search = cs.querySelector('.chipsel-search');
+      const drop = cs.querySelector('.chipsel-drop');
+      const box = cs.querySelector('.chipsel-box');
+      function selection() {
+        return hidden.value === 'all' ? ['__all__'] : (hidden.value ? hidden.value.split(',') : []);
+      }
+      function sync() {
+        const sel = selection();
+        box.querySelectorAll('.chipsel-chip').forEach(c => c.remove());
+        sel.forEach(function (v) {
+          const label = v === '__all__' ? 'All Domains' : v;
+          const chip = document.createElement('span');
+          chip.className = 'chipsel-chip';
+          chip.appendChild(document.createTextNode(label));
+          const x = document.createElement('button');
+          x.type = 'button';
+          x.className = 'chipsel-x';
+          x.textContent = '×';
+          x.setAttribute('aria-label', 'Remove ' + label);
+          x.onclick = function () { hidden.value = sel.filter(s => s !== v).join(','); sync(); };
+          chip.appendChild(x);
+          box.appendChild(chip);
+        });
+        paint();
+      }
+      function paint() {
+        const q = (search.value || '').trim().toLowerCase();
+        const sel = selection();
+        drop.innerHTML = '';
+        options.forEach(function (opt) {
+          if (sel.includes(opt.value)) return;
+          if (q && !opt.label.toLowerCase().includes(q)) return;
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'chipsel-opt' + (opt.value === '__all__' ? ' allopt' : '');
+          b.textContent = opt.label;
+          b.onclick = function () {
+            if (opt.value === '__all__') hidden.value = 'all';
+            else hidden.value = sel.filter(s => s !== '__all__').concat(opt.value).join(',');
+            search.value = '';
+            sync();
+          };
+          drop.appendChild(b);
+        });
+        if (!drop.children.length) {
+          const e = document.createElement('span');
+          e.className = 'chipsel-empty';
+          e.textContent = q ? 'No matching domains / tables' : 'All options selected';
+          drop.appendChild(e);
+        }
+      }
+      search.addEventListener('input', paint);
+      search.addEventListener('focus', function () { drop.hidden = false; paint(); });
+      document.addEventListener('click', function (e) {
+        if (!cs.contains(e.target)) drop.hidden = true;
+      });
+      drop.hidden = true;
+      cs.__sync = sync;
+      sync();
+    });
+  }
+  // Set a chip selector's value programmatically (used by user editing)
+  function dqccChipSet(id, value) {
+    const cs = document.getElementById(id);
+    if (!cs) return;
+    const hidden = cs.querySelector('input[type=hidden]');
+    hidden.value = value || '';
+    if (cs.__sync) cs.__sync();
+  }
+  document.addEventListener('DOMContentLoaded', function () { dqccChipInit(document); });
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

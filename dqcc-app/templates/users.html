@@ -1,54 +1,184 @@
-{% extends "base.html" %} {% block content %}
-User Management
-Stored in {{ catalog }}.dqcc_config.app_users · Platform Admin only
-{% if request.args.get('added') %}
-User added: {{ request.args.get('added') }}
-{% endif %} {% if request.args.get('updated') %}
-User updated: {{ request.args.get('updated') }}
-{% endif %} {% if request.args.get('status') %}
-Status changed: {{ request.args.get('status') }}
-{% endif %} {% if request.args.get('error') %}
-{{ request.args.get('error') }}
-{% endif %}
-Add UserEdit / Inactive
-Search name or email…
- 
-All roles
- 
-All statuses
- 
-All domains
-Add user
-User name *
-Jane Doe
- Email address *
-user@company.com
- Role * 
-{{ r }}
- Status 
-Active
-Assigned domains / tables
+{% extends "base.html" %}
+{% block content %}
+<div class="panel">
+  <div class="panel-head">
+    <h1>User Management</h1>
+    <span class="note">Stored in {{ catalog }}.dqcc_config.app_users · Platform Admin only</span>
+  </div>
+  {% if request.args.get('added') %}<div class="banner ok">User added: {{ request.args.get('added') }}</div>{% endif %}
+  {% if request.args.get('updated') %}<div class="banner ok">User updated: {{ request.args.get('updated') }}</div>{% endif %}
+  {% if request.args.get('status') %}<div class="banner ok">Status changed: {{ request.args.get('status') }}</div>{% endif %}
+  {% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
 
-Select a domain / table…
-Select specific tables, or explicitly choose All Domains. Removing the last chip does not grant unrestricted access.
+  <div class="um-tabs" role="tablist" aria-label="User management">
+    <button type="button" id="um-tab-add" aria-pressed="true" onclick="umTab('add')">Add User</button>
+    <button type="button" id="um-tab-edit" aria-pressed="false" onclick="umTab('edit')">Edit / Inactive</button>
+  </div>
 
-Add user Cancel
-{% for u in users %} {% else %} {% endfor %}
-User Name	Email Address	Role	Assigned Domains	Status	Last Updated	Actions
-{{ u.user_name or '—' }}	{{ u.email }}	{{ u.role }}	{% if u.domain == 'all' %}All Domains{% else %}{% for d in u.domain.split(',') %}{{ d }} {% endfor %}{% endif %}	{{ 'Active' if u.status == 'active' else 'Inactive' }}	{{ u.updated_at }}	
-Edit
-{{ 'Reactivate' if u.status == 'inactive' else 'Deactivate' }}
-No users yet
-Inactive users cannot sign in, and running sessions are locked out within a minute. Deactivation keeps the grant for audit — nothing is deleted. The domain list scopes a user's visibility ('All Domains', or specific tables).
+  <div id="um-add-tab">
+    <form method="post" action="/users/add" id="um-form" class="um-form" onsubmit="return umValidate()">
+      <h2 id="um-form-title">Add user</h2>
+      <input type="hidden" name="orig_email" value="" id="um-orig">
+      <div class="um-grid">
+        <label>User name *<input name="user_name" id="um-name" required placeholder="Jane Doe"></label>
+        <label>Email address *<input name="email" id="um-email" type="email" required placeholder="user@company.com"></label>
+        <label>Role *
+          <select name="role" id="um-role">
+            {% for r in roles %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Status
+          <select name="status" id="um-status">
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
+        </label>
+      </div>
+      <span class="note">Assigned domains / tables — search and pick chips, or explicitly choose All Domains.</span>
+      <div class="chipsel" id="um-domains-chipsel"
+           data-options='[{"value": "__all__", "label": "All Domains (unrestricted)"}{% for d in domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
+        <div class="chipsel-box"></div>
+        <input type="hidden" name="domains" id="um-domains" value="">
+        <input type="text" class="chipsel-search" placeholder="Select a domain / table…" autocomplete="off"
+               aria-label="Search domains and tables">
+        <div class="chipsel-drop" hidden></div>
+      </div>
+      <div class="banner error" id="um-domain-error" hidden></div>
+      <p class="note">Select specific tables, or explicitly choose All Domains. Removing the last chip does not grant unrestricted access — an empty selection is rejected here and by the server.</p>
+      <div class="actions">
+        <button class="primary" id="um-submit">Add user</button>
+        <button type="button" class="btn" onclick="umTab('edit')">Cancel</button>
+      </div>
+    </form>
+  </div>
 
-Role reference
-Exactly what each role may do (DQCC_05 section 2) — review before granting.
-{% for name, spec in roles.items() %}
-{{ name }} {{ 'grant required' if not spec.self_select else 'self-select' }}
-{{ spec.summary }}
+  <div id="um-edit-tab" hidden>
+    <div class="um-toolbar">
+      <input type="text" id="um-search" placeholder="Search name or email…" oninput="umFilter()">
+      <select id="um-frole" onchange="umFilter()">
+        <option value="">All roles</option>
+        {% for r in roles %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
+      </select>
+      <select id="um-fstatus" onchange="umFilter()">
+        <option value="">All statuses</option>
+        <option value="active">Active</option>
+        <option value="inactive">Inactive</option>
+      </select>
+      <select id="um-fdomain" onchange="umFilter()">
+        <option value="">All domains</option>
+        <option value="all">All Domains (unscoped)</option>
+        {% for d in domains %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+      </select>
+      <button class="primary" onclick="umAdd()">+ Add User</button>
+    </div>
+    <div class="table-scroll">
+      <table class="grid" id="um-table">
+        <thead><tr><th>User Name</th><th>Email Address</th><th>Role</th><th>Assigned Domains</th><th>Status</th><th>Last Updated</th><th class="action-col">Actions</th></tr></thead>
+        <tbody>
+        {% for u in users %}
+          <tr data-name="{{ u.user_name }}" data-email="{{ u.email }}" data-role="{{ u.role }}"
+              data-status="{{ u.status }}" data-domains="{{ u.domain }}">
+            <td>{{ u.user_name or '—' }}</td>
+            <td>{{ u.email }}</td>
+            <td><span class="badge {{ 'deployed' if u.role == 'Platform Admin' else 'pending' }}">{{ u.role }}</span></td>
+            <td>{% if u.domain == 'all' %}<span class="badge open">All Domains</span>{% else %}{% for d in u.domain.split(',') %}<span class="chip">{{ d }}</span> {% endfor %}{% endif %}</td>
+            <td><span class="badge {{ 'active' if u.status == 'active' else 'inactive' }}">{{ 'Active' if u.status == 'active' else 'Inactive' }}</span></td>
+            <td>{{ u.updated_at }}</td>
+            <td class="action-col">
+              <div class="row-actions">
+                <button type="button" class="btn" onclick="umEdit(this)">Edit</button>
+                <form method="post" action="/users/status" onsubmit="return confirm('{{ 'Reactivate' if u.status == 'inactive' else 'Deactivate' }} {{ u.email }}?')">
+                  <input type="hidden" name="email" value="{{ u.email }}">
+                  <input type="hidden" name="status" value="{{ 'active' if u.status == 'inactive' else 'inactive' }}">
+                  <button class="{{ 'btn' if u.status == 'inactive' else 'danger' }}">{{ 'Reactivate' if u.status == 'inactive' else 'Deactivate' }}</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="empty">No users yet</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Inactive users cannot sign in, and running sessions are locked out within a minute. Deactivation keeps the grant for audit — nothing is deleted. The domain list scopes a user's visibility ('All Domains', or specific tables).</p>
+  </div>
 
-{% for r in spec.resp %}
-{{ r }}
-{% endfor %}
-{% endfor %}
+  <h2 class="table-title">Role reference</h2>
+  <span class="note">Exactly what each role may do (DQCC_05 section 2) — review before granting.</span>
+  <div class="role-ref-grid">
+    {% for name, spec in roles.items() %}
+    <div class="role-ref-card">
+      <div class="role-head">
+        <span class="role-name">{{ name }}</span>
+        <span class="badge {{ 'deployed' if not spec.self_select else 'pending' }}">{{ 'grant required' if not spec.self_select else 'self-select' }}</span>
+      </div>
+      <p class="role-summary">{{ spec.summary }}</p>
+      <ul class="role-resp">
+        {% for r in spec.resp %}<li>{{ r }}</li>{% endfor %}
+      </ul>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+<script>
+  // Tabs: Add User vs Edit / Inactive
+  function umTab(which) {
+    document.getElementById('um-add-tab').hidden = which !== 'add';
+    document.getElementById('um-edit-tab').hidden = which !== 'edit';
+    document.getElementById('um-tab-add').setAttribute('aria-pressed', which === 'add');
+    document.getElementById('um-tab-edit').setAttribute('aria-pressed', which === 'edit');
+  }
+  // An empty domain selection never grants unrestricted access — reject here too.
+  function umValidate() {
+    const err = document.getElementById('um-domain-error');
+    const val = (document.getElementById('um-domains').value || '').trim();
+    if (!val) {
+      err.textContent = 'Select at least one domain / table, or explicitly choose All Domains.';
+      err.hidden = false;
+      return false;
+    }
+    err.hidden = true;
+    return true;
+  }
+  function umReset() {
+    const f = document.getElementById('um-form');
+    f.action = '/users/add';
+    document.getElementById('um-form-title').textContent = 'Add user';
+    document.getElementById('um-submit').textContent = 'Add user';
+    document.getElementById('um-orig').value = '';
+    f.user_name.value = ''; f.email.value = ''; f.role.selectedIndex = 0; f.status.value = 'active';
+    dqccChipSet('um-domains-chipsel', '');
+    document.getElementById('um-domain-error').hidden = true;
+  }
+  function umAdd() { umReset(); umTab('add'); document.getElementById('um-name').focus(); }
+  function umEdit(btn) {
+    const r = btn.closest('tr'); const f = document.getElementById('um-form');
+    umReset();
+    f.action = '/users/edit';
+    document.getElementById('um-form-title').textContent = 'Edit user — ' + r.dataset.email;
+    document.getElementById('um-submit').textContent = 'Save changes';
+    document.getElementById('um-orig').value = r.dataset.email;
+    f.user_name.value = r.dataset.name === '—' ? '' : r.dataset.name;
+    f.email.value = r.dataset.email; f.role.value = r.dataset.role; f.status.value = r.dataset.status;
+    dqccChipSet('um-domains-chipsel', r.dataset.domains);
+    umTab('add');
+    document.getElementById('um-name').focus();
+  }
+  function umFilter() {
+    const q = document.getElementById('um-search').value.toLowerCase();
+    const role = document.getElementById('um-frole').value;
+    const status = document.getElementById('um-fstatus').value;
+    const dom = document.getElementById('um-fdomain').value;
+    document.querySelectorAll('#um-table tbody tr').forEach(tr => {
+      if (!tr.dataset.email) return;
+      const okQ = !q || (tr.dataset.name + ' ' + tr.dataset.email).toLowerCase().includes(q);
+      const okR = !role || tr.dataset.role === role;
+      const okS = !status || tr.dataset.status === status;
+      const d = tr.dataset.domains;
+      const okD = !dom || d === dom || (dom !== 'all' && d !== 'all' && d.split(',').includes(dom));
+      tr.style.display = (okQ && okR && okS && okD) ? '' : 'none';
+    });
+  }
+</script>
 {% endblock %}

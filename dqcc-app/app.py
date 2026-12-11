@@ -663,10 +663,16 @@ def all_domains():
 
 
 def _clean_domains(raw):
-    """'all' or a validated, deduplicated comma-separated domain list."""
+    """'all' (explicit choice only) or a validated, deduplicated comma-separated
+    domain list. An empty selection NEVER falls back to all domains — it is
+    rejected, so nothing can silently grant unrestricted access."""
     parts = [p.strip() for p in (raw or "").split(",") if p.strip()]
-    if not parts or parts == ["all"]:
+    if not parts:
+        raise ValueError("Select at least one domain, or explicitly choose All Domains")
+    if parts == ["all"] or parts == ["__all__"]:
         return "all"
+    if "all" in parts or "__all__" in parts:
+        raise ValueError("All Domains cannot be combined with specific domains")
     for p in parts:
         ident(p)
     seen, out = set(), []
@@ -705,11 +711,24 @@ def fmt_observed(metric, value):
     except (TypeError, ValueError):
         return str(value)
     if metric in PERCENT_METRICS:
-        return f"{v:.2f}".rstrip("0").rstrip(".") + "%"
+        return f"{v:.1f}%"
     return f"{v:g}"
 
 
 app.jinja_env.globals["fmt_obs"] = fmt_observed
+
+
+def fmt_pct(v):
+    """Score display: exactly one decimal place, e.g. 85.4%."""
+    if v is None:
+        return "—"
+    try:
+        return f"{float(v):.1f}%"
+    except (TypeError, ValueError):
+        return str(v)
+
+
+app.jinja_env.globals["fmt_pct"] = fmt_pct
 
 
 def allowed_domain():
