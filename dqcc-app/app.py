@@ -1492,10 +1492,251 @@ def _pk_col(m, ctx):
     return pk if pk and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", pk) else None
 
 
+# ---------------- evidence-based dedup safety layer (deterministic) ----------------
+
+_DIAG_WRITE_RX = re.compile(r"\b(INSERT|UPDATE|DELETE|MERGE|CREATE|ALTER|DROP|TRUNCATE|GRANT|"
+                            r"REVOKE|COPY|RESTORE|OPTIMIZE|VACUUM|INTO)\b", re.I)
+
+
+def _diag_q(sql):
+    """Read-only guard for every diagnostic query: a single SELECT/DESCRIBE is
+    executed; anything else is refused before reaching the engine."""
+    s = re.sub(r"\s+", " ", str(sql)).strip().rstrip(";").strip()
+    if not s.upper().startswith("SELECT") and not s.upper().startswith("DESCRIBE"):
+        raise RuntimeError("diagnostic query refused: only SELECT/DESCRIBE is allowed")
+    if _DIAG_WRITE_RX.search(s):
+        raise RuntimeError("diagnostic query refused: statement is not read-only")
+    return q(s)
+
+
+def _dup_role(col, typ):
+    """Role of one real column (name + type) for duplicate-record comparison."""
+    n, t = str(col).lower(), str(typ or "").lower()
+    if re.fullmatch(r"([a-z0-9]+_)*(version|ver_no|rev|revision|seq|seq_no|sequence|is_current|"
+                    r"current_flag|valid_from|valid_to|effective_from|effective_to|cdc_op|"
+                    r"change_type|op_type|row_num|rn)", n):
+        return "version"
+    if (t.startswith("timestamp") or t.startswith("date") or n.endswith("_at") or
+            n.endswith("_ts") or n.endswith("_date") or n.endswith("timestamp") or
+            re.fullmatch(r"([a-z0-9]+_)*(created|updated|modified|loaded|ingested)", n)):
+        return "timestamp"
+    if re.search(r"source|origin|system_of_record", n):
+        return "source"
+    if re.search(r"batch|load_id|file_id|run_id|job_id", n):
+        return "batch"
+    return "business"
+
+
+def _dup_column_roles(table):
+    """Classify the table's REAL columns into comparison roles. Only columns
+    that actually exist are reported - roles are never invented. Returns
+    (ordered [(column, role)] pairs, {role: [columns]} map)."""
+    rows = []
+    try:
+        rows = _diag_q(f"SELECT column_name, LOWER(data_type) FROM `{cur_catalog()}`.information_schema.columns "
+                       f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(table)}' "
+                       f"ORDER BY ordinal_position")
+    except Exception:
+        rows = []
+    if not rows:  # bounded, still read-only fallback for non-catalog objects
+        rows = [(r[0], r[1] if len(r) > 1 else "") for r in _diag_q(f"DESCRIBE {fq(table)}")
+                if r and r[0] and not str(r[0]).startswith("#")]
+    pairs = []
+    for r in rows or []:
+        if not r or not r[0]:
+            continue
+        pairs.append((str(r[0]), _dup_role(r[0], r[1] if len(r) > 1 else "")))
+    roles = {}
+    for name, role in pairs:
+        roles.setdefault(role, []).append(name)
+    return pairs, roles
+
+
+def _dup_group_facts(m, total_groups):
+    """Fetch and compare ACTUAL duplicate records (bounded sample: 3 groups,
+    10 records each, values masked). Read-only. Returns (facts, prompt_lines);
+    facts carry the structured comparison for the deterministic safety layer."""
+    facts = {"ok": True, "total_groups": int(total_groups or 0), "groups_examined": 0,
+             "fully_identical": 0, "groups_differing": 0, "diff_columns": [],
+             "diff_roles": {}, "roles": {}, "samples": []}
+    lines = []
+    try:
+        pairs, roles = _dup_column_roles(m["table_name"])
+        facts["roles"] = roles
+        inv = [f"{r} columns: {', '.join(roles.get(r) or []) or '(none in table)'}"
+               for r in ("timestamp", "version", "source", "batch")]
+        lines.append("comparison columns present - " + "; ".join(inv))
+        t, c = fq(m["table_name"]), ident(m["column_name"])
+        keys = _diag_q(f"SELECT {c} AS k, COUNT(*) AS n FROM {t} GROUP BY {c} "
+                       f"HAVING COUNT(*) > 1 ORDER BY n DESC, {c} LIMIT 3")
+        facts["groups_examined"] = len(keys)
+        names = [p[0] for p in pairs]
+        role_of = dict(pairs)
+        all_diff = set()
+        for k, _n in keys:
+            kv = "" if k is None else str(k)
+            recs = [{n: ("" if v is None else str(v)) for n, v in zip(names, r)}
+                    for r in _diag_q(f"SELECT * FROM {t} WHERE {c} = '{esc(kv)}' LIMIT 10")]
+            dcols = [n for n in names if n != m["column_name"]
+                     and len({rec[n] for rec in recs}) > 1]
+            if dcols:
+                facts["groups_differing"] += 1
+                all_diff.update(dcols)
+                droles = sorted({role_of.get(n, "business") for n in dcols})
+                facts["samples"].append({"key": _mask(kv), "n": len(recs),
+                                        "differing": dcols, "roles": droles})
+                if any(r == "business" for r in droles):
+                    kind = f"DIFFERS in business columns ({', '.join(dcols)})"
+                elif any(r == "version" for r in droles):
+                    kind = f"differs in version/history columns ({', '.join(dcols)}) - " \
+                          "possible valid historical records"
+                elif droles == ["timestamp"]:
+                    kind = f"differs only in timestamp columns ({', '.join(dcols)})"
+                else:
+                    kind = f"differs in source/batch columns ({', '.join(dcols)})"
+                lines.append(f"sampled duplicate group {_mask(kv)} "
+                             f"({len(recs)} records compared): {kind}")
+            else:
+                facts["fully_identical"] += 1
+                facts["samples"].append({"key": _mask(kv), "n": len(recs),
+                                        "differing": [], "roles": []})
+                lines.append(f"sampled duplicate group {_mask(kv)} "
+                             f"({len(recs)} records compared): records are fully "
+                             "identical in every column")
+        facts["diff_columns"] = sorted(all_diff)
+        for n in facts["diff_columns"]:
+            facts["diff_roles"].setdefault(role_of.get(n, "business"), []).append(n)
+        if facts["total_groups"] > facts["groups_examined"]:
+            lines.append(f"sample bounded to {facts['groups_examined']} of "
+                         f"{facts['total_groups']} duplicate groups")
+    except Exception as exc:
+        facts["ok"] = False
+        facts["error"] = str(exc)[:300]
+        lines.append(f"deep-dive duplicate-record comparison failed: {facts['error']}")
+    return facts, lines
+
+
+def _column_legitimately_repeats(col, ctx):
+    """True when the REGISTERED context explicitly documents the column as a
+    legitimately repeating reference (not a unique key)."""
+    if not ctx or not col:
+        return False
+    blob = f"{ctx.get('fk_notes') or ''} {ctx.get('business_rules') or ''}"
+    c = re.escape(str(col))
+    return bool(re.search(rf"\b{c}\b[^.]{{0,140}}\b(repeat|normal)\w*", blob, re.I))
+
+
+def _retention_rule_confirmed(ctx):
+    """True only when the REGISTERED context states an explicit retention rule
+    for duplicates (keep-latest / keep-single / dedupe / no history needed).
+    A uniqueness statement alone is NOT a retention rule."""
+    if not ctx:
+        return False
+    txt = str(ctx.get("business_rules") or "")
+    action = re.search(r"\b(keep|retain|deduplicat\w*|dedup\w*|supersede)\b", txt, re.I)
+    obj = re.search(r"\b(latest|newest|single|first|last|authoritative|source of truth)\b", txt, re.I)
+    no_hist = re.search(r"no (histor\w+|snapshot)|histor\w+ (is )?not (needed|required|retained)", txt, re.I)
+    return bool((action and obj) or no_hist)
+
+
+def _apply_dedup_safety(m, ctx, facts, warns, ai_verdict):
+    """Deterministic deduplication-safety verdict for duplicate-key monitors.
+    Python rules decide; the AI suggestion is recorded for transparency but can
+    NEVER override this result. Advisory only: monitor status and the DQ score
+    are computed by the rule engine and are never modified here."""
+    ai = str(ai_verdict or "").strip()
+    out = {"ai": ai, "adjustments": [], "reasoning": [], "next_steps": "",
+           "evidence": "", "classification_override": None, "klass": "warn"}
+    if m["metric"] not in DEDUP_METRICS:
+        return {**out, "final": "NOT_APPLICABLE",
+                "reasoning": ["check does not concern duplicate keys"]}
+    if ai:
+        out["reasoning"].append(f"AI suggestion: {ai}")
+    for w in (warns or []):
+        out["reasoning"].append(f"evidence-collection warning: {w}")
+    col = m.get("column_name") or ""
+    pk = _pk_col(m, ctx)
+    verdict, why, nxt, klass, override = "REQUIRES_VERIFICATION", [], "", "warn", None
+    if not facts or not facts.get("ok"):
+        why.append("insufficient evidence: the duplicate-record comparison did not "
+                   "complete - a definitive REQUIRED verdict is not permitted")
+        nxt = "retry the diagnosis after evidence collection succeeds"
+    elif facts.get("groups_examined", 0) == 0 and facts.get("total_groups", 0) == 0:
+        verdict, klass = "NOT_REQUIRED", "pass"
+        why.append("no duplicate key groups exist in the current data (the recorded "
+                   "observation no longer reproduces)")
+    elif not ctx or not str(ctx.get("grain") or "").strip() or not str(ctx.get("pk_columns") or "").strip():
+        why.append("missing business context: grain, business keys and rules are not "
+                   "registered for this table - REQUIRED is not permitted without them")
+        nxt = "register the table grain and business keys in table context, then re-diagnose"
+    elif _column_legitimately_repeats(col, ctx):
+        verdict, klass, override = "NOT_REQUIRED", "pass", "INCORRECT_MONITOR_CONFIGURATION"
+        why.append(f"the registered context documents {col} as a legitimately repeating "
+                   "reference - these are not redundant records and must not be removed")
+        nxt = "fix or remove the uniqueness monitor: it contradicts the registered table grain"
+    elif pk and col and col != pk:
+        why.append(f"contradictory context: the registered unique key is '{pk}' but the "
+                   f"monitor checks '{col}' - uniqueness of '{col}' is not documented")
+        nxt = f"confirm with the data owner whether {col} is actually a unique key"
+    elif facts["diff_roles"].get("business"):
+        cols = ", ".join(facts["diff_roles"]["business"])
+        why.append(f"duplicate records DIFFER in business columns ({cols}) - which record "
+                   "is correct must be investigated before any removal")
+        nxt = f"review the differing records ({cols}) with the data owner before deciding"
+    elif facts["diff_roles"].get("version"):
+        cols = ", ".join(facts["diff_roles"]["version"])
+        why.append(f"duplicate records differ in version/history columns ({cols}) - they "
+                   "may be valid historical versions or CDC states, not redundant records")
+        nxt = "confirm whether the table keeps history before any removal decision"
+    elif facts["groups_differing"] > 0:
+        cols = ", ".join(facts["diff_columns"]) or "(unclassified columns)"
+        if facts["diff_roles"].get("timestamp") and not facts["diff_roles"].get("source") \
+                and not facts["diff_roles"].get("batch"):
+            why.append(f"differences are confined to timestamp columns ({cols}) - "
+                       "re-ingestion cannot be distinguished from a legitimate refresh; "
+                       "timestamps alone do not justify removal")
+        else:
+            why.append(f"differences are confined to source/batch fields ({cols}) - "
+                       "possible multi-source provenance conflict; verify before removal")
+        nxt = "compare the full records and confirm the retention rule with the data owner"
+    elif facts["fully_identical"] >= facts["groups_examined"] > 0:
+        if _retention_rule_confirmed(ctx):
+            verdict, klass = "REQUIRED", "fail"
+            why.append(f"verified: all {facts['groups_examined']} sampled duplicate groups "
+                       "are fully identical (redundant records) and the registered context "
+                       "states an explicit retention rule")
+            nxt = "proceed with deduplication exactly as the registered retention rule allows"
+        else:
+            why.append(f"all {facts['groups_examined']} sampled duplicate groups are fully "
+                       "identical, but the registered context does NOT state a retention "
+                       "rule (keep-latest / keep-single / no history) - identical rows "
+                       "alone do not establish that deletion is safe")
+            nxt = ("register the retention rule (e.g. keep one row per key, no historical "
+                   "requirement) in table context, then re-diagnose")
+    else:
+        why.append("mixed evidence across sampled duplicate groups - verify the full "
+                   "records with the data owner before any decision")
+        nxt = "review the sampled duplicate groups with the data owner"
+    out.update({"final": verdict, "klass": klass, "reasoning": out["reasoning"] + why,
+                "next_steps": nxt, "classification_override": override})
+    out["evidence"] = (f"actual records compared in {facts.get('groups_examined', 0)} of "
+                       f"{facts.get('total_groups', 0)} duplicate groups: "
+                       f"{facts.get('fully_identical', 0)} fully identical, "
+                       f"{facts.get('groups_differing', 0)} differing"
+                       if facts and facts.get("ok") else "evidence incomplete")
+    if ai and ai != verdict:
+        out["adjustments"].append(f"AI suggested {ai}; the deterministic safety layer "
+                                  f"overrode it to {verdict}")
+    return out
+
+
 def collect_diagnosis_evidence(m, ctx):
     """Metric-specific, read-only evidence for one monitor (bounded queries,
-    free-text sample values masked). Returns (blocks, warnings)."""
+    free-text sample values masked). Returns (blocks, warnings, dup_facts);
+    dup_facts carries the structured duplicate-record comparison for the
+    deterministic safety layer (None for non-duplicate metrics)."""
     metric = m["metric"]
+    dup_facts = None
     t = fq(m["table_name"])
     c = ident(m["column_name"]) if m.get("column_name") else None
     p = m.get("params") or {}
@@ -1512,6 +1753,7 @@ def collect_diagnosis_evidence(m, ctx):
         dup_groups, excess, identical, conflicts = r0
         samples = q(f"SELECT {c} AS k, COUNT(*) AS n FROM {t} GROUP BY {c} "
                     f"HAVING COUNT(*) > 1 ORDER BY n DESC, k LIMIT 5")
+        dup_facts, dup_lines = _dup_group_facts(m, dup_groups)
         blocks.append(_ev("Duplicate key analysis", [
             f"table {t}, checked column {m['column_name']}",
             f"duplicate key groups: {dup_groups}",
@@ -1519,12 +1761,17 @@ def collect_diagnosis_evidence(m, ctx):
             f"excess records that are FULLY IDENTICAL complete rows (likely re-ingestion): {identical}",
             f"groups whose same key has CONFLICTING row content: {conflicts}",
             *[f"example key {_mask(s[0])} occurs {s[1]} times" for s in samples],
+            *dup_lines,
             "A key that legitimately repeats per the table grain means the monitor is "
             "wrong for this column, not the data.",
         ]))
         if str(conflicts) not in ("0", "0.0", "None"):
             warns.append("same-key rows differ in content - confirm which record is correct "
                          "before any deduplication")
+        if (dup_facts.get("diff_roles") or {}).get("business"):
+            warns.append("actual duplicate records differ in business columns ("
+                         + ", ".join(dup_facts["diff_roles"]["business"])
+                         + ") - investigate which record is correct before any removal")
     elif metric in ("null_percent", "null_count"):
         row = q(f"SELECT COUNT(CASE WHEN {c} IS NULL THEN 1 END), COUNT(*) FROM {t}")
         r0 = ((row[0] if row else []) + ["0", "0"])[:2]
@@ -1690,7 +1937,7 @@ def collect_diagnosis_evidence(m, ctx):
     if not ctx:
         blocks.append("MISSING BUSINESS CONTEXT: no grain, key or business-rule information is "
                       "registered for this table; do not guess - report it in missing_context.")
-    return blocks, warns
+    return blocks, warns, dup_facts
 
 
 def diagnosis_history(monitor_id, limit=10):
@@ -1772,7 +2019,12 @@ def build_diagnosis_prompt(m, r, ctx, history, ev_blocks):
         "table grain says the checked key legitimately repeats, classify "
         "INCORRECT_MONITOR_CONFIGURATION rather than recommending deduplication. If business "
         "context is missing or ambiguous, prefer REQUIRES_REVIEW and list what is missing. "
-        "Distinguish verified findings from possible explanations."
+        "Distinguish verified findings from possible explanations. A deterministic safety "
+        "layer validates your deduplication verdict afterwards: REQUIRED survives only when "
+        "the compared duplicate records are fully identical AND the registered context "
+        "explicitly confirms the retention rule; differing business values, timestamp-only "
+        "differences, version/history differences or missing context are downgraded to "
+        "REQUIRES_VERIFICATION."
     )
 
 
@@ -1835,15 +2087,17 @@ def diagnose(table, monitor_id):
         return redirect(f"/table/{table}?error=No+recorded+result+yet+for+{monitor_id}")
     ctx = fetch_table_context(table)
     try:
-        ev_blocks, _warns = collect_diagnosis_evidence(m, ctx)
+        ev_blocks, ev_warns, dup_facts = collect_diagnosis_evidence(m, ctx)
     except Exception as exc:
-        ev_blocks = [f"evidence collection error: {exc}"]
+        ev_blocks, ev_warns, dup_facts = [f"evidence collection error: {exc}"], [], None
     history = diagnosis_history(monitor_id)
     prompt = build_diagnosis_prompt(m, r, ctx, history, ev_blocks)
     parsed, raw = run_diagnosis(prompt)
+    safety = _apply_dedup_safety(m, ctx, dup_facts, ev_warns,
+                                 (parsed or {}).get("deduplication_required") or "")
     return render_template("diagnose.html", table=table, m=m, r=r, d=parsed, raw=raw,
                            model=AI_MODEL, metric_desc=METRICS.get(m["metric"], ""),
-                           dedup_relevant=m["metric"] in DEDUP_METRICS)
+                           dedup_relevant=m["metric"] in DEDUP_METRICS, safety=safety)
 
 
 if __name__ == "__main__":
