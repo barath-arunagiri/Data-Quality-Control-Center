@@ -42,7 +42,7 @@
       <td class="action-col">
         <div class="row-actions">
         {% if m.monitor_id in results and results[m.monitor_id].status in ('fail', 'warning') %}
-          <a class="btn" href="/table/{{ table }}/diagnose/{{ m.monitor_id }}">Auto-diagnose</a>
+          <a class="btn" href="/table/{{ table }}/diagnose/{{ m.monitor_id }}">Diagnose Issue</a>
         {% endif %}
         {% if m.status == 'deployed' and (can_author or can_gate) %}
         <button class="btn" data-mid="{{ m.monitor_id }}" data-metric="{{ m.metric }}"

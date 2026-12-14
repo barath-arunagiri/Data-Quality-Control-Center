@@ -37,6 +37,12 @@ SEVERITIES = ["low", "medium", "high", "critical"]
 SCHEDULES = ["on-demand", "hourly", "4h", "12h", "daily"]
 STATUS_CLASSES = {"pass": "pass", "warning": "warn", "fail": "fail", "execution_error": "err"}
 
+# Data Quality Diagnosis contract (advisory; kept separate from monitor status)
+DIAG_CLASSIFICATIONS = ("DATA_QUALITY_ISSUE", "NORMAL_DATA_BEHAVIOUR",
+                        "INCORRECT_MONITOR_CONFIGURATION", "REQUIRES_REVIEW")
+DIAG_DEDUP_ASSESSMENTS = ("REQUIRED", "NOT_REQUIRED", "REQUIRES_VERIFICATION", "NOT_APPLICABLE")
+DEDUP_METRICS = ("duplicate_count", "uniqueness", "duplicate_percent")
+
 # In-app login roles (DQCC_05 sections 1, 2 and 6) — aligned with the URS
 # roles matrix (Viewer / Data Steward / Data Ops / Data Engineer, plus a
 # Platform Admin for grants). Rank orders authority; self-select roles need
@@ -47,10 +53,10 @@ STATUS_CLASSES = {"pass": "pass", "warning": "warn", "fail": "fail", "execution_
 ROLES = {
     "Viewer": {
         "rank": 1, "self_select": True,
-        "summary": "Read-only: dashboard scores, alerts, run history, generated SQL — plus AI auto-diagnose on failures.",
+        "summary": "Read-only: dashboard scores, alerts, run history, generated SQL — plus Data Quality Diagnosis on failures.",
         "resp": ["View overall/table DQ scores and trend", "Triage the active-alerts feed",
                  "Inspect per-monitor results, evidence and generated SQL", "Review run history",
-                 "Trigger AI auto-diagnose on a failed check (advisory only)",
+                 "Trigger Data Quality Diagnosis on a failed check (advisory only)",
                  "Cannot run checks, author or change monitors"],
     },
     "Data Steward": {
@@ -59,7 +65,7 @@ ROLES = {
         "resp": ["See catalogs, tables and alerts for the OWN DOMAIN only",
                  "Propose monitors via the no-code form (saved PENDING, never scores)",
                  "Change monitor WEIGHT only (threshold changes need an engineer)",
-                 "Trigger AI auto-diagnose (advisory only)",
+                 "Trigger Data Quality Diagnosis (advisory only)",
                  "Cannot run checks, change schedules, deploy or remove monitors"],
     },
     "Data Ops": {
@@ -67,7 +73,7 @@ ROLES = {
         "summary": "Operational persona: runs checks on demand and manages schedules — cannot author or modify monitors.",
         "resp": ["Run all checks / per-table checks on demand",
                  "Change per-table schedules",
-                 "Trigger AI auto-diagnose", "Cannot add, edit, deploy or remove monitors"],
+                 "Trigger Data Quality Diagnosis", "Cannot add, edit, deploy or remove monitors"],
     },
     "Data Engineer": {
         "rank": 4, "self_select": False,
@@ -75,7 +81,7 @@ ROLES = {
         "resp": ["Deploy / cancel / remove monitors (approval gate: pending to deployed)",
                  "Change monitor weight AND threshold", "See all catalogs and tables",
                  "Own the metric catalogue and scoring scheme",
-                 "Trigger AI auto-diagnose"],
+                 "Trigger Data Quality Diagnosis"],
     },
     "Platform Admin": {
         "rank": 5, "self_select": False,
@@ -1381,58 +1387,456 @@ def discard_edit(table, monitor_id):
         return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
 
 
-def _diag_bullets(s):
-    out = []
-    for line in re.split(r"\n+", s or ""):
-        line = line.strip().lstrip("-").strip()
-        if line:
-            out.append(line)
+# ---------------- Data Quality Diagnosis (context-aware, advisory only) ------
+
+
+def _cap(s, n=500):
+    s = "" if s is None else str(s)
+    return s if len(s) <= n else s[:n] + "…"
+
+
+def _mask(v, keep=3):
+    """Mask free-text sample values; numbers stay readable; emails always masked."""
+    s = "" if v is None else str(v)
+    if not s:
+        return "(empty)"
+    if re.fullmatch(r"-?\d+(\.\d+)?", s):
+        return s
+    if "@" in s:
+        local, _, dom = s.partition("@")
+        return local[:keep] + "***@" + (dom[:6] + "***" if dom else "")
+    return s[:keep] + "***" if len(s) > keep + 1 else s
+
+
+def _ev(title, items):
+    if not items:
+        items = ["(none found)"]
+    return title + ":\n- " + "\n- ".join(str(i) for i in items)
+
+
+def table_context_table():
+    return f"{cur_catalog()}.dqcc_config.table_context"
+
+
+_TABLE_CONTEXT_SEED = {
+    "customers": (
+        "One row per customer (customer master reference table).",
+        "Reference list of customers for retail sales analysis.",
+        "customer_id (natural key, expected unique)",
+        "No outbound foreign keys. Referenced by sales.customer_id.",
+        "customer_id must be unique: one row per customer. Whether email and phone are "
+        "mandatory fields is NOT confirmed - treat unexpected nulls as needing review."),
+    "products": (
+        "One row per product (product master).",
+        "Reference list of products for retail sales analysis.",
+        "product_id (natural key, expected unique)",
+        "No outbound foreign keys. Referenced by sales.product_id.",
+        "product_id must be unique: one row per product. price is expected non-negative; "
+        "refunds belong in sales transactions, not negative product prices."),
+    "sales": (
+        "One row per sales transaction line.",
+        "Fact table of retail sales transactions; each transaction line references one "
+        "customer and one product.",
+        "transaction_id (natural key, expected unique)",
+        "customer_id -> customers.customer_id, product_id -> products.product_id; both "
+        "repeat legitimately across transactions.",
+        "total_amount is expected to equal quantity * unit_price (tolerance 0.01). Repeated "
+        "customer_id or product_id across transactions is NORMAL behaviour, not duplication. "
+        "Rows with negative unit_price/total_amount (product P0013, -99.00) may be refunds - "
+        "validity NOT confirmed with the business; judge as requiring review."),
+}
+
+_TABLE_CONTEXT_ENSURED = set()
+
+
+def ensure_table_context():
+    """Create dqcc_config.table_context idempotently and seed the POC tables.
+    Seeds only when a row is missing; user edits are never overwritten."""
+    cat = cur_catalog()
+    if cat in _TABLE_CONTEXT_ENSURED:
+        return
+    q(f"CREATE TABLE IF NOT EXISTS {table_context_table()} ("
+      "table_name STRING, grain STRING, purpose STRING, pk_columns STRING, "
+      "fk_notes STRING, business_rules STRING, updated_at STRING)")
+    now = now_str()
+    for name, (grain, purpose, pk, fk, rules) in _TABLE_CONTEXT_SEED.items():
+        if not q(f"SELECT 1 FROM {table_context_table()} WHERE table_name = '{esc(name)}' LIMIT 1"):
+            q(f"INSERT INTO {table_context_table()} VALUES ('{esc(name)}', '{esc(grain)}', "
+              f"'{esc(purpose)}', '{esc(pk)}', '{esc(fk)}', '{esc(rules)}', '{now}')")
+    _TABLE_CONTEXT_ENSURED.add(cat)
+
+
+def fetch_table_context(table):
+    """Business context row for a monitored table, or None (never guessed)."""
+    ensure_table_context()
+    rows = q(f"SELECT grain, purpose, pk_columns, fk_notes, business_rules "
+             f"FROM {table_context_table()} WHERE table_name = '{esc(table)}' LIMIT 1")
+    if not rows or not rows[0]:
+        return None
+    return dict(zip(["grain", "purpose", "pk_columns", "fk_notes", "business_rules"], rows[0]))
+
+
+def _pk_col(m, ctx):
+    """First primary-key column from context, or None."""
+    pk = str((ctx or {}).get("pk_columns") or "").split(",")[0].split("(")[0].strip()
+    return pk if pk and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", pk) else None
+
+
+def collect_diagnosis_evidence(m, ctx):
+    """Metric-specific, read-only evidence for one monitor (bounded queries,
+    free-text sample values masked). Returns (blocks, warnings)."""
+    metric = m["metric"]
+    t = fq(m["table_name"])
+    c = ident(m["column_name"]) if m.get("column_name") else None
+    p = m.get("params") or {}
+    blocks, warns = [], []
+    pk = _pk_col(m, ctx)
+
+    if metric in ("duplicate_count", "uniqueness", "duplicate_percent"):
+        row = q(f"SELECT COUNT(*), COALESCE(SUM(n - 1), 0), "
+                f"COALESCE(SUM(CASE WHEN variants = n THEN n - 1 ELSE 0 END), 0), "
+                f"COALESCE(SUM(CASE WHEN variants > 1 THEN 1 ELSE 0 END), 0) "
+                f"FROM (SELECT {c}, COUNT(*) AS n, COUNT(DISTINCT struct(*)) AS variants "
+                f"FROM {t} GROUP BY {c} HAVING COUNT(*) > 1)")
+        r0 = ((row[0] if row else []) + ["0", "0", "0", "0"])[:4]
+        dup_groups, excess, identical, conflicts = r0
+        samples = q(f"SELECT {c} AS k, COUNT(*) AS n FROM {t} GROUP BY {c} "
+                    f"HAVING COUNT(*) > 1 ORDER BY n DESC, k LIMIT 5")
+        blocks.append(_ev("Duplicate key analysis", [
+            f"table {t}, checked column {m['column_name']}",
+            f"duplicate key groups: {dup_groups}",
+            f"excess records beyond one per key: {excess}",
+            f"excess records that are FULLY IDENTICAL complete rows (likely re-ingestion): {identical}",
+            f"groups whose same key has CONFLICTING row content: {conflicts}",
+            *[f"example key {_mask(s[0])} occurs {s[1]} times" for s in samples],
+            "A key that legitimately repeats per the table grain means the monitor is "
+            "wrong for this column, not the data.",
+        ]))
+        if str(conflicts) not in ("0", "0.0", "None"):
+            warns.append("same-key rows differ in content - confirm which record is correct "
+                         "before any deduplication")
+    elif metric in ("null_percent", "null_count"):
+        row = q(f"SELECT COUNT(CASE WHEN {c} IS NULL THEN 1 END), COUNT(*) FROM {t}")
+        r0 = ((row[0] if row else []) + ["0", "0"])[:2]
+        affected, total = r0
+        items = [f"column {c} in {t}: {affected} null records of {total} total"]
+        if pk:
+            items += [f"example affected row (key): {s[0]}" for s in
+                      q(f"SELECT {pk} FROM {t} WHERE {c} IS NULL LIMIT 3")]
+        blocks.append(_ev("Null analysis", items))
+    elif metric == "blank_count":
+        row = q(f"SELECT COUNT(CASE WHEN {c} IS NOT NULL AND TRIM(CAST({c} AS STRING)) = '' "
+                f"THEN 1 END), COUNT(*) FROM {t}")
+        r0 = ((row[0] if row else []) + ["0", "0"])[:2]
+        affected, total = r0
+        items = [f"column {c}: {affected} non-null but empty/whitespace records of {total}"]
+        if pk:
+            items += [f"example affected row (key): {s[0]}" for s in
+                      q(f"SELECT {pk} FROM {t} WHERE {c} IS NOT NULL AND "
+                        f"TRIM(CAST({c} AS STRING)) = '' LIMIT 3")]
+        blocks.append(_ev("Blank value analysis", items))
+    elif metric == "format_validity":
+        rx = str(p.get("regex") or "")
+        rx_db = rx.replace("'", "''").replace("\\", "\\\\")  # DBSQL literal escaping (engine parity)
+        invalid = q(f"SELECT COUNT(CASE WHEN {c} IS NOT NULL AND NOT {c} RLIKE '{rx_db}' "
+                    f"THEN 1 END) FROM {t}")
+        n_inv = invalid[0][0] if invalid else 0
+        samples = q(f"SELECT {c} FROM {t} WHERE {c} IS NOT NULL AND NOT {c} RLIKE '{rx_db}' LIMIT 5")
+        blocks.append(_ev("Format validity analysis", [
+            f"configured pattern: {_cap(rx, 200)}",
+            f"values not matching the pattern: {n_inv}",
+            *[f"example violating value (masked): {_mask(s[0])}" for s in samples],
+        ]))
+    elif metric == "domain_validity":
+        vals = ", ".join("'" + esc(v.strip()) + "'" for v in str(p.get("allowed_values", "")).split(",") if v.strip())
+        n_inv = q(f"SELECT COUNT(CASE WHEN {c} IS NOT NULL AND NOT {c} IN ({vals or 'NULL'}) "
+                  f"THEN 1 END) FROM {t}")[0][0]
+        actuals = q(f"SELECT DISTINCT {c} FROM {t} WHERE {c} IS NOT NULL "
+                    f"AND NOT {c} IN ({vals or 'NULL'}) LIMIT 10")
+        blocks.append(_ev("Domain validity analysis", [
+            f"allowed values: {_cap(str(p.get('allowed_values')), 300)}",
+            f"records with values outside the allowed list: {n_inv}",
+            *[f"actual value in the data (masked): {_mask(s[0])}" for s in actuals],
+        ]))
+    elif metric == "range_validity":
+        conds = []
+        if p.get("min") is not None:
+            conds.append(f"{c} < {float(p['min'])}")
+        if p.get("max") is not None:
+            conds.append(f"{c} > {float(p['max'])}")
+        cond = " OR ".join(conds) or "FALSE"
+        row = q(f"SELECT COUNT(CASE WHEN {c} IS NOT NULL AND ({cond}) THEN 1 END), "
+                f"MIN({c}), MAX({c}), MIN(CASE WHEN ({cond}) THEN {c} END) FROM {t}")
+        r0 = ((row[0] if row else []) + ["0", None, None, None])[:4]
+        samples = q(f"SELECT {c} FROM {t} WHERE {c} IS NOT NULL AND ({cond}) LIMIT 5")
+        blocks.append(_ev("Range validity analysis", [
+            f"configured bounds: min {p.get('min')}, max {p.get('max')}",
+            f"violating records: {r0[0]} (column minimum {r0[1]}, maximum {r0[2]}, smallest violating value {r0[3]})",
+            *[f"example violating value: {s[0]}" for s in samples],
+            "Business exceptions to consider: refunds, returns, adjustments - negative values "
+            "are not automatically invalid.",
+        ]))
+    elif metric == "consistency":
+        vc = ident(p["value_col"])
+        factors = " * ".join(ident(f) for f in p["factor_cols"])
+        tol = float(p.get("tolerance", 0.0))
+        row = q(f"SELECT COUNT(CASE WHEN {vc} IS NOT NULL AND ABS({vc} - ({factors})) > {tol} "
+                f"THEN 1 END) FROM {t}")
+        samples = q(f"SELECT {vc} FROM {t} WHERE {vc} IS NOT NULL AND ABS({vc} - ({factors})) "
+                    f"> {tol} LIMIT 5")
+        blocks.append(_ev("Consistency analysis", [
+            f"rule: {vc} should equal {factors} (tolerance {tol})",
+            f"violating records: {row[0][0] if row else 0}",
+            *[f"example violating value: {s[0]}" for s in samples],
+        ]))
+    elif metric == "referential_integrity":
+        ref = fq(p["ref_table"])
+        rc = ident(p["ref_column"])
+        orphans = q(f"SELECT COUNT(*), COUNT(DISTINCT s.{c}) FROM {t} s LEFT JOIN {ref} r "
+                    f"ON s.{c} = r.{rc} WHERE s.{c} IS NOT NULL AND r.{rc} IS NULL")
+        r0 = ((orphans[0] if orphans else []) + ["0", "0"])[:2]
+        samples = q(f"SELECT s.{c} FROM {t} s LEFT JOIN {ref} r ON s.{c} = r.{rc} "
+                    f"WHERE s.{c} IS NOT NULL AND r.{rc} IS NULL LIMIT 5")
+        blocks.append(_ev("Referential integrity analysis", [
+            f"checked: {c} in {m['table_name']} must exist in {p['ref_table']}.{p['ref_column']}",
+            f"orphan records: {r0[0]} across {r0[1]} distinct keys",
+            *[f"example unmatched key: {_mask(s[0])}" for s in samples],
+            "Consider delayed ingestion of reference data or genuinely missing reference "
+            "records as alternative causes.",
+        ]))
+    elif metric == "freshness":
+        row = q(f"SELECT CAST(MAX({c}) AS STRING), "
+                f"DATEDIFF(CURRENT_DATE(), CAST(MAX({c}) AS DATE)) FROM {t}")
+        recent = q(f"SELECT COUNT(CASE WHEN {c} >= DATE_ADD(CURRENT_DATE(), -7) THEN 1 END), "
+                   f"COUNT(CASE WHEN {c} >= DATE_ADD(CURRENT_DATE(), -30) THEN 1 END) FROM {t}")
+        blocks.append(_ev("Freshness analysis", [
+            f"most recent {c}: {row[0][0] if row else 'n/a'} ({row[0][1] if row else '?'} days ago)",
+            f"records with {c} within the last 7 days: {recent[0][0] if recent else 0}",
+            f"records with {c} within the last 30 days: {recent[0][1] if recent else 0}",
+            "Distinguish normal ingestion cadence from unexpected staleness using the "
+            "recent-results history above.",
+        ]))
+    elif metric == "schema_check":
+        actual = q(f"SELECT column_name FROM `{cur_catalog()}`.information_schema.columns "
+                   f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(m['table_name'])}' "
+                   f"ORDER BY ordinal_position")
+        act_names = [r[0] for r in actual]
+        expected = p.get("expected") or []
+        exp_names = [n for n, _ in expected]
+        missing = [n for n in exp_names if n not in act_names]
+        extra = [n for n in act_names if n not in exp_names]
+        blocks.append(_ev("Schema comparison", [
+            f"expected columns ({len(exp_names)}): {_cap(', '.join(exp_names), 400)}",
+            f"actual columns ({len(act_names)}): {_cap(', '.join(act_names), 400)}",
+            f"expected but missing: {missing or 'none'}",
+            f"present but not expected: {extra or 'none'}",
+        ]))
+    elif metric in ("row_count", "row_count_deviation"):
+        total = q(f"SELECT COUNT(*) FROM {t}")[0][0]
+        items = [f"current row count: {total}"]
+        if metric == "row_count":
+            items.append(f"configured bounds: min {p.get('min_rows')}, max {p.get('max_rows')}")
+        else:
+            exp = p.get("expected_rows")
+            try:
+                dev = abs(float(total) - float(exp)) / float(exp) * 100.0 if float(exp) else None
+                items.append(f"expected rows: {exp}, deviation: {round(dev, 2) if dev is not None else 'n/a'}%")
+            except (TypeError, ValueError):
+                items.append(f"expected rows: {exp}")
+        blocks.append(_ev("Row count analysis", items))
+    elif metric == "distinct_count":
+        row = q(f"SELECT COUNT(DISTINCT {c}), COUNT(*) FROM {t}")
+        blocks.append(_ev("Distinct value analysis", [
+            f"distinct values of {c}: {row[0][0] if row else 0} of {row[0][1] if row else 0} total rows",
+            f"configured pass threshold: at least {m['threshold']} distinct values",
+        ]))
+    elif metric == "negative_count":
+        row = q(f"SELECT COUNT(CASE WHEN {c} IS NOT NULL AND {c} < 0 THEN 1 END), MIN({c}) FROM {t}")
+        samples = q(f"SELECT {c} FROM {t} WHERE {c} IS NOT NULL AND {c} < 0 LIMIT 5")
+        blocks.append(_ev("Negative value analysis", [
+            f"negative values in {c}: {row[0][0] if row else 0} (minimum value {row[0][1] if row else 'n/a'})",
+            *[f"example negative value: {s[0]}" for s in samples],
+            "Business exceptions to consider: refunds, returns, adjustments - negative values "
+            "are not automatically invalid.",
+        ]))
+    elif metric == "last_updated_time":
+        row = q(f"SELECT CAST(MAX({c}) AS STRING), FLOOR((UNIX_TIMESTAMP(CURRENT_TIMESTAMP()) - "
+                f"UNIX_TIMESTAMP(MAX({c}))) / 3600) FROM {t}")
+        blocks.append(_ev("Recency analysis", [
+            f"most recent {c}: {row[0][0] if row else 'n/a'}",
+            f"hours since most recent value: {row[0][1] if row else 'n/a'}",
+        ]))
+    elif metric == "freshness_delay":
+        ing = ident(p.get("ingestion_column") or "ingestion_timestamp")
+        row = q(f"SELECT COALESCE(MAX(FLOOR((UNIX_TIMESTAMP({ing}) - UNIX_TIMESTAMP({c})) / 3600)), 0), "
+                f"COALESCE(ROUND(AVG(FLOOR((UNIX_TIMESTAMP({ing}) - UNIX_TIMESTAMP({c})) / 3600)), 2), 0) "
+                f"FROM {t}")
+        blocks.append(_ev("Ingestion delay analysis", [
+            f"max delay between {c} and {ing}: {row[0][0] if row else 0} hours",
+            f"average delay: {row[0][1] if row else 0} hours",
+        ]))
+    else:
+        blocks.append(f"No metric-specific collector for {metric}; relying on recorded evidence.")
+    if not ctx:
+        blocks.append("MISSING BUSINESS CONTEXT: no grain, key or business-rule information is "
+                      "registered for this table; do not guess - report it in missing_context.")
+    return blocks, warns
+
+
+def diagnosis_history(monitor_id, limit=10):
+    """Recent results for a monitor from BOTH sources (in-app + scheduled runs)."""
+    rt = f"{cur_catalog()}.dqcc_results.monitor_results"
+    st = f"{cur_catalog()}.dqcc_results.scheduled_monitor_results"
+    rows = q(f"(SELECT executed_at, observed_value, status FROM {rt} "
+             f"WHERE monitor_id = '{esc(monitor_id)}') UNION ALL "
+             f"(SELECT executed_at, observed_value, status FROM {st} "
+             f"WHERE monitor_id = '{esc(monitor_id)}') "
+             f"ORDER BY executed_at DESC LIMIT {limit}")
+    return [dict(zip(("executed_at", "observed_value", "status"), r)) for r in rows if r]
+
+
+def diagnosis_latest_result(monitor_id):
+    """Latest result row across BOTH sources (in-app + scheduled), or None."""
+    rt = f"{cur_catalog()}.dqcc_results.monitor_results"
+    st = f"{cur_catalog()}.dqcc_results.scheduled_monitor_results"
+    cols = ("run_id, table_name, metric, column_name, threshold, observed_value, "
+            "status, weight, severity, evidence, error, executed_at")
+    names = ("run_id", "table_name", "metric", "column_name", "threshold", "observed_value",
+             "status", "weight", "severity", "evidence", "error", "executed_at")
+    rows = q(f"SELECT {cols} FROM (SELECT {cols}, executed_at AS _ts FROM {rt} "
+             f"WHERE monitor_id = '{esc(monitor_id)}' UNION ALL "
+             f"SELECT {cols}, executed_at AS _ts FROM {st} "
+             f"WHERE monitor_id = '{esc(monitor_id)}') ORDER BY _ts DESC LIMIT 1")
+    if not rows or not rows[0]:
+        return None
+    d = dict(zip(names, rows[0]))
+    d["observed_value"] = float(d["observed_value"]) if d["observed_value"] is not None else None
+    d["threshold"] = float(d["threshold"]) if d["threshold"] is not None else None
+    d["weight"] = int(d["weight"]) if d["weight"] is not None else 0
+    return d
+
+
+def build_diagnosis_prompt(m, r, ctx, history, ev_blocks):
+    """Assemble the single-call diagnosis prompt: context + config + result +
+    history + metric-specific evidence, with the JSON contract appended."""
+    metric_desc = METRICS.get(m["metric"], "")
+    if ctx:
+        ctx_txt = (f"- grain: {ctx['grain']}\n- purpose: {ctx['purpose']}\n"
+                   f"- unique/primary keys: {ctx['pk_columns']}\n"
+                   f"- relationships: {ctx['fk_notes']}\n"
+                   f"- confirmed business rules: {ctx['business_rules']}")
+    else:
+        ctx_txt = ("- NONE REGISTERED. Do not guess the grain, keys or business rules; "
+                   "list what is missing in missing_context and prefer REQUIRES_REVIEW.")
+    hist_txt = "\n".join(f"- {h['executed_at']} observed {h['observed_value']} -> {h['status']}" for h in history[:10]) or "- (no history)"
+    err_line = f" Execution error recorded: {_cap(r.get('error'), 300)}." if r.get("error") else ""
+    return (
+        "You are diagnosing a data quality monitor result. Decide whether the detected violation "
+        "is a genuine data quality issue, normal data behaviour, or an incorrectly configured "
+        "monitor; use REQUIRES_REVIEW when evidence or business context is insufficient.\n\n"
+        f"TABLE: {cur_catalog()}.{SCHEMA}.{m['table_name']}\n"
+        f"MONITOR: {m['monitor_id']} - metric {m['metric']} ({metric_desc}), "
+        f"column {m.get('column_name') or 'table-level'}, threshold {m['threshold']}, "
+        f"severity {m['severity']}, parameters {_cap(json.dumps(m.get('params') or {}), 600)}\n"
+        f"RESULT: observed {r.get('observed_value')} with status {r.get('status')}.{err_line}\n"
+        f"RECORDED EVIDENCE: {_cap(r.get('evidence'), 300)}\n"
+        f"BUSINESS CONTEXT (verified with the business unless stated otherwise):\n{ctx_txt}\n"
+        f"RECENT RESULTS (newest first; on-demand and scheduled runs):\n{hist_txt}\n\n"
+        "COLLECTED DATA EVIDENCE (verified facts queried from the data):\n"
+        + "\n\n".join(ev_blocks)[:6000] + "\n\n"
+        "Respond with ONLY a raw JSON object (no markdown fences, no commentary) with exactly "
+        "these keys:\n"
+        '{"classification": one of DATA_QUALITY_ISSUE, NORMAL_DATA_BEHAVIOUR, '
+        'INCORRECT_MONITOR_CONFIGURATION, REQUIRES_REVIEW,\n'
+        ' "issue_summary": string,\n'
+        ' "data_and_business_context": string,\n'
+        ' "supporting_evidence": [strings - ONLY facts from the provided evidence; never invent '
+        'records, rules or causes],\n'
+        ' "possible_root_causes": [strings - clearly possible explanations, not verified facts],\n'
+        ' "business_impact": string,\n'
+        ' "deduplication_required": one of REQUIRED, NOT_REQUIRED, REQUIRES_VERIFICATION, '
+        'NOT_APPLICABLE - use NOT_APPLICABLE unless the check concerns duplicate keys; never '
+        'say REQUIRED without confirmed table grain,\n'
+        ' "recommended_actions": [strings],\n'
+        ' "diagnostic_sql": [strings - single read-only SELECT statements],\n'
+        ' "missing_context": [strings - business facts that were unavailable and would change '
+        'the assessment]}\n'
+        "Rules: keep the monitor status (pass/fail) separate from the classification. If the "
+        "table grain says the checked key legitimately repeats, classify "
+        "INCORRECT_MONITOR_CONFIGURATION rather than recommending deduplication. If business "
+        "context is missing or ambiguous, prefer REQUIRES_REVIEW and list what is missing. "
+        "Distinguish verified findings from possible explanations."
+    )
+
+
+def _parse_diagnosis_json(text):
+    """Validate the model reply against the diagnosis contract; None when unusable."""
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        return None
+    try:
+        d = json.loads(m.group(0))
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or str(d.get("classification", "")).strip() not in DIAG_CLASSIFICATIONS:
+        return None
+    out = {"classification": str(d.get("classification")).strip()}
+    for k in ("issue_summary", "data_and_business_context", "business_impact", "deduplication_required"):
+        v = d.get(k)
+        out[k] = str(v).strip() if v is not None else ""
+    if out["deduplication_required"] not in DIAG_DEDUP_ASSESSMENTS:
+        out["deduplication_required"] = "NOT_APPLICABLE"  # invalid value: never guessed further
+    for k in ("supporting_evidence", "possible_root_causes", "recommended_actions",
+              "diagnostic_sql", "missing_context"):
+        v = d.get(k)
+        if isinstance(v, list):
+            out[k] = [str(x).strip() for x in v if str(x).strip()]
+        elif v is None or not str(v).strip():
+            out[k] = []
+        else:
+            out[k] = [str(v).strip()]
+    # governance: display only single, read-only SELECT statements
+    out["diagnostic_sql"] = [s for s in out["diagnostic_sql"]
+                             if s.upper().startswith("SELECT") and s.count(";") <= 1]
     return out
 
 
-def parse_diagnosis(text):
-    """Split the model reply into PLAIN/WHY/NEXT/TECH sections; {} if not structured."""
-    d = {}
-    for key in ("PLAIN", "WHY", "NEXT", "TECH"):
-        m = re.search(rf"(?ims)^\s*{key}\s*:\s*(.*?)(?=^\s*(?:PLAIN|WHY|NEXT|TECH)\s*:|\Z)", text or "")
-        if m and m.group(1).strip():
-            val = m.group(1).strip()
-            d[key] = _diag_bullets(val) if key in ("WHY", "NEXT") else val
-    return d
+def run_diagnosis(prompt):
+    """One ai_query call (temperature 0 for stable output). Returns (parsed|None, raw)."""
+    try:
+        rows = q(f"SELECT ai_query('{AI_MODEL}', '{esc(prompt)}', "
+                 f"modelParameters => named_struct('temperature', 0)) AS out")
+    except Exception as exc:
+        return None, f"Diagnosis unavailable: {exc}"
+    text = (rows[0][0] if rows and rows[0] else "") or "Model returned no output."
+    return _parse_diagnosis_json(text), text
+
+
+
 
 
 @app.route("/table/<table>/diagnose/<monitor_id>")
 def diagnose(table, monitor_id):
-    require_rank(1)  # URS matrix: auto-diagnose is open to every role
+    require_rank(1)  # URS matrix: diagnosis is open to every role; advisory and read-only
     ident(table)
     require_table_visible(table)  # steward domain scoping still applies
     m = next((x for x in fetch_monitors() if x["monitor_id"] == monitor_id), None)
-    r = latest_results().get(monitor_id)
-    if not m or not r:
+    if not m:
+        return redirect(f"/table/{table}?error=Unknown+monitor+{monitor_id}")
+    r = diagnosis_latest_result(monitor_id)
+    if not r:
         return redirect(f"/table/{table}?error=No+recorded+result+yet+for+{monitor_id}")
-    metric_desc = METRICS.get(m["metric"], "")
-    prompt = (
-        f"Data quality check '{m['monitor_id']}' on table {CATALOG}.{SCHEMA}.{m['table_name']} "
-        f"(metric: {m['metric']} - {metric_desc}, column: {m.get('column_name') or 'table-level'}, "
-        f"threshold: {m['threshold']}, severity: {m['severity']}) observed value "
-        f"{r['observed_value']} with status {r['status']}. Evidence: {r['evidence']}. "
-        "You are a data quality advisor. Respond in EXACTLY this format with these four section "
-        "labels and no other headings (total under 250 words):\n"
-        "PLAIN: two or three sentences in plain, non-technical language explaining what this check "
-        "measures and what went wrong, written for a business user who has never used SQL.\n"
-        "WHY: 2-3 likely root causes, each on its own line starting with '- ', in plain language.\n"
-        "NEXT: 2-3 concrete next steps, each on its own line starting with '- ', saying what the "
-        "data team should check or do (avoid jargon where possible).\n"
-        "TECH: brief technical notes for data engineers, ending with one SQL query to investigate."
-    )
+    ctx = fetch_table_context(table)
     try:
-        rows = q(f"SELECT ai_query('{AI_MODEL}', '{esc(prompt)}') AS diagnosis")
-        text = (rows[0][0] if rows and rows[0] else "Model returned no output.")
+        ev_blocks, _warns = collect_diagnosis_evidence(m, ctx)
     except Exception as exc:
-        text = f"AI diagnosis unavailable: {exc}"
-    return render_template("diagnose.html", table=table, m=m, r=r,
-                           diagnosis=text, d=parse_diagnosis(text),
-                           model=AI_MODEL, metric_desc=metric_desc)
+        ev_blocks = [f"evidence collection error: {exc}"]
+    history = diagnosis_history(monitor_id)
+    prompt = build_diagnosis_prompt(m, r, ctx, history, ev_blocks)
+    parsed, raw = run_diagnosis(prompt)
+    return render_template("diagnose.html", table=table, m=m, r=r, d=parsed, raw=raw,
+                           model=AI_MODEL, metric_desc=METRICS.get(m["metric"], ""),
+                           dedup_relevant=m["metric"] in DEDUP_METRICS)
 
 
 if __name__ == "__main__":
