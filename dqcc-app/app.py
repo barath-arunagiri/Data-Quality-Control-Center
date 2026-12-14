@@ -235,7 +235,13 @@ def ensure_monitor_edit_support():
     for col, typ in (("pending_threshold", "DOUBLE"), ("pending_weight", "INT"),
                      ("pending_severity", "STRING"), ("proposed_by", "STRING"),
                      ("proposed_at", "STRING")):
-        q(f"ALTER TABLE {cat}.dqcc_config.monitors ADD COLUMN IF NOT EXISTS {col} {typ}")
+        # Databricks SQL rejects ADD COLUMN IF NOT EXISTS (PARSE_SYNTAX_ERROR);
+        # check information_schema and add only missing columns (idempotent).
+        have = q(f"SELECT 1 FROM `{cat}`.information_schema.columns "
+                 f"WHERE table_schema = 'dqcc_config' AND table_name = 'monitors' "
+                 f"AND column_name = '{col}' LIMIT 1")
+        if not have:
+            q(f"ALTER TABLE {cat}.dqcc_config.monitors ADD COLUMN {col} {typ}")
     q(f"CREATE TABLE IF NOT EXISTS {monitor_edit_history_table()} ("
       f"monitor_id STRING, table_name STRING, action STRING, "
       f"prev_threshold STRING, prev_weight STRING, prev_severity STRING, "
@@ -671,8 +677,12 @@ def ensure_app_users_columns():
     """Add user_name / updated_at to app_users if an older deployment lacks them
     (reuse the existing user-management table — no new backend table)."""
     try:
-        q(f"ALTER TABLE {APP_USERS_TABLE} ADD COLUMN IF NOT EXISTS user_name STRING")
-        q(f"ALTER TABLE {APP_USERS_TABLE} ADD COLUMN IF NOT EXISTS updated_at STRING")
+        for col, typ in (("user_name", "STRING"), ("updated_at", "STRING")):
+            have = q(f"SELECT 1 FROM `{CATALOG}`.information_schema.columns "
+                     f"WHERE table_schema = 'dqcc_config' AND table_name = 'app_users' "
+                     f"AND column_name = '{col}' LIMIT 1")
+            if not have:
+                q(f"ALTER TABLE {APP_USERS_TABLE} ADD COLUMN {col} {typ}")
     except Exception:
         pass
 
