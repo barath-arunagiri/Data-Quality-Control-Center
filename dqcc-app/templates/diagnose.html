@@ -9,6 +9,22 @@
     <p><strong>Recorded evidence:</strong> <code>{{ r.evidence }}</code></p>
     <p class="note">The monitor status above is the rule engine's outcome. The classification below is this AI diagnosis and is kept separate from it.</p>
   </div>
+  <details class="panel diag-card diag-help" open>
+    <summary>How to read this diagnosis</summary>
+    <ul class="diag-list">
+      <li><strong>Classification (1)</strong> tells you what kind of problem this is:
+        <ul>
+          <li><strong>DATA_QUALITY_ISSUE</strong> — the data genuinely breaks a confirmed rule</li>
+          <li><strong>NORMAL_DATA_BEHAVIOUR</strong> — the data is fine; the observed value is expected</li>
+          <li><strong>INCORRECT_MONITOR_CONFIGURATION</strong> — the monitor checks the wrong thing (e.g. a key that legitimately repeats); fix the monitor, not the data</li>
+          <li><strong>REQUIRES_REVIEW</strong> — evidence or business context is insufficient; see Missing context before deciding</li>
+        </ul>
+      </li>
+      <li><strong>Supporting evidence (4)</strong> lists only verified facts queried from the data. <strong>Possible root causes (5)</strong> are unverified explanations — treat them as leads, not findings.</li>
+      <li>The classification may differ from the monitor status above: a check can fail while the data is actually correct.</li>
+      <li>Diagnostic SQL is a read-only suggestion — run it yourself. Nothing is changed or applied automatically.</li>
+    </ul>
+  </details>
   {% if d %}
   <div class="diag-grid">
     <div class="panel diag-card">
