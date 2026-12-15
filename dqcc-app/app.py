@@ -180,7 +180,16 @@ def q(sql):
     return (r.get("result") or {}).get("data_array") or []
 
 
+def _ident_or_404(name):
+    """Path-parameter identifier: invalid names get a clean 404, never a 500."""
+    try:
+        return ident(name)
+    except ValueError:
+        abort(404)
+
+
 def esc(value):
+    """Escape a SQL string literal (DBSQL: quotes doubled)."""
     return str(value).replace("'", "''")
 
 
@@ -234,7 +243,7 @@ def fq(table):
     (table_settings) — never a hardcoded schema. Falls back to the DQCC
     default only for deployments that predate registration."""
     cat, sch = registered_location(table)
-    return f"`{cat}`.`{sch}`.`{ident(table)}`"
+    return f"`{cat}`.`{sch}`.`{_ident_or_404(table)}`"
 
 
 def sqlval(v):
@@ -376,7 +385,7 @@ def discover_tables(catalog, schema):
 def discover_columns(catalog, schema, table):
     ident(catalog)
     ident(schema)
-    ident(table)
+    _ident_or_404(table)
     try:
         rows = q(f"SELECT column_name, LOWER(data_type) FROM `{catalog}`.information_schema.columns "
                  f"WHERE table_schema = '{schema}' AND table_name = '{table}' "
@@ -391,7 +400,7 @@ def table_readable(catalog, schema, table):
     to read a table before it can be registered. No grant is ever issued."""
     ident(catalog)
     ident(schema)
-    ident(table)
+    _ident_or_404(table)
     try:
         q(f"SELECT 1 FROM `{catalog}`.`{schema}`.`{table}` LIMIT 1")
         return True, ""
@@ -2032,7 +2041,7 @@ def register_tables():
 
 @app.route("/table/<table>")
 def table_page(table):
-    ident(table)
+    _ident_or_404(table)
     require_table_visible(table)  # URS matrix: steward sees own domain only
     monitors = fetch_monitors(table=table)
     for m in monitors:
@@ -2067,7 +2076,7 @@ def table_page(table):
 @app.route("/table/<table>/run", methods=["POST"])
 def run_table(table):
     require_rank(3)  # DQCC_05 / URS matrix: Data Ops+ runs checks
-    ident(table)
+    _ident_or_404(table)
     run_id, _n = run_checks(tables=[table])
     return redirect(f"/table/{table}?ran={run_id}")
 
@@ -2075,7 +2084,7 @@ def run_table(table):
 @app.route("/table/<table>/schedule", methods=["POST"])
 def set_schedule(table):
     require_rank(3)  # DQCC_05 / URS matrix: Data Ops+ manages schedules
-    ident(table)
+    _ident_or_404(table)
     schedule = request.form.get("schedule", "on-demand")
     if schedule not in SCHEDULES:
         schedule = "on-demand"
@@ -2091,7 +2100,7 @@ def set_schedule(table):
 @app.route("/table/<table>/add-monitor", methods=["POST"])
 def add_monitor(table):
     require_author()  # URS matrix: Data Ops must not add monitors
-    ident(table)
+    _ident_or_404(table)
     require_table_visible(table)
     try:
         metric = request.form.get("metric", "")
@@ -2211,7 +2220,7 @@ def add_monitor(table):
 @app.route("/table/<table>/deploy/<monitor_id>", methods=["POST"])
 def deploy_monitor(table, monitor_id):
     require_rank(4)  # FR-16 gate: Data Engineer+ only
-    ident(table)
+    _ident_or_404(table)
     q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET status = 'deployed', updated_at = '{now_str()}' "
       f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
     return redirect(f"/table/{table}?deployed={monitor_id}")
@@ -2220,7 +2229,7 @@ def deploy_monitor(table, monitor_id):
 @app.route("/table/<table>/cancel/<monitor_id>", methods=["POST"])
 def cancel_monitor(table, monitor_id):
     require_rank(4)  # FR-16 gate: Data Engineer+ only
-    ident(table)
+    _ident_or_404(table)
     q(f"DELETE FROM {cur_catalog()}.dqcc_config.monitors WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
     return redirect(f"/table/{table}?cancelled={monitor_id}")
 
@@ -2228,7 +2237,7 @@ def cancel_monitor(table, monitor_id):
 @app.route("/table/<table>/remove/<monitor_id>", methods=["POST"])
 def remove_monitor(table, monitor_id):
     require_rank(4)  # URS matrix: only the Data Engineer removes monitors
-    ident(table)
+    _ident_or_404(table)
     # audit-friendly: flag as removed (kept, never executed) instead of deleting
     q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET status = 'removed', updated_at = '{now_str()}' "
       f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed'")
@@ -2241,7 +2250,7 @@ def edit_monitor(table, monitor_id):
     The deployed monitor keeps running with its active values until an
     engineer deploys the proposal (original config stays active)."""
     require_author()  # URS matrix: Data Ops cannot propose monitor edits
-    ident(table)
+    _ident_or_404(table)
     require_table_visible(table)
     try:
         gate = role_rank(session.get("role")) >= 4  # steward may change WEIGHT only
@@ -2282,7 +2291,7 @@ def deploy_edit(table, monitor_id):
     is the human approval gate. The DQ score recomputes only when quality
     checks next run (results carry execution-time weights)."""
     require_rank(4)  # FR-16 gate: Data Engineer+ only
-    ident(table)
+    _ident_or_404(table)
     require_table_visible(table)
     try:
         ms = [m for m in fetch_monitors(table=table)
@@ -2309,7 +2318,7 @@ def deploy_edit(table, monitor_id):
 def discard_edit(table, monitor_id):
     """Discard the pending configuration; the active values are untouched."""
     require_author()
-    ident(table)
+    _ident_or_404(table)
     require_table_visible(table)
     try:
         ms = [m for m in fetch_monitors(table=table)
@@ -3028,7 +3037,7 @@ def run_diagnosis(prompt):
 @app.route("/table/<table>/diagnose/<monitor_id>")
 def diagnose(table, monitor_id):
     require_rank(1)  # URS matrix: diagnosis is open to every role; advisory and read-only
-    ident(table)
+    _ident_or_404(table)
     require_table_visible(table)  # steward domain scoping still applies
     m = next((x for x in fetch_monitors() if x["monitor_id"] == monitor_id), None)
     if not m:
