@@ -1,0 +1,290 @@
+From d1702f72b9c5ac195961f541e841a3bfbbfe595d Mon Sep 17 00:00:00 2001
+From: "srikrithigaathiru@gmail.com" <srikrithigaathiru@gmail.com>
+Date: Tue, 15 Dec 2026 07:39:39 +0000
+Subject: [PATCH] Simplify Issues Requiring Attention section: plain-English
+ summaries, single status control, expandable details, filters
+
+---
+ dqcc-app/app.py                   |  80 ++++++++++++++++++++++-
+ dqcc-app/static/style.css         |  26 ++++++++
+ dqcc-app/templates/dashboard.html | 103 ++++++++++++++++++++++++++----
+ 3 files changed, 194 insertions(+), 15 deletions(-)
+
+diff --git a/dqcc-app/app.py b/dqcc-app/app.py
+index 970205c..be9a31b 100644
+--- a/dqcc-app/app.py
++++ b/dqcc-app/app.py
+@@ -891,6 +891,81 @@ app.jinja_env.globals["finding"] = quality_finding
+ app.jinja_env.globals["health"] = health_label
+ 
+ 
++def human_col(col):
++    """Column name for prose: product_id -> 'product ID', email -> 'email'."""
++    if not col:
++        return ""
++    return " ".join((p.upper() if p == "id" else p) for p in str(col).split("_"))
++
++
++def issue_summary(m, r=None):
++    """Short, metric-specific, plain-English one-liner for the issues list:
++    phrased directly from the latest observed value, with no threshold jargon
++    (the exact numbers live in the per-issue details row). Display-only."""
++    metric, col = m["metric"], m.get("column_name") or ""
++    p = m.get("params") or {}
++    st = (r or {}).get("status")
++    if st == "pass":
++        return "No issues detected in the latest run."
++    if st == "execution_error":
++        return "This check could not run — open Investigate for the error details."
++    obs = (r or {}).get("observed_value")
++    if obs is None:
++        return f"{metric_label(metric)}: check has not run yet."
++    try:
++        f = float(obs)
++        n = int(f) if f.is_integer() else f
++    except (TypeError, ValueError):
++        n = obs
++    hc = human_col(col)
++    tbl = m.get("table_name") or "the table"
++    s = "s" if n != 1 else ""
++    isare = "is" if n == 1 else "are"
++    hashave = "has" if n == 1 else "have"
++    if metric == "null_percent":
++        return f"{fmt_observed(metric, obs)} of {hc} values are missing"
++    if metric == "null_count":
++        return f"{n} missing {hc} value{s}"
++    if metric == "blank_count":
++        return f"{n} blank {hc} value{s} found"
++    if metric in ("duplicate_count", "uniqueness"):
++        return f"{n} duplicate {hc} occurrence{s} detected"
++    if metric == "duplicate_percent":
++        return f"{fmt_observed(metric, obs)} of {hc} values are duplicates"
++    if metric == "format_validity":
++        return f"{n} {hc} value{s} {isare} badly formatted"
++    if metric == "domain_validity":
++        return f"{n} {hc} value{s} {isare} not on the allowed list"
++    if metric == "range_validity":
++        return f"{n} {hc} value{s} {isare} outside the expected range"
++    if metric == "negative_count":
++        return f"{n} negative {hc} value{s} found"
++    if metric == "distinct_count":
++        return f"Only {n} distinct {hc} value{s} found"
++    if metric == "referential_integrity":
++        return f"{n} {hc} value{s} {hashave} no match in {p.get('ref_table') or 'the referenced table'}"
++    if metric == "consistency":
++        return f"{n} row{s} where the total does not equal the sum of its parts"
++    if metric == "freshness":
++        return f"Newest {tbl} record is {n} day{s} old"
++    if metric == "freshness_delay":
++        return f"{tbl} data lands up to {n} hour{s} behind business time"
++    if metric == "last_updated_time":
++        return f"{tbl} was last updated {n} hour{s} ago"
++    if metric == "row_count":
++        return f"{tbl} currently holds {n} row{s}"
++    if metric == "row_count_deviation":
++        return f"{tbl} row count is {fmt_observed(metric, obs)} off expectations"
++    if metric == "schema_check":
++        if n:
++            return f"{n} schema change{s} detected in {tbl}"
++        return f"Schema of {tbl} differs from expectations"
++    return f"{metric_label(metric)}: {fmt_observed(metric, obs)} observed"
++
++
++app.jinja_env.globals["summary"] = issue_summary
++
++
+ def allowed_domain():
+     """Set of table names the session may see, or None for every table.
+     Two layers: (1) assigned domains from the grant in app_users ('all' or a
+@@ -1159,13 +1234,16 @@ def dashboard():
+         else:
+             sev = "WARNING"
+         st = states.get(m["monitor_id"]) or {}
++        w = m.get("weight") or 5
+         alerts.append({"monitor_id": m["monitor_id"], "table": m["table_name"],
+                       "metric": m["metric"], "column": m.get("column_name") or "",
+                       "severity": sev, "observed": r["observed_value"],
+                       "threshold": m["threshold"],
+                       "observed_disp": fmt_observed(m["metric"], r["observed_value"]),
+                       "threshold_disp": fmt_observed(m["metric"], m["threshold"]),
+-                      "finding": quality_finding(m, r),
++                      "summary": issue_summary(m, r),
++                      "priority": ("High" if w >= 15 else "Medium" if w >= 8 else "Low"),
++                      "weight": w,
+                       "state": st.get("state") or "Open",
+                       "state_at": st.get("updated_at")})
+     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
+diff --git a/dqcc-app/static/style.css b/dqcc-app/static/style.css
+index 21d94ab..250eafd 100644
+--- a/dqcc-app/static/style.css
++++ b/dqcc-app/static/style.css
+@@ -257,3 +257,29 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
+   .diag-sec { padding: 10px 12px; }
+ }
+ 
++/* ---------------- Issues Requiring Attention (dashboard alerts, 2026-12-15) --- */
++/* Filter bar above the issues table (client-side only). */
++.alert-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
++.alert-filters label { font-size: 13px; font-weight: 600; color: var(--muted); }
++.alert-filters select { margin-left: 0; font-size: 13px; padding: 4px 8px; }
++#alert-count { margin-left: auto; }
++/* Labels inside the expandable per-issue details row. */
++.dg-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
++/* Issue rows: severity badge + priority note kept compact on desktop. */
++.alerts-table td .note { margin-top: 2px; }
++/* Small screens: each issue row (and its details row) becomes a card; the
++   per-cell data-label attribute renders the column name as the row caption. */
++@media (max-width: 760px) {
++  .alerts-table thead { display: none; }
++  .alerts-table, .alerts-table tbody { display: block; width: 100%; }
++  .alerts-table tr.alert-item { display: block; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; padding: 8px 12px; background: #ffffff; }
++  .alerts-table tr.alert-item.detail-row { border-style: dashed; background: #f8fafc; }
++  .alerts-table td { display: flex; justify-content: flex-end; align-items: center; gap: 10px; border: none; padding: 4px 0; text-align: right; flex-wrap: wrap; }
++  .alerts-table td::before { content: attr(data-label); flex: 1 1 100%; text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
++  .alerts-table td.action-col { justify-content: flex-start; }
++  .alerts-table td.action-col::before { content: ''; flex: 0; }
++  .alerts-table tr.detail-row td { display: block; text-align: left; }
++  .alerts-table tr.detail-row td::before { content: ''; }
++  .finding-cell { max-width: none; }
++}
++
+diff --git a/dqcc-app/templates/dashboard.html b/dqcc-app/templates/dashboard.html
+index bc64d4b..4b1f3a6 100644
+--- a/dqcc-app/templates/dashboard.html
++++ b/dqcc-app/templates/dashboard.html
+@@ -72,36 +72,73 @@
+ </section>
+ 
+ <section class="panel">
+-  <h2>Active alerts</h2>
++  <div class="panel-head">
++    <h2>Issues Requiring Attention</h2>
++    <span class="note" id="alert-count"></span>
++  </div>
+   {% if alerts %}
++  <div class="alert-filters">
++    <label for="flt-priority">Priority</label>
++    <select id="flt-priority">
++      <option value="">All priorities</option>
++      <option value="High">High</option>
++      <option value="Medium">Medium</option>
++      <option value="Low">Low</option>
++    </select>
++    <label for="flt-table">Table</label>
++    <select id="flt-table">
++      <option value="">All tables</option>
++      {% for t in alerts | map(attribute='table') | unique | sort %}
++      <option value="{{ t }}">{{ t }}</option>
++      {% endfor %}
++    </select>
++    <label for="flt-state">Issue status</label>
++    <select id="flt-state">
++      <option value="">All statuses</option>
++      {% for s in alert_states %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
++    </select>
++  </div>
+   <div class="table-scroll">
+-  <table class="grid alerts-table">
+-    <thead><tr><th>Severity</th><th>State</th><th>What we found</th><th>Table</th><th>Observed vs limit</th><th class="action-col">Actions</th></tr></thead>
++  <table class="grid alerts-table" id="alerts-table">
++    <thead><tr><th>Severity</th><th>Issue Summary</th><th>Table</th><th>Issue Status</th><th class="action-col">Actions</th></tr></thead>
+     <tbody>
+     {% for a in alerts %}
+-      <tr>
+-        <td><span class="badge {{ a.severity }}">{{ a.severity }}</span></td>
+-        <td>
+-          <span class="badge astate {{ 'pending' if a.state == 'Open' else ('pass' if a.state == 'Resolved' else 'warn') }}">{{ a.state }}</span>
++      <tr class="alert-item" data-priority="{{ a.priority }}" data-table="{{ a.table }}" data-state="{{ a.state }}">
++        <td data-label="Severity"><span class="badge {{ a.severity }}">{{ 'Critical' if a.severity == 'CRITICAL' else ('Warning' if a.severity == 'WARNING' else 'Info') }}</span><div class="note">{{ a.priority }} priority</div></td>
++        <td data-label="Issue Summary" class="finding-cell">{{ a.summary }}<div class="note">{{ metric_label(a.metric) }}{% if a.column %} · {{ a.column }}{% endif %}</div></td>
++        <td data-label="Table"><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
++        <td data-label="Issue Status">
+           {% if can_run %}
+           <form method="post" action="/alert-state/{{ a.monitor_id }}">
+-            <select name="state" onchange="this.form.submit()" title="Triage state (Data Ops+)">
++            <select name="state" onchange="this.form.submit()" title="Set issue status (Data Ops+)" aria-label="Issue status">
+               {% for s in alert_states %}<option value="{{ s }}" {% if s == a.state %}selected{% endif %}>{{ s }}</option>{% endfor %}
+             </select>
+           </form>
++          {% else %}
++          <span class="badge astate {{ 'pending' if a.state == 'Open' else ('pass' if a.state == 'Resolved' else 'warn') }}">{{ a.state }}</span>
+           {% endif %}
+         </td>
+-        <td class="finding-cell">{{ a.finding }}<div class="note">{{ metric_label(a.metric) }}{% if a.column %} · {{ a.column }}{% endif %} · {{ a.monitor_id }}</div></td>
+-        <td><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
+-        <td>{{ a.observed_disp }} <span class="note">vs {{ a.threshold_disp }}</span></td>
+-        <td class="action-col"><a class="btn" href="/table/{{ a.table }}/diagnose/{{ a.monitor_id }}">Auto-diagnose</a></td>
++        <td data-label="Actions" class="action-col">
++          <a class="btn" href="/table/{{ a.table }}/diagnose/{{ a.monitor_id }}">Investigate</a>
++          <button class="btn" type="button" onclick="toggleDetails('alert-det-{{ a.monitor_id }}', this)">View Details</button>
++        </td>
++      </tr>
++      <tr class="alert-item detail-row" id="alert-det-{{ a.monitor_id }}" data-priority="{{ a.priority }}" data-table="{{ a.table }}" data-state="{{ a.state }}" hidden>
++        <td colspan="5">
++          <div class="detail-grid">
++            <div><span class="dg-label">Threshold (acceptable limit)</span> {{ a.threshold_disp }}</div>
++            <div><span class="dg-label">Observed value (latest run)</span> {{ a.observed_disp }}</div>
++            <div><span class="dg-label">Metric identifier</span> {{ a.metric }} — {{ metric_label(a.metric) }}</div>
++            <div><span class="dg-label">Monitor ID</span> {{ a.monitor_id }}</div>
++          </div>
++        </td>
+       </tr>
+     {% endfor %}
+     </tbody>
+   </table>
+   </div>
+-  {% else %}<p class="empty">No open alerts.</p>{% endif %}
+-  <p class="note">Alerts are derived from failed/warning checks; triage states (Open/Acknowledged/Investigating/Resolved) are set manually by Data Ops+ and persist in dqcc_config.alert_states. Notifications remain a documented deferral.</p>
++  {% else %}<p class="empty">No issues requiring attention — all checks passed in the latest run.</p>{% endif %}
++  <p class="note">Issues come from checks that failed or are close to their limit. Issue status (Open / Acknowledged / Investigating / Resolved) is set by Data Ops+ and persists in dqcc_config.alert_states. Notifications remain a documented deferral.</p>
+ </section>
+ 
+ <section class="panel">
+@@ -213,5 +250,43 @@
+     document.addEventListener('click', function (e) { drop.hidden = !root.contains(e.target); });
+     render();
+   })();
++
++  // Issues list: per-issue detail toggle + client-side filters. Filtering is
++  // display-only — severity semantics, status permissions and backend
++  // validation are untouched.
++  function toggleDetails(id, btn) {
++    const row = document.getElementById(id);
++    if (!row) return;
++    row.hidden = !row.hidden;
++    if (btn) btn.textContent = row.hidden ? 'View Details' : 'Hide Details';
++  }
++  (function () {
++    const table = document.getElementById('alerts-table');
++    if (!table) return;
++    const fp = document.getElementById('flt-priority'),
++          ft = document.getElementById('flt-table'),
++          fs = document.getElementById('flt-state'),
++          count = document.getElementById('alert-count');
++    const mains = Array.from(table.querySelectorAll('tr.alert-item:not(.detail-row)'));
++    const total = mains.length;
++    function apply() {
++      let shown = 0;
++      table.querySelectorAll('tr.alert-item').forEach(function (tr) {
++        const ok = (!fp.value || tr.dataset.priority === fp.value) &&
++                   (!ft.value || tr.dataset.table === ft.value) &&
++                   (!fs.value || tr.dataset.state === fs.value);
++        if (tr.classList.contains('detail-row')) {
++          if (!ok) tr.hidden = true;  // keep an open details row open while it still matches
++        } else {
++          tr.hidden = !ok;
++          if (ok) shown++;
++        }
++      });
++      if (count) count.textContent = shown + (shown === 1 ? ' issue' : ' issues') +
++        ' shown' + (shown !== total ? ' of ' + total : '');
++    }
++    [fp, ft, fs].forEach(function (s) { if (s) s.addEventListener('change', apply); });
++    apply();
++  })();
+ </script>
+ {% endblock %}
+\ No newline at end of file
+-- 
+2.56.1
+
