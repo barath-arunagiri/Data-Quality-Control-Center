@@ -148,11 +148,12 @@
       </select>
     </label>
     <p class="note" id="metric-hint"></p>
-    <label>Which column? (skip for table-level checks)
-      <select name="column" id="colsel">
-        <option value="">(table-level)</option>
+    <label>Which column(s)? (skip for table-level checks)
+      <input class="tree-search" type="text" id="colsearch" placeholder="Filter columns…" oninput="colPaint()">
+      <select name="columns" id="colsel" multiple size="6">
         {% for c in columns %}<option value="{{ c }}">{{ c }}{% if c in column_types %} — {{ column_types[c] }}{% endif %}</option>{% endfor %}
       </select>
+      <span class="note">Hold Ctrl / Cmd to pick several columns — one pending check is created per column. Table-level checks ignore this list.</span>
     </label>
     <p class="note" id="suggest-hint"></p>
     <label>How much is acceptable? (limit)
@@ -260,6 +261,44 @@
   const sel = document.getElementById('metric');
   const colsel = document.getElementById('colsel');
   const thrIn = document.getElementById('thr');
+  const colSearch = document.getElementById('colsearch');
+  const COL_OPTS = Array.from(colsel ? colsel.options : []);
+  // Server-side TYPE_COMPAT mirrored here for live guidance; the engine
+  // re-validates on submit, so bypassing the form still cannot misuse a column.
+  const TYPE_COMPAT = { null_percent: 'any', null_count: 'any', blank_count: 'string',
+    duplicate_count: 'any', uniqueness: 'any', duplicate_percent: 'any', distinct_count: 'any',
+    format_validity: 'string', domain_validity: 'string', range_validity: 'number',
+    negative_count: 'number', freshness: 'time', last_updated_time: 'time',
+    freshness_delay: 'time', referential_integrity: 'any', consistency: 'any' };
+  function typeFamily(t) {
+    t = (t || '').toLowerCase();
+    if (['int', 'bigint', 'double', 'float', 'decimal'].some(p => t.startsWith(p))) return 'number';
+    if (t.startsWith('timestamp') || t.startsWith('date')) return 'time';
+    return 'string';
+  }
+  function pickedColumns() {
+    if (!colsel) return [];
+    return Array.from(colsel.selectedOptions).map(o => o.value);
+  }
+  function colPaint() {
+    if (!colsel || !colSearch) return;
+    const f = (colSearch.value || '').trim().toLowerCase();
+    COL_OPTS.forEach(o => { o.hidden = !!f && !o.value.toLowerCase().includes(f); });
+  }
+  function syncMetricAvail() {
+    if (!sel) return;
+    const cols = pickedColumns();
+    const fam = cols.length && COLTYPES[cols[0]] ? typeFamily(COLTYPES[cols[0]]) : null;
+    Array.from(sel.options).forEach(o => {
+      const m = o.value;
+      o.disabled = fam !== null && !TABLE_LEVEL.includes(m)
+        && TYPE_COMPAT[m] !== 'any' && TYPE_COMPAT[m] !== fam;
+    });
+    if (sel.selectedOptions[0] && sel.selectedOptions[0].disabled) {
+      const ok = Array.from(sel.options).find(o => !o.disabled);
+      if (ok) sel.value = ok.value;
+    }
+  }
   function suggestsFor(type) {
     if (!type) return [];
     if (type.startsWith('timestamp') || type.startsWith('date'))
@@ -277,13 +316,17 @@
   }
   function refreshFormHints() {
     const m = sel.value, spec = ML[m] || [m, '', ''];
+    if (colsel) colsel.disabled = TABLE_LEVEL.includes(m);
     const mh = document.getElementById('metric-hint');
     if (mh) mh.textContent = spec[1] ? ('This check answers: ' + spec[1]) : '';
+    const cols = pickedColumns();
+    const col = cols[0] || '';
     const ch = document.getElementById('suggest-hint');
     if (ch) {
-      const col = colsel ? colsel.value : '';
-      if (TABLE_LEVEL.includes(m) || !col || !(col in COLTYPES)) ch.textContent = '';
-      else {
+      if (TABLE_LEVEL.includes(m) || !col || !(col in COLTYPES)) {
+        ch.textContent = cols.length > 1 && !TABLE_LEVEL.includes(m)
+          ? ('Applies to ' + cols.length + ' columns — suggestions shown for ' + col + '.') : '';
+      } else {
         const names = suggestsFor(COLTYPES[col] || '').map(x => ML[x] ? ML[x][0] : x);
         ch.textContent = names.length
           ? ('Suggested checks for ' + col + ' (' + COLTYPES[col] + '): ' + names.join(', ') + '.')
@@ -298,9 +341,10 @@
     }
     const pv = document.getElementById('rule-preview');
     if (pv) {
-      const col = colsel ? colsel.value : '';
       const limit = thrIn ? (thrIn.value || '0') : '0';
       const unit = spec[2] || '';
+      const target = cols.length === 0 ? ''
+        : (cols.length === 1 ? ' in column ' + cols[0] : ' in columns ' + cols.join(', '));
       let rule;
       if (m === 'row_count') {
         const mn = document.querySelector('.param-field[data-for="row_count"] input[name="min_rows"]');
@@ -308,18 +352,21 @@
         rule = 'Row count in this table is expected between ' + (mn && mn.value !== '' ? mn.value : '0') +
                ' and ' + (mx && mx.value !== '' ? mx.value : 'no upper limit');
       } else if (m === 'distinct_count') {
-        rule = spec[0] + (col ? ' in column ' + col : ' on this table') + ': at least ' + limit + unit + ' expected';
+        rule = spec[0] + target + ': at least ' + limit + unit + ' expected';
       } else {
-        rule = spec[0] + (col ? ' in column ' + col : ' on this table') + ': allowed up to ' + limit + unit;
+        rule = spec[0] + target + ': allowed up to ' + limit + unit;
       }
-      pv.textContent = 'Preview: ' + rule + '. Added as PENDING — an engineer deploys it before it scores.';
+      pv.textContent = 'Preview: ' + rule + '.' +
+        (cols.length > 1 ? ' One check is created per selected column.' : '') +
+        ' Added as PENDING — an engineer deploys it before it scores.';
     }
   }
   if (sel) {
-    sel.addEventListener('change', function () { syncParams(); refreshFormHints(); });
+    sel.addEventListener('change', function () { syncParams(); syncMetricAvail(); refreshFormHints(); });
     syncParams();
   }
-  if (colsel) colsel.addEventListener('change', refreshFormHints);
+  if (colsel) colsel.addEventListener('change', function () { syncMetricAvail(); refreshFormHints(); });
+  if (colSearch) colSearch.addEventListener('input', colPaint);
   if (thrIn) thrIn.addEventListener('input', refreshFormHints);
   document.querySelectorAll('.param-field input').forEach(i => i.addEventListener('input', refreshFormHints));
   if (sel) refreshFormHints();

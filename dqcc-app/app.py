@@ -230,7 +230,11 @@ def dqcc_catalogs():
 
 
 def fq(table):
-    return f"`{cur_catalog()}`.`{SCHEMA}`.`{ident(table)}`"
+    """Fully qualified target of a monitored table: its REGISTERED location
+    (table_settings) — never a hardcoded schema. Falls back to the DQCC
+    default only for deployments that predate registration."""
+    cat, sch = registered_location(table)
+    return f"`{cat}`.`{sch}`.`{ident(table)}`"
 
 
 def sqlval(v):
@@ -455,15 +459,30 @@ def table_domain_map():
         return {}
 
 
+_REG_LOC_CACHE = {"at": 0.0, "map": None}
+
+
+def _registered_locations():
+    """Cached table_name -> (catalog, schema) map (30s TTL; registration
+    invalidates it)."""
+    now = time.time()
+    if _REG_LOC_CACHE["map"] is None or now - _REG_LOC_CACHE["at"] > 30:
+        try:
+            _REG_LOC_CACHE["map"] = {r["table_name"]: (r["catalog_name"], r["schema_name"])
+                                     for r in fetch_registered_tables(True)
+                                     if r.get("catalog_name") and r.get("schema_name")}
+        except Exception:
+            _REG_LOC_CACHE["map"] = {}
+        _REG_LOC_CACHE["at"] = now
+    return _REG_LOC_CACHE["map"]
+
+
 def registered_location(table):
-    """(catalog, schema) a registered table lives in, or the DQCC default."""
-    try:
-        for r in fetch_registered_tables(True):
-            if r["table_name"] == table and r.get("catalog_name") and r.get("schema_name"):
-                return r["catalog_name"], r["schema_name"]
-    except Exception:
-        pass
-    return cur_catalog(), SCHEMA
+    """(catalog, schema) a registered table lives in, or the DQCC default.
+    Single source of truth for where a monitored table's data lives: the rule
+    engine, the diagnosis queries and the pipeline all resolve targets here."""
+    loc = _registered_locations().get(table)
+    return loc if loc else (cur_catalog(), SCHEMA)
 
 
 # Alert triage states (wireframe: Open/Acknowledged/Investigating/Resolved).
@@ -557,6 +576,51 @@ def run_history():
             for rid, v in runs]
 
 
+# ---------------- column-type compatibility (PRD §9) ----------------
+# Which column types each metric can run on. "any" = no restriction.
+# Table-level metrics never take a column. The form mirrors this map for
+# live guidance, but the server re-validates — the engine cannot be bypassed.
+TYPE_COMPAT = {
+    "null_percent": "any", "null_count": "any", "blank_count": "string",
+    "duplicate_count": "any", "uniqueness": "any", "duplicate_percent": "any",
+    "distinct_count": "any", "format_validity": "string", "domain_validity": "string",
+    "range_validity": "number", "negative_count": "number",
+    "freshness": "time", "last_updated_time": "time", "freshness_delay": "time",
+    "referential_integrity": "any", "consistency": "any",
+}
+_NUMBER_PREFIXES = ("int", "bigint", "double", "float", "decimal")
+_TIME_PREFIXES = ("timestamp", "date")
+
+
+def _type_family(typ):
+    t = str(typ or "").lower()
+    if any(t.startswith(p) for p in _NUMBER_PREFIXES):
+        return "number"
+    if any(t.startswith(p) for p in _TIME_PREFIXES):
+        return "time"
+    return "string"
+
+
+def _validate_metric_column(metric, column, col_types, params):
+    """Reject a check that cannot run on the chosen column (server-side)."""
+    if not column:
+        return
+    typ = col_types.get(column)
+    if typ is None:
+        raise ValueError(f"column '{column}' does not exist in this table")
+    fam = TYPE_COMPAT.get(metric, "any")
+    if fam != "any" and _type_family(typ) != fam:
+        raise ValueError(f"{metric_label(metric)} cannot run on column '{column}' ({typ}) — it needs a {fam} column")
+    if metric == "consistency":
+        for c in [params.get("value_col")] + list(params.get("factor_cols") or []):
+            if c and _type_family(col_types.get(c) or "") != "number":
+                raise ValueError(f"Consistency needs numeric columns — '{c}' is not numeric in this table")
+    if metric == "freshness_delay":
+        ing = params.get("ingestion_column")
+        if ing and ing not in col_types:
+            raise ValueError(f"ingestion column '{ing}' does not exist in this table")
+
+
 # ---------------- rule engine (SQL) ----------------
 
 
@@ -566,8 +630,9 @@ def build_sql(m):
     p = m.get("params") or {}
     t = fq(m["table_name"])
     if metric == "schema_check":
-        return (f"SELECT column_name, LOWER(data_type) AS data_type FROM `{cur_catalog()}`.information_schema.columns "
-                f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(m['table_name'])}'")
+        rc, rs = registered_location(m["table_name"])
+        return (f"SELECT column_name, LOWER(data_type) AS data_type FROM `{rc}`.information_schema.columns "
+                f"WHERE table_schema = '{rs}' AND table_name = '{esc(m['table_name'])}'")
     if metric == "null_percent":
         c = ident(col)
         return f"SELECT SUM(CASE WHEN {c} IS NULL THEN 1 ELSE 0 END) AS nulls, COUNT(*) AS total FROM {t}"
@@ -1599,11 +1664,16 @@ def register_tables():
         if granted is not None and domain not in granted:
             raise ValueError(f"domain '{domain}' is outside your authorized domains")
         ensure_table_settings_extended()
-        reg = {(r.get("catalog_name"), r.get("schema_name"), r["table_name"])
-               for r in fetch_registered_tables(True)}
-        dupes = [n for n in names if (catalog, schema, n) in reg]
-        if dupes:
-            raise ValueError("already registered: " + ", ".join(sorted(dupes)))
+        by_name = {r["table_name"]: r for r in fetch_registered_tables(True)}
+        for n in names:
+            r = by_name.get(n)
+            if not r:
+                continue
+            if (r.get("catalog_name"), r.get("schema_name")) == (catalog, schema):
+                raise ValueError(f"already registered: {n}")
+            raise ValueError(f"table name '{n}' is already registered under "
+                             f"{r.get('catalog_name')}.{r.get('schema_name')} — table names must "
+                             f"stay unique so checks, results and scores remain unambiguous")
         unreadable, first_err = [], ""
         for n in names:
             ok, err = table_readable(catalog, schema, n)
@@ -1622,6 +1692,7 @@ def register_tables():
               f"VALUES ('{esc(n)}', '{esc(catalog)}', '{esc(schema)}', '{esc(domain)}', "
               f"'{esc(purpose)}', '{esc(owner)}', '{esc(load_type)}', '{esc(grain)}', "
               f"true, '{esc(actor)}', '{now}', '{now}')")
+        _REG_LOC_CACHE["at"] = 0.0  # the engine resolves the new locations immediately
         return redirect(f"/?registered={quote(f'{len(names)} table(s) from {catalog}.{schema}')}")
     except Exception as exc:
         return redirect(f"/?error={quote(str(exc)[:300])}")
@@ -1694,11 +1765,17 @@ def add_monitor(table):
         metric = request.form.get("metric", "")
         if metric not in METRICS:
             raise ValueError("unknown metric")
-        column = request.form.get("column", "").strip()
+        # multi-column no-code apply (PRD §9): one pending monitor per selected
+        # column, each independently validated and duplicate-checked
         if metric in ("schema_check", "row_count", "row_count_deviation"):
-            column = ""
-        elif not column:
-            raise ValueError("this metric needs a column")
+            columns = [""]
+        else:
+            columns = [ident(c) for c in request.form.getlist("columns") if c.strip()]
+            legacy = request.form.get("column", "").strip()
+            if legacy and not columns:
+                columns = [ident(legacy)]
+            if not columns:
+                raise ValueError("select at least one column for this check")
         params = {}
         if metric == "format_validity":
             params["regex"] = request.form.get("regex", "").strip()
@@ -1739,8 +1816,9 @@ def add_monitor(table):
             params["expected_rows"] = int(float(ev))
         elif metric == "schema_check":
             # snapshot the current schema as the expectation; drift shows on later runs
-            rows = q(f"SELECT column_name, LOWER(data_type) FROM `{cur_catalog()}`.information_schema.columns "
-                     f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(table)}' ORDER BY ordinal_position")
+            rc, rs = registered_location(table)
+            rows = q(f"SELECT column_name, LOWER(data_type) FROM `{rc}`.information_schema.columns "
+                     f"WHERE table_schema = '{rs}' AND table_name = '{esc(table)}' ORDER BY ordinal_position")
             params["expected"] = [[r[0], (r[1] or "").split("(")[0]] for r in rows]
         threshold = float(request.form.get("threshold", "0") or 0)
         custom = request.form.get("custom_weight", "").strip()
@@ -1750,14 +1828,50 @@ def add_monitor(table):
         severity = request.form.get("severity", "high")
         if severity not in SEVERITIES:
             raise ValueError("bad severity")
-        monitor_id = f"{table[:2]}-{metric}-{uuid.uuid4().hex[:4]}"
+        
+        # server-side type compatibility (PRD §9) against the table's real schema
+        rc, rs = registered_location(table)
+        col_types = {r[0]: (r[1] or "") for r in q(
+            f"SELECT column_name, LOWER(data_type) FROM `{rc}`.information_schema.columns "
+            f"WHERE table_schema = '{rs}' AND table_name = '{esc(table)}'")}
+        if not col_types:
+            raise ValueError("this table's schema is not readable — is it registered?")
+        for c in columns:
+            _validate_metric_column(metric, c, col_types, params)
+        if metric == "referential_integrity":
+            ref = params["ref_table"]
+            if ref not in _registered_locations():
+                raise ValueError(f"reference table '{ref}' is not registered — register it first")
+            rrc, rrs = registered_location(ref)
+            rcols = {r[0] for r in q(f"SELECT column_name FROM `{rrc}`.information_schema.columns "
+                                     f"WHERE table_schema = '{rrs}' AND table_name = '{esc(ref)}'")}
+            if params["ref_column"] not in rcols:
+                raise ValueError(f"reference column '{params['ref_column']}' does not exist in {ref}")
+
+        # duplicate-fingerprint guard (PRD §9): the identical check (table,
+        # metric, column, threshold, parameters) must not be added twice
+        existing = fetch_monitors(table=table)
+        dup_ids = []
+        for c in columns:
+            for m in existing:
+                if (m["metric"] == metric and (m.get("column_name") or "") == c
+                        and float(m["threshold"] or 0) == threshold
+                        and (m.get("params") or {}) == params):
+                    dup_ids.append(m["monitor_id"])
+        if dup_ids:
+            raise ValueError("an identical check already exists: " + ", ".join(sorted(set(dup_ids))))
+
         now = now_str()
-        cols = ", ".join(MONITOR_COLS)
-        vals = (f"'{esc(monitor_id)}', '{esc(table)}', '{esc(metric)}', '{esc(column)}', "
-               f"{sqlval(threshold)}, {weight}, '{esc(severity)}', '{esc(json.dumps(params))}', "
-               f"'pending', '{now}', '{now}'")
-        q(f"INSERT INTO {cur_catalog()}.dqcc_config.monitors ({cols}) VALUES ({vals})")
-        return redirect(f"/table/{table}?added={monitor_id}")
+        added = []
+        for c in columns:
+            monitor_id = f"{table[:2]}-{metric}-{uuid.uuid4().hex[:4]}"
+            cols = ", ".join(MONITOR_COLS)
+            vals = (f"'{esc(monitor_id)}', '{esc(table)}', '{esc(metric)}', '{esc(c)}', "
+                    f"{sqlval(threshold)}, {weight}, '{esc(severity)}', '{esc(json.dumps(params))}', "
+                    f"'pending', '{now}', '{now}'")
+            q(f"INSERT INTO {cur_catalog()}.dqcc_config.monitors ({cols}) VALUES ({vals})")
+            added.append(monitor_id)
+        return redirect(f"/table/{table}?added={quote(', '.join(added))}")
     except Exception as exc:
         return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
 
@@ -2020,8 +2134,9 @@ def _dup_column_roles(table):
     (ordered [(column, role)] pairs, {role: [columns]} map)."""
     rows = []
     try:
-        rows = _diag_q(f"SELECT column_name, LOWER(data_type) FROM `{cur_catalog()}`.information_schema.columns "
-                       f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(table)}' "
+        drc, drs = registered_location(table)
+        rows = _diag_q(f"SELECT column_name, LOWER(data_type) FROM `{drc}`.information_schema.columns "
+                       f"WHERE table_schema = '{drs}' AND table_name = '{esc(table)}' "
                        f"ORDER BY ordinal_position")
     except Exception:
         rows = []
