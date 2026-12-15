@@ -118,6 +118,34 @@ METRICS = {
     "row_count_deviation": "table-level: % deviation from an expected row count",
 }
 
+# Friendly, business-facing wording for each check (UI redesign, display-only):
+# (short label, the question it answers, unit for thresholds/observations).
+# The engine, stored values, scoring and validation semantics are unchanged.
+METRIC_LABELS = {
+    "null_percent": ("Missing values", "What share of the column is empty (missing)?", "%"),
+    "duplicate_count": ("Duplicate key values", "How many key values appear more than once?", ""),
+    "uniqueness": ("Duplicate key values", "How many key values appear more than once?", ""),
+    "format_validity": ("Format violations", "How many values do not match the expected format?", ""),
+    "range_validity": ("Out-of-range values", "How many values fall outside the allowed range?", ""),
+    "domain_validity": ("Unexpected categories", "How many values are not on the allowed list?", ""),
+    "consistency": ("Inconsistent totals", "How many rows do not add up (total vs its parts)?", ""),
+    "referential_integrity": ("Broken references", "How many keys are missing in the parent table?", ""),
+    "freshness": ("Data freshness", "How many days old is the newest record?", " days"),
+    "schema_check": ("Schema changes", "How many columns are missing or changed type?", ""),
+    "row_count": ("Row volume", "Is the row count within the expected range?", ""),
+    "null_count": ("Missing values", "How many rows have no value in this column?", ""),
+    "blank_count": ("Blank values", "How many values are empty or whitespace-only?", ""),
+    "duplicate_percent": ("Duplicate key values", "What share of rows has a repeated key?", "%"),
+    "distinct_count": ("Distinct values", "How many distinct values does the column hold?", ""),
+    "negative_count": ("Negative numbers", "How many numeric values are below zero?", ""),
+    "last_updated_time": ("Last update", "How many hours ago was the column last updated?", " h"),
+    "freshness_delay": ("Ingestion delay", "How many hours behind ingestion is the business event?", " h"),
+    "row_count_deviation": ("Volume deviation", "How far does the row count deviate from what is expected?", "%"),
+}
+
+# Checks that run against the whole table rather than one column.
+TABLE_LEVEL_METRICS = ("schema_check", "row_count", "row_count_deviation")
+
 MONITOR_COLS = ["monitor_id", "table_name", "metric", "column_name", "threshold",
                 "weight", "severity", "params", "status", "created_at", "updated_at"]
 # Edit Monitor modal: proposed values live beside the active ones in the same
@@ -793,6 +821,76 @@ def fmt_pct(v):
 app.jinja_env.globals["fmt_pct"] = fmt_pct
 
 
+# ---------------- friendly display helpers (UI redesign, display-only) ------
+# Plain-English wording for the business-facing pages. Nothing here changes the
+# rule engine, stored values, scoring or validation semantics.
+
+
+def metric_label(metric):
+    """Business-friendly name of a check, e.g. duplicate_count -> Duplicate key values."""
+    return (METRIC_LABELS.get(metric) or (metric, "", ""))[0]
+
+
+def metric_question(metric):
+    """The plain-English question a check answers (form labels, previews)."""
+    return (METRIC_LABELS.get(metric) or ("", METRICS.get(metric, metric), ""))[1]
+
+
+def metric_unit(metric):
+    """Display unit for thresholds/observations: '%', ' days', ' h' or ''."""
+    return (METRIC_LABELS.get(metric) or ("", "", ""))[2]
+
+
+def quality_finding(m, r=None):
+    """Plain-English one-liner for a monitor: the rule it enforces and, when a
+    latest-result row r is given, what the last run observed. Display-only."""
+    metric, col = m["metric"], m.get("column_name") or ""
+    p = m.get("params") or {}
+    thr = m.get("threshold")
+    target = f"column {col}" if col else "the table"
+    if metric == "row_count":
+        lo = p.get("min_rows") if p.get("min_rows") is not None else 0
+        hi = p.get("max_rows") if p.get("max_rows") is not None else "no upper limit"
+        rule = f"Row count in this table is expected between {lo} and {hi}"
+    elif metric == "distinct_count":
+        rule = (f"{metric_label(metric)} in {target}: at least "
+                f"{fmt_observed(metric, thr)} expected")
+    else:
+        rule = (f"{metric_label(metric)} in {target}: allowed up to "
+                f"{fmt_observed(metric, thr)}")
+    if not r:
+        return rule + "."
+    obs = fmt_observed(metric, r.get("observed_value"))
+    st = r.get("status")
+    if st == "pass":
+        return f"{rule} — OK right now (observed {obs})."
+    if st == "warning":
+        return f"{rule} — close to the limit (observed {obs})."
+    if st == "fail":
+        return f"{rule} — limit exceeded (observed {obs})."
+    if st == "execution_error":
+        return rule + " — the check could not run; see Diagnose for the error."
+    return rule + "."
+
+
+def health_label(score):
+    """Business-friendly health pill for a DQ score: (text, css class)."""
+    if score is None:
+        return ("Not yet scored", "err")
+    if score >= 90:
+        return ("Healthy", "pass")
+    if score >= 70:
+        return ("Needs attention", "warn")
+    return ("At risk", "fail")
+
+
+app.jinja_env.globals["metric_label"] = metric_label
+app.jinja_env.globals["metric_question"] = metric_question
+app.jinja_env.globals["metric_unit"] = metric_unit
+app.jinja_env.globals["finding"] = quality_finding
+app.jinja_env.globals["health"] = health_label
+
+
 def allowed_domain():
     """Set of table names the session may see, or None for every table.
     Two layers: (1) assigned domains from the grant in app_users ('all' or a
@@ -1062,10 +1160,12 @@ def dashboard():
             sev = "WARNING"
         st = states.get(m["monitor_id"]) or {}
         alerts.append({"monitor_id": m["monitor_id"], "table": m["table_name"],
+                      "metric": m["metric"], "column": m.get("column_name") or "",
                       "severity": sev, "observed": r["observed_value"],
                       "threshold": m["threshold"],
                       "observed_disp": fmt_observed(m["metric"], r["observed_value"]),
                       "threshold_disp": fmt_observed(m["metric"], m["threshold"]),
+                      "finding": quality_finding(m, r),
                       "state": st.get("state") or "Open",
                       "state_at": st.get("updated_at")})
     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
@@ -1160,16 +1260,20 @@ def table_page(table):
                 {k: m.get(k) for k in ("monitor_id", "table_name", "metric", "column_name",
                                       "threshold", "weight", "severity", "params")}, indent=2)
     results = latest_results()
-    columns = [r[0] for r in q(f"SELECT column_name FROM `{cur_catalog()}`.information_schema.columns "
-                               f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(table)}' "
-                               f"ORDER BY ordinal_position")]
+    col_rows = q(f"SELECT column_name, LOWER(data_type) FROM `{cur_catalog()}`.information_schema.columns "
+                 f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(table)}' "
+                 f"ORDER BY ordinal_position")
+    columns = [r[0] for r in col_rows if r and r[0]]
+    # column -> data type (information_schema) for type-aware form suggestions
+    column_types = {r[0]: (r[1] if len(r) > 1 else "") for r in col_rows if r and r[0]}
     deployed = [m for m in monitors if m["status"] == "deployed"]
     stats = compute_scores(deployed, results)
     return render_template("table.html", table=table, monitors=monitors,
                            pending=[m for m in monitors if m["status"] == "pending"],
                            pending_edits=[m for m in monitors if m["status"] == "deployed"
                                            and m.get("pending_threshold") is not None],
-                           results=results, columns=columns, settings=fetch_settings(),
+                           results=results, columns=columns, column_types=column_types,
+                           settings=fetch_settings(),
                            stats=stats, metrics=METRICS, severities=SEVERITIES,
                            schedules=SCHEDULES)
 
