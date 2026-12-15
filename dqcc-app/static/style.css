@@ -231,3 +231,29 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .edit-diff td.new { color: var(--accent); font-weight: 700; }
 @media (max-width: 640px) { .modal { max-width: 100%; } }
 
+/* UI redesign 2026-12-15: health pills, plain-English findings, expandable details */
+.pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+.pill.pass { background: rgba(26,127,55,.14); color: var(--green); }
+.pill.warn { background: rgba(154,103,0,.14); color: var(--amber); }
+.pill.fail { background: rgba(207,34,46,.14); color: var(--red); }
+.pill.err { background: rgba(100,116,139,.16); color: var(--muted); }
+h2 .pill { vertical-align: middle; margin-left: 8px; }
+.finding-cell { max-width: 420px; }
+.finding-cell .note, .qc-cell .note { margin-top: 2px; }
+.qc-cell .note { font-size: 11px; }
+tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); padding: 12px 14px; }
+.detail-grid { display: grid; gap: 6px; margin-bottom: 10px; }
+.detail-grid > div { display: flex; gap: 10px; font-size: 13px; align-items: baseline; }
+.rule-preview { border: 1px dashed var(--accent); background: rgba(47,111,237,.06); border-radius: 8px; padding: 10px 12px; margin: 10px 0; font-size: 13px; }
+.diag-sec { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 14px 0; background: #ffffff; }
+.diag-sec h3 { margin: 0 0 10px; font-size: 16px; color: var(--accent); }
+.diag-sec-label { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 12px 0 6px; font-weight: 700; }
+.diag-ev { margin-top: 10px; }
+@media (max-width: 900px) {
+  .finding-cell { max-width: none; }
+  .detail-grid > div { flex-wrap: wrap; }
+}
+@media (max-width: 640px) {
+  .diag-sec { padding: 10px 12px; }
+}
+

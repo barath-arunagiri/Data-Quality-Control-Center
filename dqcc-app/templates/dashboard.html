@@ -23,23 +23,29 @@
   <div class="kpi">
     <div class="label">Overall DQ score</div>
     <div class="value">{{ fmt_pct(overall.score) }}</div>
-    <div class="sub">7-day avg: {{ fmt_pct(week_avg) }}</div>
-    <div class="sub">Formula: earned weight / total weight × 100</div>
+    {% set hl = health(overall.score) %}
+    <div class="sub"><span class="pill {{ hl[1] }}">{{ hl[0] }}</span></div>
+    <div class="sub">7-day avg: {{ fmt_pct(week_avg) }} · earned weight / total weight × 100</div>
   </div>
   <div class="kpi">
-    <div class="label">Tables monitored</div>
-    <div class="value">{{ tables|length }}</div>
-    <div class="sub">{{ catalog }}.{{ schema }}</div>
+    <div class="label">Healthy checks</div>
+    <div class="value ok">{{ overall.counts['pass'] }}</div>
+    <div class="sub">of {{ overall.counts.values()|sum }} checks passed in the latest run</div>
   </div>
   <div class="kpi">
-    <div class="label">Checks run (24h)</div>
-    <div class="value">{{ checks_24h }}</div>
-    <div class="sub">{{ overall.counts.values()|sum }} checks in latest run</div>
+    <div class="label">Issues needing attention</div>
+    <div class="value {{ 'breach' if overall.counts['fail'] + overall.counts['warning'] > 0 else 'ok' }}">{{ overall.counts['fail'] + overall.counts['warning'] }}</div>
+    <div class="sub">{{ overall.counts['fail'] }} failing · {{ overall.counts['warning'] }} close to the limit</div>
   </div>
   <div class="kpi">
     <div class="label">Open alerts</div>
     <div class="value">{{ alerts|length }}</div>
     <div class="sub">{{ alerts|selectattr('severity','equalto','CRITICAL')|list|length }} critical · {{ alerts|selectattr('severity','equalto','WARNING')|list|length }} warning</div>
+  </div>
+  <div class="kpi">
+    <div class="label">Tables monitored</div>
+    <div class="value">{{ tables|length }}</div>
+    <div class="sub">{{ catalog }}.{{ schema }} · {{ checks_24h }} checks run in 24h</div>
   </div>
   <div class="kpi">
     <div class="label">Freshness SLA ({{ sla_days }}d)</div>
@@ -50,7 +56,7 @@
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Checks — latest run ({{ latest_run_at or 'no runs yet' }})</h2>
+    <h2>Quality checks — latest run ({{ latest_run_at or 'no runs yet' }})</h2>
     {% if can_run %}
     <form method="post" action="/run-all">
       <button class="primary">Run all checks</button>
@@ -70,7 +76,7 @@
   {% if alerts %}
   <div class="table-scroll">
   <table class="grid alerts-table">
-    <thead><tr><th>Severity</th><th>State</th><th>Monitor</th><th>Table</th><th>Observed</th><th>Threshold</th><th class="action-col">Actions</th></tr></thead>
+    <thead><tr><th>Severity</th><th>State</th><th>What we found</th><th>Table</th><th>Observed vs limit</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
     {% for a in alerts %}
       <tr>
@@ -85,10 +91,9 @@
           </form>
           {% endif %}
         </td>
-        <td>{{ a.monitor_id }}</td>
+        <td class="finding-cell">{{ a.finding }}<div class="note">{{ metric_label(a.metric) }}{% if a.column %} · {{ a.column }}{% endif %} · {{ a.monitor_id }}</div></td>
         <td><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
-        <td>{{ a.observed_disp }}</td>
-        <td>{{ a.threshold_disp }}</td>
+        <td>{{ a.observed_disp }} <span class="note">vs {{ a.threshold_disp }}</span></td>
         <td class="action-col"><a class="btn" href="/table/{{ a.table }}/diagnose/{{ a.monitor_id }}">Auto-diagnose</a></td>
       </tr>
     {% endfor %}
@@ -108,7 +113,8 @@
     {% for t in tables %}
     <div class="tree-row">
       <span>🗄 {{ t }}</span>
-      <span>score {{ fmt_pct(per_table[t].score) }}</span>
+      {% set th = health(per_table[t].score) %}
+      <span><span class="pill {{ th[1] }}">{{ th[0] }}</span> · {{ fmt_pct(per_table[t].score) }}</span>
       <span>{{ per_table[t].counts['fail'] }} failed checks</span>
       <span>{% if t in fresh %}{{ fresh[t] }}d · <span class="chip {{ 'ok' if fresh[t] <= sla_days else 'bad' }}">{{ 'Within SLA' if fresh[t] <= sla_days else 'SLA breach' }}</span>{% else %}freshness n/a{% endif %}</span>
       <span class="note">{% if t in last_ago %}last run {{ last_ago[t] }}{% else %}no runs yet{% endif %}</span>

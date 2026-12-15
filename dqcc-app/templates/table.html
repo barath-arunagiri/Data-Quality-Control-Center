@@ -16,34 +16,39 @@
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Attached monitors · DQ score {{ fmt_pct(stats.score) }} ({{ stats.earned_weight }}/{{ stats.total_weight }} weight)</h2>
+    <h2>Quality checks · DQ score {{ fmt_pct(stats.score) }} ({{ stats.earned_weight }}/{{ stats.total_weight }} weight)
+      {% set sh = health(stats.score) %}<span class="pill {{ sh[1] }}">{{ sh[0] }}</span></h2>
     {% if can_run %}
     <form method="post" action="/table/{{ table }}/run">
       <button class="primary">Run all checks</button>
     </form>
     {% endif %}
   </div>
-  <input class="tree-search" type="text" placeholder="Filter monitors by id, metric or column…" oninput="dqccFilter(this, '#mon-grid tbody tr')">
+  <input class="tree-search" type="text" placeholder="Filter checks by name, column or monitor id…" oninput="dqccFilter(this, '#mon-grid tbody tr')">
   <div class="table-scroll">
   <table class="grid" id="mon-grid">
-    <thead><tr><th>Monitor</th><th>Metric</th><th>Column</th><th>Threshold</th><th>Weight</th><th>Severity</th><th>Config status</th><th>Last observed</th><th>Last result</th><th class="action-col">Actions</th></tr></thead>
+    <thead><tr><th>Quality check</th><th>Column</th><th>Finding</th><th>Priority</th><th>Health</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
     {% for m in monitors %}
     <tr>
-      <td>{{ m.monitor_id }}</td>
-      <td>{{ m.metric }}</td>
-      <td>{{ m.column_name or '—' }}</td>
-      <td>{{ fmt_obs(m.metric, m.threshold) }}</td>
-      <td>{{ m.weight }}</td>
-      <td>{{ m.severity }}</td>
-      <td><span class="badge {{ 'pending' if m.status == 'pending' else 'deployed' }}">{{ m.status }}</span>{% if m.status == 'deployed' and m.pending_threshold is not none %} <span class="badge pending">edit pending</span>{% endif %}</td>
-      <td>{% if m.monitor_id in results and results[m.monitor_id].observed_value is not none %}{{ fmt_obs(m.metric, results[m.monitor_id].observed_value) }}{% else %}—{% endif %}</td>
-      <td>{% if m.monitor_id in results %}<span class="badge {{ klasses[results[m.monitor_id].status] }}">{{ results[m.monitor_id].status }}</span>{% else %}—{% endif %}</td>
+      <td class="qc-cell">{{ metric_label(m.metric) }}<div class="note">{{ m.monitor_id }}</div></td>
+      <td>{{ m.column_name or '—' }}{% if m.column_name and m.column_name in column_types %}<div class="note">{{ column_types[m.column_name] }}</div>{% endif %}</td>
+      <td class="finding-cell">{{ finding(m, results.get(m.monitor_id)) }}
+        {% if m.status == 'pending' %}<div class="note"><span class="badge pending">pending — not scored until an engineer deploys it</span></div>
+        {% elif m.pending_threshold is not none %}<div class="note"><span class="badge pending">edit pending</span></div>{% endif %}</td>
+      <td>{% if m.weight >= 15 %}High{% elif m.weight >= 8 %}Medium{% else %}Low{% endif %} ({{ m.weight }})<div class="note">severity: {{ m.severity }}</div></td>
+      <td>
+        {% if m.monitor_id in results %}
+        <span class="badge {{ klasses[results[m.monitor_id].status] }}">{{ results[m.monitor_id].status }}</span>
+        <div class="note">{% if results[m.monitor_id].observed_value is not none %}last observed {{ fmt_obs(m.metric, results[m.monitor_id].observed_value) }}{% else %}no value recorded{% endif %} · limit {{ fmt_obs(m.metric, m.threshold) }}</div>
+        {% else %}<span class="badge err">not run yet</span>{% endif %}
+      </td>
       <td class="action-col">
         <div class="row-actions">
         {% if m.monitor_id in results and results[m.monitor_id].status in ('fail', 'warning') %}
           <a class="btn" href="/table/{{ table }}/diagnose/{{ m.monitor_id }}">Diagnose Issue</a>
         {% endif %}
+        <button class="btn" type="button" onclick="toggleDetails('det-{{ m.monitor_id }}', this)">View Details</button>
         {% if m.status == 'deployed' and (can_author or can_gate) %}
         <button class="btn" data-mid="{{ m.monitor_id }}" data-metric="{{ m.metric }}"
                 data-col="{{ m.column_name or '' }}" data-thr="{{ m.threshold }}" data-wt="{{ m.weight }}"
@@ -59,6 +64,19 @@
         </form>
         {% endif %}
         </div>
+      </td>
+    </tr>
+    <tr class="detail-row" id="det-{{ m.monitor_id }}" hidden>
+      <td colspan="6">
+        <div class="detail-grid">
+          <div><span class="ro-label">Monitor ID</span><span>{{ m.monitor_id }}</span></div>
+          <div><span class="ro-label">Check</span><span>{{ metric_label(m.metric) }} ({{ m.metric }})</span></div>
+          <div><span class="ro-label">Column</span><span>{{ m.column_name or '(table-level)' }}</span></div>
+          <div><span class="ro-label">Config</span><span>{{ m.status }}{% if m.pending_threshold is not none %} · edit proposed by {{ m.proposed_by }} at {{ m.proposed_at }}{% endif %}</span></div>
+          <div><span class="ro-label">Limit</span><span>{{ fmt_obs(m.metric, m.threshold) }} · weight {{ m.weight }} · severity {{ m.severity }}</span></div>
+          <div><span class="ro-label">Parameters</span><span>{{ m.params }}</span></div>
+        </div>
+        <pre class="config-json">{{ m.sql }}</pre>
       </td>
     </tr>
     {% endfor %}
@@ -122,21 +140,26 @@
 
 {% if can_author %}
 <section class="panel">
-  <h2>Add monitor</h2>
+  <h2>Add a quality check — no code needed</h2>
   <form method="post" action="/table/{{ table }}/add-monitor" class="addform">
-    <label>Metric
+    <label>What do you want to check?
       <select name="metric" id="metric">
-        {% for k, v in metrics.items() %}<option value="{{ k }}">{{ k }} — {{ v }}</option>{% endfor %}
+        {% for k, v in metrics.items() %}<option value="{{ k }}">{{ metric_label(k) }} — {{ v }}</option>{% endfor %}
       </select>
     </label>
-    <label>Column
-      <select name="column">
+    <p class="note" id="metric-hint"></p>
+    <label>Which column? (skip for table-level checks)
+      <select name="column" id="colsel">
         <option value="">(table-level)</option>
-        {% for c in columns %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
+        {% for c in columns %}<option value="{{ c }}">{{ c }}{% if c in column_types %} — {{ column_types[c] }}{% endif %}</option>{% endfor %}
       </select>
     </label>
-    <label>Threshold <input name="threshold" type="number" step="any" value="0" required></label>
-    <label>Weight
+    <p class="note" id="suggest-hint"></p>
+    <label>How much is acceptable? (limit)
+      <input name="threshold" id="thr" type="number" step="any" value="0" required>
+    </label>
+    <p class="note" id="thr-hint"></p>
+    <label>How important is this check to the business?
       <select name="weight">
         <option value="5">Low (5)</option>
         <option value="10" selected>Medium (10)</option>
@@ -160,6 +183,7 @@
     <div class="param-field" data-for="freshness_delay"><label>Ingestion column <input name="ingestion_column" placeholder="ingestion_timestamp"></label></div>
     <div class="param-field" data-for="row_count_deviation"><label>Expected rows <input name="expected_rows" type="number" placeholder="1000" required></label></div>
 
+    <div class="rule-preview" id="rule-preview" aria-live="polite"></div>
     <button class="primary">Add as pending</button>
     <span class="note">New monitors are PENDING until a Data Engineer explicitly deploys them.</span>
   </form>
@@ -204,11 +228,12 @@
           <div><span class="ro-label">Metric</span><span class="ro-val" id="em-metric"></span></div>
           <div><span class="ro-label">Column</span><span class="ro-val" id="em-col"></span></div>
         </div>
-        <label class="modal-field">Threshold
+        <label class="modal-field">Limit (threshold)
           <input type="number" step="any" min="0" name="threshold" id="em-threshold"
                  {% if not can_gate %}disabled title="Data Engineer+ only"{% endif %}>
+          <span class="note" id="em-thr-hint"></span>
         </label>
-        <label class="modal-field">Weight
+        <label class="modal-field">Business Importance (weight 1–50)
           <input type="number" min="1" max="50" name="weight" id="em-weight" required>
         </label>
         <label class="modal-field">Severity
@@ -227,16 +252,82 @@
 </div>
 
 <script>
-  // Add-monitor form (authors only): show metric-specific parameter fields.
+  // Add-monitor form (authors only): metric-specific parameter fields, type-aware
+  // suggestions and a live plain-English preview of the rule being configured.
+  const ML = { {% for k in metrics %}{{ k|tojson }}: [{{ metric_label(k)|tojson }}, {{ metric_question(k)|tojson }}, {{ metric_unit(k)|tojson }}], {% endfor %}};
+  const COLTYPES = {{ column_types|tojson }};
+  const TABLE_LEVEL = ["schema_check", "row_count", "row_count_deviation"];
   const sel = document.getElementById('metric');
+  const colsel = document.getElementById('colsel');
+  const thrIn = document.getElementById('thr');
+  function suggestsFor(type) {
+    if (!type) return [];
+    if (type.startsWith('timestamp') || type.startsWith('date'))
+      return ['freshness', 'last_updated_time', 'freshness_delay', 'null_percent'];
+    if (type.startsWith('string'))
+      return ['null_percent', 'format_validity', 'domain_validity', 'blank_count', 'distinct_count', 'duplicate_count'];
+    if (['int', 'bigint', 'double', 'float', 'decimal'].some(p => type.startsWith(p)))
+      return ['null_percent', 'range_validity', 'negative_count', 'distinct_count', 'duplicate_count'];
+    return [];
+  }
   function syncParams() {
     document.querySelectorAll('.param-field').forEach(el => {
       el.style.display = el.dataset.for === sel.value ? '' : 'none';
     });
   }
+  function refreshFormHints() {
+    const m = sel.value, spec = ML[m] || [m, '', ''];
+    const mh = document.getElementById('metric-hint');
+    if (mh) mh.textContent = spec[1] ? ('This check answers: ' + spec[1]) : '';
+    const ch = document.getElementById('suggest-hint');
+    if (ch) {
+      const col = colsel ? colsel.value : '';
+      if (TABLE_LEVEL.includes(m) || !col || !(col in COLTYPES)) ch.textContent = '';
+      else {
+        const names = suggestsFor(COLTYPES[col] || '').map(x => ML[x] ? ML[x][0] : x);
+        ch.textContent = names.length
+          ? ('Suggested checks for ' + col + ' (' + COLTYPES[col] + '): ' + names.join(', ') + '.')
+          : '';
+      }
+    }
+    const th = document.getElementById('thr-hint');
+    if (th) {
+      if (m === 'row_count') th.textContent = 'This check uses the Min/Max rows fields below — the limit above is ignored.';
+      else if (m === 'distinct_count') th.textContent = 'The check passes when the column holds AT LEAST this many distinct values.';
+      else th.textContent = 'The check passes while the observed value stays at or below this limit' + (spec[2] ? ' (unit: ' + spec[2].trim() + ')' : '') + '.';
+    }
+    const pv = document.getElementById('rule-preview');
+    if (pv) {
+      const col = colsel ? colsel.value : '';
+      const limit = thrIn ? (thrIn.value || '0') : '0';
+      const unit = spec[2] || '';
+      let rule;
+      if (m === 'row_count') {
+        const mn = document.querySelector('.param-field[data-for="row_count"] input[name="min_rows"]');
+        const mx = document.querySelector('.param-field[data-for="row_count"] input[name="max_rows"]');
+        rule = 'Row count in this table is expected between ' + (mn && mn.value !== '' ? mn.value : '0') +
+               ' and ' + (mx && mx.value !== '' ? mx.value : 'no upper limit');
+      } else if (m === 'distinct_count') {
+        rule = spec[0] + (col ? ' in column ' + col : ' on this table') + ': at least ' + limit + unit + ' expected';
+      } else {
+        rule = spec[0] + (col ? ' in column ' + col : ' on this table') + ': allowed up to ' + limit + unit;
+      }
+      pv.textContent = 'Preview: ' + rule + '. Added as PENDING — an engineer deploys it before it scores.';
+    }
+  }
   if (sel) {
-    sel.addEventListener('change', syncParams);
+    sel.addEventListener('change', function () { syncParams(); refreshFormHints(); });
     syncParams();
+  }
+  if (colsel) colsel.addEventListener('change', refreshFormHints);
+  if (thrIn) thrIn.addEventListener('input', refreshFormHints);
+  document.querySelectorAll('.param-field input').forEach(i => i.addEventListener('input', refreshFormHints));
+  if (sel) refreshFormHints();
+  function toggleDetails(id, btn) {
+    const row = document.getElementById(id);
+    if (!row) return;
+    row.hidden = !row.hidden;
+    if (btn) btn.textContent = row.hidden ? 'View Details' : 'Hide Details';
   }
 
   // Edit Monitor modal: read-only identity fields; changes are saved as a
@@ -244,7 +335,10 @@
   function openEditModal(btn) {
     const d = btn.dataset;
     document.getElementById('em-id').textContent = d.mid;
-    document.getElementById('em-metric').textContent = d.metric;
+    const mspec = ML[d.metric] || null;
+    document.getElementById('em-metric').textContent = mspec ? mspec[0] + ' (' + d.metric + ')' : d.metric;
+    const eh = document.getElementById('em-thr-hint');
+    if (eh) eh.textContent = d.metric === 'row_count' ? '' : (mspec && mspec[2] ? 'Unit: ' + mspec[2].trim() : '');
     document.getElementById('em-col').textContent = d.col || '—';
     document.getElementById('em-form').action =
       '/table/{{ table }}/edit-monitor/' + encodeURIComponent(d.mid);
