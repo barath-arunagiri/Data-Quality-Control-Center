@@ -2711,6 +2711,10 @@ def collect_diagnosis_evidence(m, ctx):
         r0 = ((row[0] if row else []) + ["0", "0"])[:2]
         affected, total = r0
         items = [f"column {c} in {t}: {affected} null records of {total} total"]
+        if ctx:
+            items.append(f"registered business rules: {_cap(ctx.get('business_rules'), 300)}")
+            items.append(f"whether {c} is a mandatory field is only known from the registered "
+                         "context above - treat as requiring review when not stated")
         if pk:
             items += [f"example affected row (key): {s[0]}" for s in
                       q(f"SELECT {pk} FROM {t} WHERE {c} IS NULL LIMIT 3")]
@@ -2786,11 +2790,14 @@ def collect_diagnosis_evidence(m, ctx):
         orphans = q(f"SELECT COUNT(*), COUNT(DISTINCT s.{c}) FROM {t} s LEFT JOIN {ref} r "
                     f"ON s.{c} = r.{rc} WHERE s.{c} IS NOT NULL AND r.{rc} IS NULL")
         r0 = ((orphans[0] if orphans else []) + ["0", "0"])[:2]
+        refk = q(f"SELECT COUNT(DISTINCT {rc}) FROM {ref}")
+        n_refk = refk[0][0] if refk and refk[0] else 0
         samples = q(f"SELECT s.{c} FROM {t} s LEFT JOIN {ref} r ON s.{c} = r.{rc} "
                     f"WHERE s.{c} IS NOT NULL AND r.{rc} IS NULL LIMIT 5")
         blocks.append(_ev("Referential integrity analysis", [
             f"checked: {c} in {m['table_name']} must exist in {p['ref_table']}.{p['ref_column']}",
             f"orphan records: {r0[0]} across {r0[1]} distinct keys",
+            f"reference table {p['ref_table']} currently holds {n_refk} distinct {p['ref_column']} values",
             *[f"example unmatched key: {_mask(s[0])}" for s in samples],
             "Consider delayed ingestion of reference data or genuinely missing reference "
             "records as alternative causes.",
@@ -2800,7 +2807,10 @@ def collect_diagnosis_evidence(m, ctx):
                 f"DATEDIFF(CURRENT_DATE(), CAST(MAX({c}) AS DATE)) FROM {t}")
         recent = q(f"SELECT COUNT(CASE WHEN {c} >= DATE_ADD(CURRENT_DATE(), -7) THEN 1 END), "
                    f"COUNT(CASE WHEN {c} >= DATE_ADD(CURRENT_DATE(), -30) THEN 1 END) FROM {t}")
+        sched = (fetch_settings() or {}).get(m["table_name"]) or "on-demand"
         blocks.append(_ev("Freshness analysis", [
+            f"registered check schedule: {sched} - compare the observed staleness against this "
+            "expected cadence before judging it an issue",
             f"most recent {c}: {row[0][0] if row else 'n/a'} ({row[0][1] if row else '?'} days ago)",
             f"records with {c} within the last 7 days: {recent[0][0] if recent else 0}",
             f"records with {c} within the last 30 days: {recent[0][1] if recent else 0}",
@@ -2931,6 +2941,9 @@ def build_diagnosis_prompt(m, r, ctx, history, ev_blocks):
         f"severity {m['severity']}, parameters {_cap(json.dumps(m.get('params') or {}), 600)}\n"
         f"RESULT: observed {r.get('observed_value')} with status {r.get('status')}.{err_line}\n"
         f"RECORDED EVIDENCE: {_cap(r.get('evidence'), 300)}\n"
+        f"EVIDENCE TIMING: the recorded result is from {r.get('executed_at') or 'unknown time'}; "
+        f"the collected evidence below is re-queried from the CURRENT data ({now_str()}) - "
+        f"data may have changed since the recorded observation.\n"
         f"BUSINESS CONTEXT (verified with the business unless stated otherwise):\n{ctx_txt}\n"
         f"RECENT RESULTS (newest first; on-demand and scheduled runs):\n{hist_txt}\n\n"
         "COLLECTED DATA EVIDENCE (verified facts queried from the data):\n"
@@ -2940,6 +2953,10 @@ def build_diagnosis_prompt(m, r, ctx, history, ev_blocks):
         '{"classification": one of DATA_QUALITY_ISSUE, NORMAL_DATA_BEHAVIOUR, '
         'INCORRECT_MONITOR_CONFIGURATION, REQUIRES_REVIEW,\n'
         ' "issue_summary": string,\n'
+        ' "supporting_evidence": [strings - verified facts taken ONLY from the collected '
+        'evidence above; never invent records],\n'
+        ' "data_and_business_context": string - the registered grain, keys and rules that '
+        'apply to this verdict, or exactly what context is missing,\n'
         ' "possible_root_causes": [strings - clearly possible explanations, not verified facts],\n'
         ' "business_impact": string,\n'
         ' "deduplication_required": one of REQUIRED, NOT_REQUIRED, REQUIRES_VERIFICATION, '

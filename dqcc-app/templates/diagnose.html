@@ -6,6 +6,7 @@
     <p><strong>Monitor:</strong> {{ metric_label(m.metric) }} ({{ m.monitor_id }}){% if m.column_name %} on column {{ m.column_name }}{% endif %} · table {{ m.table_name }}</p>
     {% if metric_desc %}<p class="note">This check measures: {{ metric_desc }}</p>{% endif %}
     <p><strong>Result:</strong> observed {{ fmt_obs(m.metric, r.observed_value) }} vs limit {{ fmt_obs(m.metric, m.threshold) }} → <span class="badge {{ klasses[r.status] }}">{{ r.status }}</span></p>
+    <p class="note">Result recorded at {{ r.executed_at }}; the evidence behind this diagnosis was re-queried live at diagnosis time — the data may have changed since.</p>
     <p class="note">The status above is the rule engine's outcome. The sections below are this AI diagnosis, kept separate from it. Verified evidence is always shown apart from AI explanations.</p>
   </div>
 
@@ -17,6 +18,10 @@
     {% if d.supporting_evidence %}
     <p class="diag-sec-label">Verified evidence</p>
     <ul class="diag-list">{% for b in d.supporting_evidence %}<li>{{ b }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if d.data_and_business_context %}
+    <p class="diag-sec-label">Data & business context</p>
+    <p class="diag-plain">{{ d.data_and_business_context }}</p>
     {% endif %}
     {% else %}
     <p class="note">The model did not return a valid structured diagnosis — showing its raw output below.</p>
