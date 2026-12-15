@@ -525,6 +525,159 @@ def fetch_alert_states():
     return {r[0]: {"state": r[1], "updated_at": r[2]} for r in rows if r and r[0]}
 
 
+# ---------------- issue lifecycle (PRD §13) ----------------
+# Persistent per-monitor issue records: Open → Assigned → In Progress →
+# Pending Revalidation → Resolved. Recurrence reopens a resolved issue;
+# execution errors never create issues; Resolved is revalidation-gated (the
+# underlying check must pass again). issue_history keeps every transition
+# (system or human) for audit.
+ISSUE_STATUSES = ["Open", "Assigned", "In Progress", "Pending Revalidation", "Resolved"]
+OPEN_ISSUE_STATUSES = ["Open", "Assigned", "In Progress", "Pending Revalidation"]
+
+
+def issues_table():
+    return f"{cur_catalog()}.dqcc_config.quality_issues"
+
+
+def issue_history_table():
+    return f"{cur_catalog()}.dqcc_config.issue_history"
+
+
+def ensure_issue_support():
+    q(f"CREATE TABLE IF NOT EXISTS {issues_table()} (monitor_id STRING, table_name STRING, "
+      f"metric STRING, column_name STRING, severity STRING, summary STRING, status STRING, "
+      f"assigned_to STRING, detected_at STRING, last_fail_at STRING, last_pass_at STRING, "
+      f"resolved_at STRING, reopened_count INT, updated_at STRING, updated_by STRING)")
+    q(f"CREATE TABLE IF NOT EXISTS {issue_history_table()} (monitor_id STRING, changed_at STRING, "
+      f"from_status STRING, to_status STRING, actor STRING, note STRING, run_id STRING)")
+
+
+def _issue_severity(m, status):
+    """Same severity mapping the dashboard alerts always used."""
+    if status == "warning":
+        return "INFO"
+    return "CRITICAL" if m["severity"] == "critical" else "WARNING"
+
+
+def _latest_issue_results():
+    """monitor_id -> latest result row across BOTH result paths (ad-hoc
+    monitor_results + scheduled_monitor_results), by executed_at."""
+    rt = f"{cur_catalog()}.dqcc_results"
+    out = {}
+    for table in ("monitor_results", "scheduled_monitor_results"):
+        try:
+            rows = q(f"SELECT {', '.join(RESULT_COLS)} FROM {rt}.{table}")
+        except Exception:
+            continue
+        for row in rows:
+            d = dict(zip(RESULT_COLS, row))
+            try:
+                d["observed_value"] = float(d["observed_value"]) if d["observed_value"] is not None else None
+                d["threshold"] = float(d["threshold"]) if d["threshold"] is not None else None
+                d["weight"] = int(d["weight"]) if d["weight"] is not None else 0
+            except (TypeError, ValueError):
+                pass
+            cur = out.get(d["monitor_id"])
+            if cur is None or str(d.get("executed_at") or "") > str(cur.get("executed_at") or ""):
+                out[d["monitor_id"]] = d
+    return out
+
+
+def fetch_issues():
+    """monitor_id -> issue row from quality_issues."""
+    try:
+        rows = q(f"SELECT monitor_id, table_name, metric, column_name, severity, summary, "
+                 f"status, assigned_to, detected_at, last_fail_at, last_pass_at, resolved_at, "
+                 f"reopened_count, updated_at, updated_by FROM {issues_table()}")
+    except Exception:  # table not created yet
+        return {}
+    out = {}
+    for r in rows:
+        if r and r[0]:
+            out[r[0]] = {"monitor_id": r[0], "table_name": r[1], "metric": r[2],
+                         "column_name": r[3], "severity": r[4], "summary": r[5], "status": r[6],
+                         "assigned_to": r[7], "detected_at": r[8], "last_fail_at": r[9],
+                         "last_pass_at": r[10], "resolved_at": r[11],
+                         "reopened_count": int(r[12] or 0), "updated_at": r[13], "updated_by": r[14]}
+    return out
+
+
+def _issue_history(mid, frm, to, actor, note="", run_id=""):
+    q(f"INSERT INTO {issue_history_table()} (monitor_id, changed_at, from_status, to_status, actor, note, run_id) "
+      f"VALUES ('{esc(mid)}', '{now_str()}', '{esc(frm or '')}', '{esc(to)}', '{esc(actor)}', "
+      f"'{esc(note[:300])}', '{esc(run_id or '')}')")
+
+
+_ISSUE_SYNC_STATE = {"ts": None}
+
+
+def sync_issues(force=False):
+    """Reconcile quality_issues with the latest results on both result paths:
+    new fails open issues; a passing check resolves a Pending Revalidation
+    issue (revalidation); resolved issues reopen on recurrence; execution
+    errors never create or change issues. Throttled on the last-run marker."""
+    hi = _header_info()
+    if not force and _ISSUE_SYNC_STATE["ts"] == hi.get("last"):
+        return
+    ensure_issue_support()
+    results = _latest_issue_results()
+    issues = fetch_issues()
+    mons = {m["monitor_id"]: m for m in fetch_monitors(status="deployed")}
+    now = now_str()
+    for mid, r in results.items():
+        m = mons.get(mid)
+        if m is None or r.get("status") == "execution_error":
+            continue  # errors never create issues (PRD §13)
+        st = r["status"]
+        at = esc(str(r.get("executed_at") or ""))
+        rid = str(r.get("run_id") or "")
+        existing = issues.get(mid)
+        if st in ("fail", "warning"):
+            sev, summ = _issue_severity(m, st), esc(issue_summary(m, r)[:480])
+            if existing is None:
+                q(f"INSERT INTO {issues_table()} (monitor_id, table_name, metric, column_name, "
+                  f"severity, summary, status, assigned_to, detected_at, last_fail_at, last_pass_at, "
+                  f"resolved_at, reopened_count, updated_at, updated_by) VALUES "
+                  f"('{esc(mid)}', '{esc(m['table_name'])}', '{esc(m['metric'])}', "
+                  f"'{esc(m.get('column_name') or '')}', '{esc(sev)}', '{summ}', 'Open', '', "
+                  f"'{at}', '{at}', NULL, NULL, 0, '{now}', 'system')")
+                _issue_history(mid, "", "Open", "system", "check failed", rid)
+            elif existing["status"] in ("Resolved", "Pending Revalidation"):
+                q(f"UPDATE {issues_table()} SET status = 'Open', severity = '{esc(sev)}', "
+                  f"summary = '{summ}', last_fail_at = '{at}', resolved_at = NULL, "
+                  f"reopened_count = {existing['reopened_count'] + 1}, updated_at = '{now}', "
+                  f"updated_by = 'system' WHERE monitor_id = '{esc(mid)}'")
+                _issue_history(mid, existing["status"], "Open", "system", "reopened: check failed again", rid)
+            else:
+                q(f"UPDATE {issues_table()} SET severity = '{esc(sev)}', summary = '{summ}', "
+                  f"last_fail_at = '{at}', updated_at = '{now}', updated_by = 'system' "
+                  f"WHERE monitor_id = '{esc(mid)}'")
+        elif st == "pass" and existing is not None:
+            q(f"UPDATE {issues_table()} SET last_pass_at = '{at}', updated_at = '{now}', "
+              f"updated_by = 'system' WHERE monitor_id = '{esc(mid)}'")
+            if existing["status"] == "Pending Revalidation":
+                q(f"UPDATE {issues_table()} SET status = 'Resolved', resolved_at = '{at}', "
+                  f"updated_at = '{now}', updated_by = 'system' WHERE monitor_id = '{esc(mid)}'")
+                _issue_history(mid, "Pending Revalidation", "Resolved", "system",
+                               "revalidated: check passed", rid)
+    _ISSUE_SYNC_STATE["ts"] = hi.get("last")
+
+
+def _latest_result_status(mid):
+    """Latest status for one monitor across BOTH result tables (revalidation gate)."""
+    rt = f"{cur_catalog()}.dqcc_results"
+    best, best_at = None, ""
+    for table in ("monitor_results", "scheduled_monitor_results"):
+        try:
+            rows = q(f"SELECT status, executed_at FROM {rt}.{table} WHERE monitor_id = '{esc(mid)}' "
+                     f"ORDER BY executed_at DESC LIMIT 1")
+        except Exception:
+            continue
+        if rows and str(rows[0][1] or "") > best_at:
+            best, best_at = rows[0][0], str(rows[0][1] or "")
+    return best
+
+
 def latest_results():
     """monitor_id -> latest result row (by executed_at)."""
     cols = ", ".join(f"r.{c}" for c in RESULT_COLS)
@@ -808,6 +961,10 @@ def run_checks(tables=None):
     if rows:
         values = ", ".join("(" + ", ".join(sqlval(v) for v in r) + ")" for r in rows)
         q(f"INSERT INTO {RESULTS_TABLE} ({', '.join(RESULT_COLS)}) VALUES {values}")
+    try:  # issues follow immediately on the ad-hoc result path
+        sync_issues(force=True)
+    except Exception:
+        pass  # a failed issue sync must never fail the run itself
     return run_id, len(rows)
 
 
@@ -1503,33 +1660,39 @@ def dashboard():
     for t in tables:
         per_table[t] = compute_scores([m for m in deployed if m["table_name"] == t], results)
 
-    states = fetch_alert_states()
+    # Persistent issue lifecycle (PRD §13/§14): "Issues Requiring Attention" is
+    # sourced from quality_issues — statuses, assignees and reopens persist
+    # across runs. Execution errors never appear here.
+    sync_issues()
+    mon_by_id = {m["monitor_id"]: m for m in all_monitors}
     alerts = []
-    for m in deployed:
-        r = results.get(m["monitor_id"])
-        if not r or r["status"] not in ("fail", "warning"):
+    for i in sorted(fetch_issues().values(), key=lambda x: str(x["detected_at"] or ""), reverse=True):
+        if i["status"] not in OPEN_ISSUE_STATUSES:
             continue
-        if r["status"] == "warning":
-            sev = "INFO"
-        elif m["severity"] == "critical":
-            sev = "CRITICAL"
-        else:
-            sev = "WARNING"
-        st = states.get(m["monitor_id"]) or {}
+        if allowed_domain() is not None and i["table_name"] not in allowed_domain():
+            continue
+        m = mon_by_id.get(i["monitor_id"])
+        if not m or m["status"] != "deployed":
+            continue
+        r = results.get(i["monitor_id"]) or {}
         w = m.get("weight") or 5
-        alerts.append({"monitor_id": m["monitor_id"], "table": m["table_name"],
-                      "metric": m["metric"], "column": m.get("column_name") or "",
-                      "severity": sev, "observed": r["observed_value"],
-                      "threshold": m["threshold"],
-                      "observed_disp": fmt_observed(m["metric"], r["observed_value"]),
-                      "threshold_disp": fmt_observed(m["metric"], m["threshold"]),
-                      "summary": issue_summary(m, r),
-                      "priority": ("High" if w >= 15 else "Medium" if w >= 8 else "Low"),
-                      "weight": w,
-                      "state": st.get("state") or "Open",
-                      "state_at": st.get("updated_at")})
+        alerts.append({"monitor_id": i["monitor_id"], "table": i["table_name"],
+                       "metric": m["metric"], "column": i["column_name"] or "",
+                       "severity": i["severity"],
+                       "observed": r.get("observed_value"),
+                       "threshold": m["threshold"],
+                       "observed_disp": fmt_observed(m["metric"], r.get("observed_value")),
+                       "threshold_disp": fmt_observed(m["metric"], m["threshold"]),
+                       "summary": i["summary"],
+                       "priority": ("High" if w >= 15 else "Medium" if w >= 8 else "Low"),
+                       "weight": w,
+                       "state": i["status"],
+                       "assigned_to": i["assigned_to"] or "",
+                       "detected_at": i["detected_at"],
+                       "detected_ago": ago_str(i["detected_at"]) if i["detected_at"] else None,
+                       "state_at": i["updated_at"]})
     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
-    state_order = {"Open": 0, "Acknowledged": 1, "Investigating": 1, "Resolved": 2}
+    state_order = {"Open": 0, "Assigned": 1, "In Progress": 1, "Pending Revalidation": 2}
     alerts.sort(key=lambda a: (order[a["severity"]], state_order.get(a["state"], 0)))
 
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
@@ -1614,7 +1777,7 @@ def dashboard():
                            week_avg=week_avg, trend=runs[-10:], fresh=fresh,
                            fresh_ok=fresh_ok, sla_days=FRESHNESS_SLA_DAYS,
                            latest_run_at=max((r["executed_at"] for r in results.values()), default=None),
-                           last_ago=last_ago, chart=chart, alert_states=ALERT_STATES,
+                           last_ago=last_ago, chart=chart, alert_states=ISSUE_STATUSES,
                            donut=donut, sel=sel, tree=tree)
 
 
@@ -1681,6 +1844,92 @@ def set_alert_state(monitor_id):
     q(f"INSERT INTO {alert_states_table()} (monitor_id, state, updated_by, updated_at) "
       f"VALUES ('{esc(monitor_id)}', '{esc(state)}', '{esc(session.get('user') or '')}', '{now}')")
     return redirect(f"/?state={quote(f'{monitor_id}: {state}')}")
+
+
+@app.route("/issues")
+def issues_page():
+    """Active Issues (PRD §14): persistent lifecycle view with filters.
+    Domain visibility follows the same grant/selection rules as everywhere."""
+    sync_issues()
+    dom = allowed_domain()
+    dom_map = table_domain_map()
+    f_table = (request.args.get("table") or "").strip()
+    f_sev = (request.args.get("severity") or "").strip()
+    f_status = (request.args.get("status") or "").strip()
+    f_assignee = (request.args.get("assignee") or "").strip()
+    mons = {m["monitor_id"]: m for m in fetch_monitors()}
+    rows = []
+    tables_seen, assignees_seen = set(), set()
+    for i in sorted(fetch_issues().values(), key=lambda x: str(x["detected_at"] or ""), reverse=True):
+        tables_seen.add(i["table_name"])
+        if i["assigned_to"]:
+            assignees_seen.add(i["assigned_to"])
+        if dom is not None and i["table_name"] not in dom and dom_map.get(i["table_name"]) not in dom:
+            continue
+        if f_status != "__all__" and (f_status or "active") != "active" and i["status"] != f_status:
+            continue
+        if f_status != "__all__" and not f_status and i["status"] == "Resolved":
+            continue  # default view: active (non-resolved) issues only
+        if f_table and i["table_name"] != f_table:
+            continue
+        if f_sev and i["severity"] != f_sev:
+            continue
+        if f_assignee and (i["assigned_to"] or "").lower() != f_assignee.lower():
+            continue
+        m = mons.get(i["monitor_id"])
+        if m is None:
+            continue
+        w = m.get("weight") or 5
+        rows.append({"monitor_id": i["monitor_id"], "table": i["table_name"],
+                    "metric": m["metric"], "metric_label": metric_label(m["metric"]),
+                    "column": i["column_name"] or "", "severity": i["severity"],
+                    "summary": i["summary"], "status": i["status"],
+                    "assigned_to": i["assigned_to"] or "",
+                    "detected_ago": ago_str(i["detected_at"]) if i["detected_at"] else "—",
+                    "detected_at": i["detected_at"], "last_fail_at": i["last_fail_at"],
+                    "reopened_count": i["reopened_count"],
+                    "priority": ("High" if w >= 15 else "Medium" if w >= 8 else "Low"),
+                    "passing_now": _latest_result_status(i["monitor_id"]) == "pass"})
+    sev_order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
+    st_order = {s: n for n, s in enumerate(ISSUE_STATUSES)}
+    rows.sort(key=lambda x: (sev_order.get(x["severity"], 9), st_order.get(x["status"], 9)))
+    return render_template("issues.html", rows=rows, issue_statuses=ISSUE_STATUSES,
+                           tables_seen=sorted(tables_seen), assignees_seen=sorted(assignees_seen),
+                           f_table=f_table, f_sev=f_sev, f_status=f_status, f_assignee=f_assignee,
+                           msg=request.args.get("msg"), error=request.args.get("error"))
+
+
+@app.route("/issues/<monitor_id>/state", methods=["POST"])
+def set_issue_state(monitor_id):
+    """Manual issue lifecycle (PRD §13): Data Ops+ (steward scoping applies).
+    Resolved is revalidation-gated — only allowed when the check currently
+    passes. Every transition is recorded in issue_history."""
+    require_rank(3)
+    m = next((x for x in fetch_monitors() if x["monitor_id"] == monitor_id), None)
+    if not m:
+        abort(404)
+    require_table_visible(m["table_name"])  # steward domain scoping still applies
+    ensure_issue_support()
+    issue = fetch_issues().get(monitor_id)
+    if not issue:
+        return redirect(f"/issues?error={quote('no issue exists for this monitor yet — it has not failed')}")
+    status = (request.form.get("status") or "").strip()
+    assigned_to = (request.form.get("assigned_to") or "").strip()
+    note = (request.form.get("note") or "").strip()
+    if status not in ISSUE_STATUSES:
+        return redirect(f"/issues?error={quote('invalid status')}")
+    if status == "Resolved" and _latest_result_status(monitor_id) != "pass":
+        return redirect(f"/issues?error={quote('cannot resolve: the check has not passed since the failure (revalidation required)')}")
+    now = now_str()
+    upd = (f"status = '{esc(status)}', updated_at = '{now}', "
+           f"updated_by = '{esc(session.get('user') or '')}'")
+    upd += f", resolved_at = '{now}'" if status == "Resolved" else ", resolved_at = NULL"
+    if assigned_to:
+        upd += f", assigned_to = '{esc(assigned_to)}'"
+    q(f"UPDATE {issues_table()} SET {upd} WHERE monitor_id = '{esc(monitor_id)}'")
+    _issue_history(monitor_id, issue["status"], status, session.get("user") or "",
+                   note or "manual update")
+    return redirect(f"/issues?msg={quote(f'{monitor_id}: {status}')}")
 
 
 @app.route("/api/catalogs")

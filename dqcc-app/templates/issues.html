@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block content %}
+{% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
+{% if error %}<div class="banner error">{{ error }}</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Active Issues</h2>
+    <span class="note">Persistent issue lifecycle: Open → Assigned → In Progress → Pending Revalidation → Resolved.
+      Resolution is revalidation-gated — the check must pass again first; resolved issues reopen automatically
+      when the check fails again; execution errors never create issues.</span>
+  </div>
+  <form method="get" action="/issues" class="alert-filters">
+    <label for="flt-t">Table</label>
+    <select id="flt-t" name="table">
+      <option value="">All tables</option>
+      {% for t in tables_seen %}<option value="{{ t }}" {% if t == f_table %}selected{% endif %}>{{ t }}</option>{% endfor %}
+    </select>
+    <label for="flt-s">Severity</label>
+    <select id="flt-s" name="severity">
+      <option value="">All severities</option>
+      {% for s in ['CRITICAL', 'WARNING', 'INFO'] %}
+      <option value="{{ s }}" {% if s == f_sev %}selected{% endif %}>{{ 'Critical' if s == 'CRITICAL' else ('Warning' if s == 'WARNING' else 'Info') }}</option>
+      {% endfor %}
+    </select>
+    <label for="flt-st">Status</label>
+    <select id="flt-st" name="status">
+      <option value="">Active (non-resolved)</option>
+      {% for s in issue_statuses %}<option value="{{ s }}" {% if s == f_status %}selected{% endif %}>{{ s }}</option>{% endfor %}
+      <option value="__all__" {% if f_status == '__all__' %}selected{% endif %}>All statuses</option>
+    </select>
+    <label for="flt-a">Assignee</label>
+    <select id="flt-a" name="assignee">
+      <option value="">Anyone</option>
+      {% for a in assignees_seen %}<option value="{{ a }}" {% if a == f_assignee %}selected{% endif %}>{{ a }}</option>{% endfor %}
+    </select>
+    <button class="btn" type="submit">Apply</button>
+    <a class="btn" href="/issues">Clear</a>
+  </form>
+  {% if rows %}
+  <div class="table-scroll">
+  <table class="grid">
+    <thead><tr><th>Severity</th><th>Summary</th><th>Table · Column · Rule</th><th>Detected</th><th>Status</th><th>Assigned To</th><th class="action-col">Actions</th></tr></thead>
+    <tbody>
+    {% for r in rows %}
+      <tr>
+        <td data-label="Severity"><span class="badge {{ r.severity }}">{{ 'Critical' if r.severity == 'CRITICAL' else ('Warning' if r.severity == 'WARNING' else 'Info') }}</span>
+          <div class="note">{{ r.priority }} priority{% if r.reopened_count %} · reopened {{ r.reopened_count }}×{% endif %}</div></td>
+        <td data-label="Summary" class="finding-cell">{{ r.summary }}</td>
+        <td data-label="Table"><a href="/table/{{ r.table }}">{{ r.table }}</a>{% if r.column %} · {{ r.column }}{% endif %}
+          <div class="note">{{ r.metric_label }}</div></td>
+        <td data-label="Detected">{{ r.detected_ago }}<div class="note">{{ r.detected_at }}</div></td>
+        <td data-label="Status"><span class="badge astate {{ 'pending' if r.status == 'Open' else ('pass' if r.status == 'Resolved' else 'warn') }}">{{ r.status }}</span>
+          {% if r.status == 'Pending Revalidation' and r.passing_now %}<div class="note">check passing — will resolve on next sync</div>
+          {% elif r.status == 'Resolved' %}<div class="note">revalidation recorded</div>
+          {% endif %}</td>
+        <td data-label="Assigned To">{{ r.assigned_to or '—' }}</td>
+        <td data-label="Actions" class="action-col">
+          <a class="btn" href="/table/{{ r.table }}/diagnose/{{ r.monitor_id }}">Diagnose</a>
+          {% if can_run %}
+          <form method="post" action="/issues/{{ r.monitor_id }}/state" class="issue-form">
+            <select name="status" title="Set issue status (Data Ops+) — Resolved requires the check to pass first">
+              {% for s in issue_statuses %}<option value="{{ s }}" {% if s == r.status %}selected{% endif %}>{{ s }}</option>{% endfor %}
+            </select>
+            <input type="text" name="assigned_to" placeholder="Assign to…" value="{{ r.assigned_to }}" maxlength="120">
+            <input type="text" name="note" placeholder="Note (optional)" maxlength="200">
+            <button class="btn" type="submit">Apply</button>
+          </form>
+          {% else %}
+          <div class="note">lifecycle is managed by Data Ops+</div>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p class="empty">No issues match the current filters.</p>{% endif %}
+  <p class="note">Issues persist in dqcc_config.quality_issues; every transition (system reopens, revalidations and human updates) is audited in dqcc_config.issue_history.</p>
+</section>
+{% endblock %}
+
+{% block head %}
+<style>
+  .issue-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  .issue-form input[type=text] { width: 130px; }
+</style>
+{% endblock %}

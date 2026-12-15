@@ -72,6 +72,7 @@
   <div class="panel-head">
     <h2>Issues Requiring Attention</h2>
     <span class="note" id="alert-count"></span>
+    <a class="btn" href="/issues">View all issues →</a>
   </div>
   {% if alerts %}
   <div class="alert-filters">
@@ -106,8 +107,8 @@
         <td data-label="Table"><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
         <td data-label="Issue Status">
           {% if can_run %}
-          <form method="post" action="/alert-state/{{ a.monitor_id }}">
-            <select name="state" onchange="this.form.submit()" title="Set issue status (Data Ops+)" aria-label="Issue status">
+          <form method="post" action="/issues/{{ a.monitor_id }}/state">
+            <select name="status" onchange="this.form.submit()" title="Set issue status (Data Ops+) — Resolved requires the check to pass first" aria-label="Issue status">
               {% for s in alert_states %}<option value="{{ s }}" {% if s == a.state %}selected{% endif %}>{{ s }}</option>{% endfor %}
             </select>
           </form>
@@ -127,6 +128,8 @@
             <div><span class="dg-label">Observed value (latest run)</span> {{ a.observed_disp }}</div>
             <div><span class="dg-label">Metric identifier</span> {{ a.metric }} — {{ metric_label(a.metric) }}</div>
             <div><span class="dg-label">Monitor ID</span> {{ a.monitor_id }}</div>
+            <div><span class="dg-label">Detected</span> {{ a.detected_at or '—' }}{% if a.detected_ago %} ({{ a.detected_ago }}){% endif %}</div>
+            <div><span class="dg-label">Assigned To</span> {{ a.assigned_to or '—' }}</div>
           </div>
         </td>
       </tr>
@@ -135,7 +138,7 @@
   </table>
   </div>
   {% else %}<p class="empty">No issues requiring attention — all checks passed in the latest run.</p>{% endif %}
-  <p class="note">Issues come from checks that failed or are close to their limit. Issue status (Open / Acknowledged / Investigating / Resolved) is set by Data Ops+ and persists in dqcc_config.alert_states. Notifications remain a documented deferral.</p>
+  <p class="note">Issues persist in dqcc_config.quality_issues with a full lifecycle (Open → Assigned → In Progress → Pending Revalidation → Resolved); resolution is revalidation-gated and failures reopen resolved issues automatically. Notifications remain a documented deferral.</p>
 </section>
 
 <section class="panel">
