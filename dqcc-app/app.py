@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from flask import Flask, redirect, render_template, request, session, abort
+from flask import Flask, redirect, render_template, request, session, abort, jsonify
 
 from databricks.sdk import WorkspaceClient
 
@@ -318,6 +318,152 @@ def fetch_monitors(status=None, table=None, include_removed=False):
 
 def fetch_settings():
     return {r[0]: r[1] for r in q(f"SELECT table_name, schedule FROM {cur_catalog()}.dqcc_config.table_settings")}
+
+
+# ---------------- workspace discovery & table registration (PRD §6–§7) -----
+# Lazy, on-demand metadata discovery (SHOW / information_schema — no table
+# scans) plus EXPLICIT registration of selected tables into table_settings.
+# Discovery is limited to author roles and bounded by the app principal's own
+# Unity Catalog privileges; a bounded read probe verifies SELECT access before
+# a table can be registered. No privileges are ever granted automatically.
+
+_DISCOVERY_CATALOGS_CACHE = {"at": 0.0, "cats": None}
+
+
+def discover_catalogs():
+    """Catalogs the app principal can see (cached 5 min; system excluded)."""
+    now = time.time()
+    if _DISCOVERY_CATALOGS_CACHE["cats"] is not None and now - _DISCOVERY_CATALOGS_CACHE["at"] < 300:
+        return _DISCOVERY_CATALOGS_CACHE["cats"]
+    cats = []
+    try:
+        for row in q("SHOW CATALOGS"):
+            name = str(row[0])
+            if name == "system" or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                continue
+            cats.append(name)
+    except Exception:
+        cats = []
+    cats = sorted(cats)
+    _DISCOVERY_CATALOGS_CACHE.update({"at": now, "cats": cats})
+    return cats
+
+
+def discover_schemas(catalog):
+    ident(catalog)
+    try:
+        return sorted(str(r[0]) for r in q(f"SHOW SCHEMAS IN `{catalog}`") if r and r[0])
+    except Exception:
+        return []
+
+
+def discover_tables(catalog, schema):
+    ident(catalog)
+    ident(schema)
+    try:
+        # SHOW TABLES rows are (database, tableName, isTemporary)
+        rows = q(f"SHOW TABLES IN `{catalog}`.`{schema}`")
+        return sorted(str(r[1]) for r in rows
+                      if r and len(r) > 2 and str(r[1]) and str(r[2]) != "true")
+    except Exception:
+        return []
+
+
+def discover_columns(catalog, schema, table):
+    ident(catalog)
+    ident(schema)
+    ident(table)
+    try:
+        rows = q(f"SELECT column_name, LOWER(data_type) FROM `{catalog}`.information_schema.columns "
+                 f"WHERE table_schema = '{schema}' AND table_name = '{table}' "
+                 f"ORDER BY ordinal_position")
+        return [{"name": str(r[0]), "type": str(r[1] or "")} for r in rows if r and r[0]]
+    except Exception:
+        return []
+
+
+def table_readable(catalog, schema, table):
+    """Bounded read probe (SELECT ... LIMIT 1): the app principal must be able
+    to read a table before it can be registered. No grant is ever issued."""
+    ident(catalog)
+    ident(schema)
+    ident(table)
+    try:
+        q(f"SELECT 1 FROM `{catalog}`.`{schema}`.`{table}` LIMIT 1")
+        return True, ""
+    except Exception as exc:
+        return False, str(exc)[:200]
+
+
+LOAD_TYPES = ("incremental", "full", "static")
+
+_SETTINGS_EXT = (("catalog_name", "STRING"), ("schema_name", "STRING"),
+                 ("domain", "STRING"), ("purpose", "STRING"), ("owner", "STRING"),
+                 ("load_type", "STRING"), ("grain", "STRING"), ("enabled", "BOOLEAN"),
+                 ("registered_by", "STRING"), ("registered_at", "STRING"))
+
+_SETTINGS_EXT_ENSURED = set()
+
+
+def ensure_table_settings_extended():
+    """Extend table_settings for workspace registration (idempotent ADD COLUMN
+    — never drops or rewrites rows) and migrate the original POC tables to
+    fully qualified identities with explicit business domains."""
+    cat = cur_catalog()
+    if cat in _SETTINGS_EXT_ENSURED:
+        return
+    for col, typ in _SETTINGS_EXT:
+        have = q(f"SELECT 1 FROM `{cat}`.information_schema.columns "
+                 f"WHERE table_schema = 'dqcc_config' AND table_name = 'table_settings' "
+                 f"AND column_name = '{col}' LIMIT 1")
+        if not have:
+            q(f"ALTER TABLE {cat}.dqcc_config.table_settings ADD COLUMN {col} {typ}")
+    for t in ("customers", "products", "sales"):  # idempotent; user edits preserved
+        if q(f"SELECT 1 FROM {cat}.dqcc_config.table_settings WHERE table_name = '{t}' LIMIT 1"):
+            q(f"UPDATE {cat}.dqcc_config.table_settings SET "
+              f"catalog_name = COALESCE(catalog_name, '{cat}'), "
+              f"schema_name = COALESCE(schema_name, '{SCHEMA}'), "
+              f"domain = COALESCE(domain, table_name), "
+              f"enabled = COALESCE(enabled, true) WHERE table_name = '{t}'")
+    _SETTINGS_EXT_ENSURED.add(cat)
+
+
+SETTINGS_VIEW_COLS = ("table_name", "schedule", "catalog_name", "schema_name", "domain",
+                      "purpose", "owner", "load_type", "grain", "enabled",
+                      "registered_by", "registered_at", "updated_at")
+
+
+def fetch_registered_tables(include_disabled=True):
+    """Registered tables with their business context. Registration (not monitor
+    presence) is the source of truth for the monitored-objects hierarchy."""
+    ensure_table_settings_extended()
+    conds = "" if include_disabled else " WHERE COALESCE(enabled, true)"
+    out = []
+    for row in q(f"SELECT {', '.join(SETTINGS_VIEW_COLS)} FROM "
+                 f"{cur_catalog()}.dqcc_config.table_settings{conds}"):
+        d = dict(zip(SETTINGS_VIEW_COLS, row))
+        d["fqtn"] = f"{d.get('catalog_name') or cur_catalog()}.{d.get('schema_name') or SCHEMA}.{d['table_name']}"
+        out.append(d)
+    return out
+
+
+def table_domain_map():
+    """table_name -> registered business domain (legacy rows: domain == table name)."""
+    try:
+        return {r["table_name"]: r["domain"] for r in fetch_registered_tables(True) if r.get("domain")}
+    except Exception:
+        return {}
+
+
+def registered_location(table):
+    """(catalog, schema) a registered table lives in, or the DQCC default."""
+    try:
+        for r in fetch_registered_tables(True):
+            if r["table_name"] == table and r.get("catalog_name") and r.get("schema_name"):
+                return r["catalog_name"], r["schema_name"]
+    except Exception:
+        pass
+    return cur_catalog(), SCHEMA
 
 
 # Alert triage states (wireframe: Open/Acknowledged/Investigating/Resolved).
@@ -745,11 +891,19 @@ def inactive_emails():
 
 
 def all_domains():
-    """Selectable domains = the monitored tables (customers, products, sales)."""
+    """Selectable business domains: registered table domains plus the legacy
+    per-table domains derived from monitors (the original POC domains are the
+    table names themselves — grants in app_users keep working unchanged)."""
+    doms = set()
     try:
-        return sorted({m["table_name"] for m in fetch_monitors(include_removed=True)})
+        doms |= {r["domain"] for r in fetch_registered_tables(True) if r.get("domain")}
     except Exception:
-        return []
+        pass
+    try:
+        doms |= {m["table_name"] for m in fetch_monitors(include_removed=True)}
+    except Exception:
+        pass
+    return sorted(doms)
 
 
 def _clean_domains(raw):
@@ -987,13 +1141,22 @@ def allowed_domain():
 
 
 def visible_tables(tables):
+    """Domain visibility: a table is visible when its NAME is in the granted
+    domain set (legacy model) OR its REGISTERED business domain is."""
     dom = allowed_domain()
-    return sorted(t for t in tables if dom is None or t in dom)
+    if dom is None:
+        return sorted(tables)
+    tdoms = table_domain_map()
+    return sorted(t for t in tables if t in dom
+                  or (tdoms.get(t) and tdoms[t] in dom))
 
 
 def require_table_visible(table):
     dom = allowed_domain()
-    if dom is not None and table not in dom:
+    if dom is None:
+        return
+    tdom = table_domain_map().get(table)
+    if table not in dom and (tdom is None or tdom not in dom):
         abort(403)
 
 
@@ -1217,9 +1380,20 @@ def dashboard():
     deployed = [m for m in all_monitors if m["status"] == "deployed"]
     results = latest_results()
     overall = compute_scores(deployed, results)
-    tables = visible_tables({m["table_name"] for m in all_monitors})
-    per_table = {t: compute_scores([m for m in deployed if m["table_name"] == t], results)
-                 for t in tables}
+
+    # Registered tables are the hierarchy source of truth (PRD §8): a table
+    # with no monitors yet shows as Not yet scored — never 0%.
+    reg = fetch_registered_tables()
+    dom = allowed_domain()
+    reg_visible = [r for r in reg
+                   if dom is None or r["table_name"] in dom
+                   or (r.get("domain") and r["domain"] in dom)]
+    reg_by_name = {r["table_name"]: r for r in reg_visible}
+    tables = sorted(set(reg_by_name) |
+                    set(visible_tables({m["table_name"] for m in all_monitors})))
+    per_table = {}
+    for t in tables:
+        per_table[t] = compute_scores([m for m in deployed if m["table_name"] == t], results)
 
     states = fetch_alert_states()
     alerts = []
@@ -1279,6 +1453,44 @@ def dashboard():
                 last_run[t] = r["executed_at"]
     last_ago = {t: ago_str(ts) for t, ts in last_run.items()}
 
+    # Monitored-objects hierarchy (PRD §8): catalog → schema → registered
+    # tables, with per-level AGGREGATED weighted scores (earned/eligible —
+    # never an average of table scores). Legacy monitor tables without
+    # registration stay visible under the DQCC catalog/schema.
+
+    def _agg(names):
+        tot = sum(int(per_table[t].get("total_weight") or 0) for t in names if t in per_table)
+        ear = sum(float(per_table[t].get("earned_weight") or 0) for t in names if t in per_table)
+        fails = sum(int(per_table[t]["counts"].get("fail", 0)) for t in names if t in per_table)
+        fresh_vals = [fresh[t] for t in names if t in fresh]
+        sla = None
+        if fresh_vals:
+            ok = sum(1 for v in fresh_vals if v <= FRESHNESS_SLA_DAYS)
+            sla = round(ok / len(fresh_vals) * 100, 1)
+        return {"tables": len(names), "score": round(ear / tot * 100, 1) if tot else None,
+                "fails": fails, "sla_pct": sla}
+
+    reg_rows = list(reg_visible)
+    for t in tables:
+        if t not in reg_by_name:
+            reg_rows.append({"table_name": t, "catalog_name": cur_catalog(),
+                             "schema_name": SCHEMA, "domain": "", "owner": "",
+                             "load_type": "", "purpose": "", "grain": "",
+                             "fqtn": f"{cur_catalog()}.{SCHEMA}.{t}"})
+    by_cat = {}
+    for r in reg_rows:
+        cat = r.get("catalog_name") or cur_catalog()
+        sch = r.get("schema_name") or SCHEMA
+        by_cat.setdefault(cat, {}).setdefault(sch, []).append(r)
+    tree = []
+    for cat, schemas in sorted(by_cat.items()):
+        sch_list = []
+        for sch, rows in sorted(schemas.items()):
+            names = [r["table_name"] for r in rows]
+            sch_list.append({"name": sch, "rows": rows, "stats": _agg(names)})
+        all_names = [r["table_name"] for s in sch_list for r in s["rows"]]
+        tree.append({"name": cat, "schemas": sch_list, "stats": _agg(all_names)})
+
     # 14-day trend chart: daily average of the overall score (wireframe: "last 14 days")
     by_day = {}
     for r in runs:
@@ -1294,7 +1506,7 @@ def dashboard():
                            last_ago=last_ago, chart=chart, alert_states=ALERT_STATES,
                            domain_items=domain_items, all_on=all_on,
                            all_href="/?domains=__all__", assigned_label=assigned_label,
-                           sel=sel)
+                           sel=sel, tree=tree)
 
 
 @app.route("/run-all", methods=["POST"])
@@ -1323,6 +1535,98 @@ def set_alert_state(monitor_id):
     return redirect(f"/?state={quote(f'{monitor_id}: {state}')}")
 
 
+@app.route("/api/catalogs")
+def api_catalogs():
+    require_author()  # discovery is an authoring capability (PRD §6/§25)
+    return jsonify({"catalogs": discover_catalogs()})
+
+
+@app.route("/api/schemas")
+def api_schemas():
+    require_author()
+    try:
+        return jsonify({"schemas": discover_schemas(request.args.get("catalog", ""))})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/tables")
+def api_tables():
+    require_author()
+    catalog, schema = request.args.get("catalog", ""), request.args.get("schema", "")
+    try:
+        names = discover_tables(catalog, schema)
+        reg = {(r.get("catalog_name"), r.get("schema_name"), r["table_name"])
+               for r in fetch_registered_tables(True)}
+        return jsonify({"tables": names,
+                        "registered": [n for n in names if (catalog, schema, n) in reg]})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/api/columns")
+def api_columns():
+    require_author()
+    try:
+        return jsonify({"columns": discover_columns(
+            request.args.get("catalog", ""), request.args.get("schema", ""),
+            request.args.get("table", ""))})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+
+@app.route("/tables/register", methods=["POST"])
+def register_tables():
+    """Explicit registration of discovered tables (PRD §7): author roles only;
+    duplicate fully-qualified identities rejected; SP read access verified;
+    domain scoping enforced for grant-limited authors. Registration only writes
+    table_settings — it never creates monitors or triggers execution."""
+    require_author()
+    try:
+        catalog = ident(request.form.get("catalog", "").strip())
+        schema = ident(request.form.get("schema", "").strip())
+        names = [ident(t.strip()) for t in request.form.getlist("tables") if t.strip()]
+        if not names:
+            raise ValueError("select at least one table to register")
+        domain = ident(request.form.get("domain", "").strip())
+        purpose = request.form.get("purpose", "").strip()[:500]
+        owner = request.form.get("owner", "").strip()[:200]
+        load_type = request.form.get("load_type", "").strip()
+        if load_type not in LOAD_TYPES:
+            raise ValueError("load type must be incremental, full or static")
+        grain = request.form.get("grain", "").strip()[:500]
+        granted = allowed_domain()
+        if granted is not None and domain not in granted:
+            raise ValueError(f"domain '{domain}' is outside your authorized domains")
+        ensure_table_settings_extended()
+        reg = {(r.get("catalog_name"), r.get("schema_name"), r["table_name"])
+               for r in fetch_registered_tables(True)}
+        dupes = [n for n in names if (catalog, schema, n) in reg]
+        if dupes:
+            raise ValueError("already registered: " + ", ".join(sorted(dupes)))
+        unreadable, first_err = [], ""
+        for n in names:
+            ok, err = table_readable(catalog, schema, n)
+            if not ok:
+                unreadable.append(n)
+                first_err = first_err or err
+        if unreadable:
+            raise ValueError("the app cannot read " + ", ".join(sorted(unreadable)) +
+                             " — ask a Platform Admin to GRANT SELECT on them to the app principal" +
+                             (f" ({first_err})" if first_err else ""))
+        now = now_str()
+        actor = session.get("user") or "unknown"
+        for n in names:
+            q(f"INSERT INTO {SETTINGS_TABLE} (table_name, catalog_name, schema_name, domain, "
+              f"purpose, owner, load_type, grain, enabled, registered_by, registered_at, updated_at) "
+              f"VALUES ('{esc(n)}', '{esc(catalog)}', '{esc(schema)}', '{esc(domain)}', "
+              f"'{esc(purpose)}', '{esc(owner)}', '{esc(load_type)}', '{esc(grain)}', "
+              f"true, '{esc(actor)}', '{now}', '{now}')")
+        return redirect(f"/?registered={quote(f'{len(names)} table(s) from {catalog}.{schema}')}")
+    except Exception as exc:
+        return redirect(f"/?error={quote(str(exc)[:300])}")
+
+
 @app.route("/table/<table>")
 def table_page(table):
     ident(table)
@@ -1338,8 +1642,9 @@ def table_page(table):
                 {k: m.get(k) for k in ("monitor_id", "table_name", "metric", "column_name",
                                       "threshold", "weight", "severity", "params")}, indent=2)
     results = latest_results()
-    col_rows = q(f"SELECT column_name, LOWER(data_type) FROM `{cur_catalog()}`.information_schema.columns "
-                 f"WHERE table_schema = '{SCHEMA}' AND table_name = '{esc(table)}' "
+    rc, rs = registered_location(table)
+    col_rows = q(f"SELECT column_name, LOWER(data_type) FROM `{rc}`.information_schema.columns "
+                 f"WHERE table_schema = '{rs}' AND table_name = '{esc(table)}' "
                  f"ORDER BY ordinal_position")
     columns = [r[0] for r in col_rows if r and r[0]]
     # column -> data type (information_schema) for type-aware form suggestions
