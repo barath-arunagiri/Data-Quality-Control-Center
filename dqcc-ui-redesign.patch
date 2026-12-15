@@ -1,0 +1,505 @@
+From d46f9c556397a89bab5e04af26282a429ee23482 Mon Sep 17 00:00:00 2001
+From: srikrithigaathiru <srikrithigaathiru@gmail.com>
+Date: Tue, 15 Dec 2026 07:13:14 +0000
+Subject: [PATCH] DQCC UI/UX redesign: business-friendly dashboard, table
+ inspector and diagnosis pages
+
+- Dashboard: 6 business KPIs with health pills (Healthy checks / Issues needing
+  attention), plain-English 'What we found' alerts column, per-table health pills
+- Table: inspector grid (Quality check / Column / Finding / Priority / Health /
+  right-aligned Actions) with expandable View Details rows; no-code add form with
+  metric questions, type-aware column suggestions, Business Importance and a live
+  plain-English rule preview; friendly Edit modal
+- Diagnose: What happened / Why it might have happened / What should I do next,
+  verified evidence separated from AI possible causes
+- style.css: health pills, finding cells, detail rows, rule preview, diag sections
+  with 900px/640px refinements
+Verified with a stubbed flask+databricks.sdk harness: 59/59 checks (role gating,
+add-monitor validation semantics unchanged, all templates render).
+---
+ dqcc-app/static/style.css         |  26 ++++++
+ dqcc-app/templates/dashboard.html |  34 ++++---
+ dqcc-app/templates/diagnose.html  | 100 +++++++++++----------
+ dqcc-app/templates/table.html     | 144 ++++++++++++++++++++++++------
+ 4 files changed, 216 insertions(+), 88 deletions(-)
+
+diff --git a/dqcc-app/static/style.css b/dqcc-app/static/style.css
+index 7ae8bb5..21d94ab 100644
+--- a/dqcc-app/static/style.css
++++ b/dqcc-app/static/style.css
+@@ -231,3 +231,29 @@ button:disabled { opacity: .5; cursor: not-allowed; }
+ .edit-diff td.new { color: var(--accent); font-weight: 700; }
+ @media (max-width: 640px) { .modal { max-width: 100%; } }
+ 
++/* UI redesign 2026-12-15: health pills, plain-English findings, expandable details */
++.pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
++.pill.pass { background: rgba(26,127,55,.14); color: var(--green); }
++.pill.warn { background: rgba(154,103,0,.14); color: var(--amber); }
++.pill.fail { background: rgba(207,34,46,.14); color: var(--red); }
++.pill.err { background: rgba(100,116,139,.16); color: var(--muted); }
++h2 .pill { vertical-align: middle; margin-left: 8px; }
++.finding-cell { max-width: 420px; }
++.finding-cell .note, .qc-cell .note { margin-top: 2px; }
++.qc-cell .note { font-size: 11px; }
++tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); padding: 12px 14px; }
++.detail-grid { display: grid; gap: 6px; margin-bottom: 10px; }
++.detail-grid > div { display: flex; gap: 10px; font-size: 13px; align-items: baseline; }
++.rule-preview { border: 1px dashed var(--accent); background: rgba(47,111,237,.06); border-radius: 8px; padding: 10px 12px; margin: 10px 0; font-size: 13px; }
++.diag-sec { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 14px 0; background: #ffffff; }
++.diag-sec h3 { margin: 0 0 10px; font-size: 16px; color: var(--accent); }
++.diag-sec-label { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 12px 0 6px; font-weight: 700; }
++.diag-ev { margin-top: 10px; }
++@media (max-width: 900px) {
++  .finding-cell { max-width: none; }
++  .detail-grid > div { flex-wrap: wrap; }
++}
++@media (max-width: 640px) {
++  .diag-sec { padding: 10px 12px; }
++}
++
+diff --git a/dqcc-app/templates/dashboard.html b/dqcc-app/templates/dashboard.html
+index 2af78e6..bc64d4b 100644
+--- a/dqcc-app/templates/dashboard.html
++++ b/dqcc-app/templates/dashboard.html
+@@ -23,24 +23,30 @@
+   <div class="kpi">
+     <div class="label">Overall DQ score</div>
+     <div class="value">{{ fmt_pct(overall.score) }}</div>
+-    <div class="sub">7-day avg: {{ fmt_pct(week_avg) }}</div>
+-    <div class="sub">Formula: earned weight / total weight × 100</div>
++    {% set hl = health(overall.score) %}
++    <div class="sub"><span class="pill {{ hl[1] }}">{{ hl[0] }}</span></div>
++    <div class="sub">7-day avg: {{ fmt_pct(week_avg) }} · earned weight / total weight × 100</div>
+   </div>
+   <div class="kpi">
+-    <div class="label">Tables monitored</div>
+-    <div class="value">{{ tables|length }}</div>
+-    <div class="sub">{{ catalog }}.{{ schema }}</div>
++    <div class="label">Healthy checks</div>
++    <div class="value ok">{{ overall.counts['pass'] }}</div>
++    <div class="sub">of {{ overall.counts.values()|sum }} checks passed in the latest run</div>
+   </div>
+   <div class="kpi">
+-    <div class="label">Checks run (24h)</div>
+-    <div class="value">{{ checks_24h }}</div>
+-    <div class="sub">{{ overall.counts.values()|sum }} checks in latest run</div>
++    <div class="label">Issues needing attention</div>
++    <div class="value {{ 'breach' if overall.counts['fail'] + overall.counts['warning'] > 0 else 'ok' }}">{{ overall.counts['fail'] + overall.counts['warning'] }}</div>
++    <div class="sub">{{ overall.counts['fail'] }} failing · {{ overall.counts['warning'] }} close to the limit</div>
+   </div>
+   <div class="kpi">
+     <div class="label">Open alerts</div>
+     <div class="value">{{ alerts|length }}</div>
+     <div class="sub">{{ alerts|selectattr('severity','equalto','CRITICAL')|list|length }} critical · {{ alerts|selectattr('severity','equalto','WARNING')|list|length }} warning</div>
+   </div>
++  <div class="kpi">
++    <div class="label">Tables monitored</div>
++    <div class="value">{{ tables|length }}</div>
++    <div class="sub">{{ catalog }}.{{ schema }} · {{ checks_24h }} checks run in 24h</div>
++  </div>
+   <div class="kpi">
+     <div class="label">Freshness SLA ({{ sla_days }}d)</div>
+     <div class="value {% if fresh %}{{ 'ok' if fresh_ok else 'breach' }}{% endif %}">{% if fresh %}{{ 'OK' if fresh_ok else 'BREACH' }}{% else %}—{% endif %}</div>
+@@ -50,7 +56,7 @@
+ 
+ <section class="panel">
+   <div class="panel-head">
+-    <h2>Checks — latest run ({{ latest_run_at or 'no runs yet' }})</h2>
++    <h2>Quality checks — latest run ({{ latest_run_at or 'no runs yet' }})</h2>
+     {% if can_run %}
+     <form method="post" action="/run-all">
+       <button class="primary">Run all checks</button>
+@@ -70,7 +76,7 @@
+   {% if alerts %}
+   <div class="table-scroll">
+   <table class="grid alerts-table">
+-    <thead><tr><th>Severity</th><th>State</th><th>Monitor</th><th>Table</th><th>Observed</th><th>Threshold</th><th class="action-col">Actions</th></tr></thead>
++    <thead><tr><th>Severity</th><th>State</th><th>What we found</th><th>Table</th><th>Observed vs limit</th><th class="action-col">Actions</th></tr></thead>
+     <tbody>
+     {% for a in alerts %}
+       <tr>
+@@ -85,10 +91,9 @@
+           </form>
+           {% endif %}
+         </td>
+-        <td>{{ a.monitor_id }}</td>
++        <td class="finding-cell">{{ a.finding }}<div class="note">{{ metric_label(a.metric) }}{% if a.column %} · {{ a.column }}{% endif %} · {{ a.monitor_id }}</div></td>
+         <td><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
+-        <td>{{ a.observed_disp }}</td>
+-        <td>{{ a.threshold_disp }}</td>
++        <td>{{ a.observed_disp }} <span class="note">vs {{ a.threshold_disp }}</span></td>
+         <td class="action-col"><a class="btn" href="/table/{{ a.table }}/diagnose/{{ a.monitor_id }}">Auto-diagnose</a></td>
+       </tr>
+     {% endfor %}
+@@ -108,7 +113,8 @@
+     {% for t in tables %}
+     <div class="tree-row">
+       <span>🗄 {{ t }}</span>
+-      <span>score {{ fmt_pct(per_table[t].score) }}</span>
++      {% set th = health(per_table[t].score) %}
++      <span><span class="pill {{ th[1] }}">{{ th[0] }}</span> · {{ fmt_pct(per_table[t].score) }}</span>
+       <span>{{ per_table[t].counts['fail'] }} failed checks</span>
+       <span>{% if t in fresh %}{{ fresh[t] }}d · <span class="chip {{ 'ok' if fresh[t] <= sla_days else 'bad' }}">{{ 'Within SLA' if fresh[t] <= sla_days else 'SLA breach' }}</span>{% else %}freshness n/a{% endif %}</span>
+       <span class="note">{% if t in last_ago %}last run {{ last_ago[t] }}{% else %}no runs yet{% endif %}</span>
+diff --git a/dqcc-app/templates/diagnose.html b/dqcc-app/templates/diagnose.html
+index 8356e3c..32b6be9 100644
+--- a/dqcc-app/templates/diagnose.html
++++ b/dqcc-app/templates/diagnose.html
+@@ -3,72 +3,74 @@
+ <section class="panel advisory">
+   <h2>Data Quality Diagnosis — advisory only</h2>
+   <div class="ctx">
+-    <p><strong>Monitor:</strong> {{ m.monitor_id }} · {{ m.metric }}{% if m.column_name %} on {{ m.column_name }}{% endif %} · table {{ m.table_name }}</p>
+-    {% if metric_desc %}<p><strong>This check measures:</strong> {{ metric_desc }}</p>{% endif %}
+-    <p><strong>Result:</strong> observed {{ fmt_obs(m.metric, r.observed_value) }} vs threshold {{ fmt_obs(m.metric, m.threshold) }} → <span class="badge {{ klasses[r.status] }}">{{ r.status }}</span></p>
+-    <p class="note">The monitor status above is the rule engine's outcome. The classification below is this AI diagnosis and is kept separate from it.</p>
++    <p><strong>Monitor:</strong> {{ metric_label(m.metric) }} ({{ m.monitor_id }}){% if m.column_name %} on column {{ m.column_name }}{% endif %} · table {{ m.table_name }}</p>
++    {% if metric_desc %}<p class="note">This check measures: {{ metric_desc }}</p>{% endif %}
++    <p><strong>Result:</strong> observed {{ fmt_obs(m.metric, r.observed_value) }} vs limit {{ fmt_obs(m.metric, m.threshold) }} → <span class="badge {{ klasses[r.status] }}">{{ r.status }}</span></p>
++    <p class="note">The status above is the rule engine's outcome. The sections below are this AI diagnosis, kept separate from it. Verified evidence is always shown apart from AI explanations.</p>
+   </div>
+-  {% if d %}
+-  <div class="diag-grid">
+-    <div class="panel diag-card">
+-      <h2>What the AI found</h2>
+-        <p class="diag-plain"><strong>{{ d.classification }}</strong> — {{ d.issue_summary }}</p>
+-      </div>
+-      <div class="panel diag-card">
+-        <h2>Possible causes</h2>
+-      <ul class="diag-list">{% for b in d.possible_root_causes %}<li>{{ b }}</li>{% endfor %}</ul>
+-    </div>
+-    <div class="panel diag-card">
+-      <h2>Business impact</h2>
+-      <p class="diag-plain">{{ d.business_impact }}</p>
+-    </div>
+-    <div class="panel diag-card">
+-      <h2>Recommended actions</h2>
+-      <ul class="diag-list">{% for b in d.recommended_actions %}<li>{{ b }}</li>{% endfor %}</ul>
+-    </div>
+-    {% if dedup_relevant %}
+-    <div class="panel diag-card">
+-      <h2>Deduplication safety assessment</h2>
+-      <p><span class="badge {{ safety.klass }}">{{ safety.final }}</span>
+-        <span class="note">deterministic verdict — the AI cannot override it</span></p>
+-      {% if safety.ai and safety.ai != safety.final %}
+-      <p class="note">AI suggested {{ safety.ai }}; overridden by the safety layer.</p>
+-      {% endif %}
+-      {% if safety.classification_override %}
+-      <p class="note">Deterministic classification override: {{ safety.classification_override }}.</p>
+-      {% endif %}
+-      <p class="diag-plain">{{ safety.evidence }}</p>
+-      <ul class="diag-list">{% for b in safety.reasoning %}<li>{{ b }}</li>{% endfor %}</ul>
+-      {% if safety.next_steps %}<p class="diag-plain"><strong>Next step:</strong> {{ safety.next_steps }}</p>{% endif %}
+-    </div>
++
++  <div class="diag-sec">
++    <h3>What happened</h3>
++    <p class="diag-plain">{{ finding(m, r) }}</p>
++    {% if d %}
++    <p class="diag-plain"><strong>{{ d.classification }}</strong> — {{ d.issue_summary }}</p>
++    {% if d.supporting_evidence %}
++    <p class="diag-sec-label">Verified evidence</p>
++    <ul class="diag-list">{% for b in d.supporting_evidence %}<li>{{ b }}</li>{% endfor %}</ul>
+     {% endif %}
+-    {% if d.missing_context %}
+-    <div class="panel diag-card">
+-      <h2>Missing context</h2>
+-      <ul class="diag-list">{% for b in d.missing_context %}<li>{{ b }}</li>{% endfor %}</ul>
+-    </div>
++    {% else %}
++    <p class="note">The model did not return a valid structured diagnosis — showing its raw output below.</p>
+     {% endif %}
+-    {% if d.diagnostic_sql %}
+-    <details class="panel diag-card diag-tech">
++    <details class="sqlitem diag-ev">
++      <summary>Verified evidence recorded at run time (queried from the data)</summary>
++      <pre>{{ r.evidence }}</pre>
++    </details>
++    {% if not d %}<pre class="diagnosis">{{ raw }}</pre>{% endif %}
++  </div>
++
++  <div class="diag-sec">
++    <h3>Why it might have happened</h3>
++    <p class="note">Possible explanations — NOT verified facts. Verify before acting.</p>
++    {% if d and d.possible_root_causes %}
++    <ul class="diag-list">{% for b in d.possible_root_causes %}<li>{{ b }}</li>{% endfor %}</ul>
++    {% else %}<p class="empty">No possible causes available.</p>{% endif %}
++    {% if d and d.business_impact %}<p class="diag-plain"><strong>Business impact:</strong> {{ d.business_impact }}</p>{% endif %}
++    {% if d and d.missing_context %}
++    <p class="diag-sec-label">Missing business context</p>
++    <ul class="diag-list">{% for b in d.missing_context %}<li>{{ b }}</li>{% endfor %}</ul>
++    {% endif %}
++  </div>
++
++  <div class="diag-sec">
++    <h3>What should I do next</h3>
++    {% if d and d.recommended_actions %}
++    <ul class="diag-list">{% for b in d.recommended_actions %}<li>{{ b }}</li>{% endfor %}</ul>
++    {% else %}<p class="empty">No recommended actions available.</p>{% endif %}
++    {% if d and d.diagnostic_sql %}
++    <details class="sqlitem diag-ev">
+       <summary>Diagnostic SQL — read-only suggestions</summary>
+       {% for s in d.diagnostic_sql %}<pre>{{ s }}</pre>{% endfor %}
+     </details>
+     {% endif %}
+   </div>
+-  {% else %}
+-  <p class="note">The model did not return a valid structured diagnosis — showing its raw output. Retry, or refine the monitor configuration.</p>
+-  <pre class="diagnosis">{{ raw }}</pre>
+-  {% if dedup_relevant and safety %}
++
++  {% if dedup_relevant %}
+   <div class="panel diag-card">
+     <h2>Deduplication safety assessment</h2>
+     <p><span class="badge {{ safety.klass }}">{{ safety.final }}</span>
+       <span class="note">deterministic verdict — the AI cannot override it</span></p>
++    {% if safety.ai and safety.ai != safety.final %}
++    <p class="note">AI suggested {{ safety.ai }}; overridden by the safety layer.</p>
++    {% endif %}
++    {% if safety.classification_override %}
++    <p class="note">Deterministic classification override: {{ safety.classification_override }}.</p>
++    {% endif %}
+     <p class="diag-plain">{{ safety.evidence }}</p>
+     <ul class="diag-list">{% for b in safety.reasoning %}<li>{{ b }}</li>{% endfor %}</ul>
+     {% if safety.next_steps %}<p class="diag-plain"><strong>Next step:</strong> {{ safety.next_steps }}</p>{% endif %}
+   </div>
+   {% endif %}
+-  {% endif %}
++
+   <div class="actions"><a class="btn" href="/table/{{ table }}">← back to {{ table }}</a></div>
+   <p class="note">AI-generated recommendations. Verify before applying corrective actions. Generated by {{ model }} via ai_query().</p>
+ </section>
+diff --git a/dqcc-app/templates/table.html b/dqcc-app/templates/table.html
+index 721f9cb..018ea2a 100644
+--- a/dqcc-app/templates/table.html
++++ b/dqcc-app/templates/table.html
+@@ -16,34 +16,39 @@
+ 
+ <section class="panel">
+   <div class="panel-head">
+-    <h2>Attached monitors · DQ score {{ fmt_pct(stats.score) }} ({{ stats.earned_weight }}/{{ stats.total_weight }} weight)</h2>
++    <h2>Quality checks · DQ score {{ fmt_pct(stats.score) }} ({{ stats.earned_weight }}/{{ stats.total_weight }} weight)
++      {% set sh = health(stats.score) %}<span class="pill {{ sh[1] }}">{{ sh[0] }}</span></h2>
+     {% if can_run %}
+     <form method="post" action="/table/{{ table }}/run">
+       <button class="primary">Run all checks</button>
+     </form>
+     {% endif %}
+   </div>
+-  <input class="tree-search" type="text" placeholder="Filter monitors by id, metric or column…" oninput="dqccFilter(this, '#mon-grid tbody tr')">
++  <input class="tree-search" type="text" placeholder="Filter checks by name, column or monitor id…" oninput="dqccFilter(this, '#mon-grid tbody tr')">
+   <div class="table-scroll">
+   <table class="grid" id="mon-grid">
+-    <thead><tr><th>Monitor</th><th>Metric</th><th>Column</th><th>Threshold</th><th>Weight</th><th>Severity</th><th>Config status</th><th>Last observed</th><th>Last result</th><th class="action-col">Actions</th></tr></thead>
++    <thead><tr><th>Quality check</th><th>Column</th><th>Finding</th><th>Priority</th><th>Health</th><th class="action-col">Actions</th></tr></thead>
+     <tbody>
+     {% for m in monitors %}
+     <tr>
+-      <td>{{ m.monitor_id }}</td>
+-      <td>{{ m.metric }}</td>
+-      <td>{{ m.column_name or '—' }}</td>
+-      <td>{{ fmt_obs(m.metric, m.threshold) }}</td>
+-      <td>{{ m.weight }}</td>
+-      <td>{{ m.severity }}</td>
+-      <td><span class="badge {{ 'pending' if m.status == 'pending' else 'deployed' }}">{{ m.status }}</span>{% if m.status == 'deployed' and m.pending_threshold is not none %} <span class="badge pending">edit pending</span>{% endif %}</td>
+-      <td>{% if m.monitor_id in results and results[m.monitor_id].observed_value is not none %}{{ fmt_obs(m.metric, results[m.monitor_id].observed_value) }}{% else %}—{% endif %}</td>
+-      <td>{% if m.monitor_id in results %}<span class="badge {{ klasses[results[m.monitor_id].status] }}">{{ results[m.monitor_id].status }}</span>{% else %}—{% endif %}</td>
++      <td class="qc-cell">{{ metric_label(m.metric) }}<div class="note">{{ m.monitor_id }}</div></td>
++      <td>{{ m.column_name or '—' }}{% if m.column_name and m.column_name in column_types %}<div class="note">{{ column_types[m.column_name] }}</div>{% endif %}</td>
++      <td class="finding-cell">{{ finding(m, results.get(m.monitor_id)) }}
++        {% if m.status == 'pending' %}<div class="note"><span class="badge pending">pending — not scored until an engineer deploys it</span></div>
++        {% elif m.pending_threshold is not none %}<div class="note"><span class="badge pending">edit pending</span></div>{% endif %}</td>
++      <td>{% if m.weight >= 15 %}High{% elif m.weight >= 8 %}Medium{% else %}Low{% endif %} ({{ m.weight }})<div class="note">severity: {{ m.severity }}</div></td>
++      <td>
++        {% if m.monitor_id in results %}
++        <span class="badge {{ klasses[results[m.monitor_id].status] }}">{{ results[m.monitor_id].status }}</span>
++        <div class="note">{% if results[m.monitor_id].observed_value is not none %}last observed {{ fmt_obs(m.metric, results[m.monitor_id].observed_value) }}{% else %}no value recorded{% endif %} · limit {{ fmt_obs(m.metric, m.threshold) }}</div>
++        {% else %}<span class="badge err">not run yet</span>{% endif %}
++      </td>
+       <td class="action-col">
+         <div class="row-actions">
+         {% if m.monitor_id in results and results[m.monitor_id].status in ('fail', 'warning') %}
+           <a class="btn" href="/table/{{ table }}/diagnose/{{ m.monitor_id }}">Diagnose Issue</a>
+         {% endif %}
++        <button class="btn" type="button" onclick="toggleDetails('det-{{ m.monitor_id }}', this)">View Details</button>
+         {% if m.status == 'deployed' and (can_author or can_gate) %}
+         <button class="btn" data-mid="{{ m.monitor_id }}" data-metric="{{ m.metric }}"
+                 data-col="{{ m.column_name or '' }}" data-thr="{{ m.threshold }}" data-wt="{{ m.weight }}"
+@@ -61,6 +66,19 @@
+         </div>
+       </td>
+     </tr>
++    <tr class="detail-row" id="det-{{ m.monitor_id }}" hidden>
++      <td colspan="6">
++        <div class="detail-grid">
++          <div><span class="ro-label">Monitor ID</span><span>{{ m.monitor_id }}</span></div>
++          <div><span class="ro-label">Check</span><span>{{ metric_label(m.metric) }} ({{ m.metric }})</span></div>
++          <div><span class="ro-label">Column</span><span>{{ m.column_name or '(table-level)' }}</span></div>
++          <div><span class="ro-label">Config</span><span>{{ m.status }}{% if m.pending_threshold is not none %} · edit proposed by {{ m.proposed_by }} at {{ m.proposed_at }}{% endif %}</span></div>
++          <div><span class="ro-label">Limit</span><span>{{ fmt_obs(m.metric, m.threshold) }} · weight {{ m.weight }} · severity {{ m.severity }}</span></div>
++          <div><span class="ro-label">Parameters</span><span>{{ m.params }}</span></div>
++        </div>
++        <pre class="config-json">{{ m.sql }}</pre>
++      </td>
++    </tr>
+     {% endfor %}
+     </tbody>
+   </table>
+@@ -122,21 +140,26 @@
+ 
+ {% if can_author %}
+ <section class="panel">
+-  <h2>Add monitor</h2>
++  <h2>Add a quality check — no code needed</h2>
+   <form method="post" action="/table/{{ table }}/add-monitor" class="addform">
+-    <label>Metric
++    <label>What do you want to check?
+       <select name="metric" id="metric">
+-        {% for k, v in metrics.items() %}<option value="{{ k }}">{{ k }} — {{ v }}</option>{% endfor %}
++        {% for k, v in metrics.items() %}<option value="{{ k }}">{{ metric_label(k) }} — {{ v }}</option>{% endfor %}
+       </select>
+     </label>
+-    <label>Column
+-      <select name="column">
++    <p class="note" id="metric-hint"></p>
++    <label>Which column? (skip for table-level checks)
++      <select name="column" id="colsel">
+         <option value="">(table-level)</option>
+-        {% for c in columns %}<option value="{{ c }}">{{ c }}</option>{% endfor %}
++        {% for c in columns %}<option value="{{ c }}">{{ c }}{% if c in column_types %} — {{ column_types[c] }}{% endif %}</option>{% endfor %}
+       </select>
+     </label>
+-    <label>Threshold <input name="threshold" type="number" step="any" value="0" required></label>
+-    <label>Weight
++    <p class="note" id="suggest-hint"></p>
++    <label>How much is acceptable? (limit)
++      <input name="threshold" id="thr" type="number" step="any" value="0" required>
++    </label>
++    <p class="note" id="thr-hint"></p>
++    <label>How important is this check to the business?
+       <select name="weight">
+         <option value="5">Low (5)</option>
+         <option value="10" selected>Medium (10)</option>
+@@ -160,6 +183,7 @@
+     <div class="param-field" data-for="freshness_delay"><label>Ingestion column <input name="ingestion_column" placeholder="ingestion_timestamp"></label></div>
+     <div class="param-field" data-for="row_count_deviation"><label>Expected rows <input name="expected_rows" type="number" placeholder="1000" required></label></div>
+ 
++    <div class="rule-preview" id="rule-preview" aria-live="polite"></div>
+     <button class="primary">Add as pending</button>
+     <span class="note">New monitors are PENDING until a Data Engineer explicitly deploys them.</span>
+   </form>
+@@ -204,11 +228,12 @@
+           <div><span class="ro-label">Metric</span><span class="ro-val" id="em-metric"></span></div>
+           <div><span class="ro-label">Column</span><span class="ro-val" id="em-col"></span></div>
+         </div>
+-        <label class="modal-field">Threshold
++        <label class="modal-field">Limit (threshold)
+           <input type="number" step="any" min="0" name="threshold" id="em-threshold"
+                  {% if not can_gate %}disabled title="Data Engineer+ only"{% endif %}>
++          <span class="note" id="em-thr-hint"></span>
+         </label>
+-        <label class="modal-field">Weight
++        <label class="modal-field">Business Importance (weight 1–50)
+           <input type="number" min="1" max="50" name="weight" id="em-weight" required>
+         </label>
+         <label class="modal-field">Severity
+@@ -227,24 +252,93 @@
+ </div>
+ 
+ <script>
+-  // Add-monitor form (authors only): show metric-specific parameter fields.
++  // Add-monitor form (authors only): metric-specific parameter fields, type-aware
++  // suggestions and a live plain-English preview of the rule being configured.
++  const ML = { {% for k in metrics %}{{ k|tojson }}: [{{ metric_label(k)|tojson }}, {{ metric_question(k)|tojson }}, {{ metric_unit(k)|tojson }}], {% endfor %}};
++  const COLTYPES = {{ column_types|tojson }};
++  const TABLE_LEVEL = ["schema_check", "row_count", "row_count_deviation"];
+   const sel = document.getElementById('metric');
++  const colsel = document.getElementById('colsel');
++  const thrIn = document.getElementById('thr');
++  function suggestsFor(type) {
++    if (!type) return [];
++    if (type.startsWith('timestamp') || type.startsWith('date'))
++      return ['freshness', 'last_updated_time', 'freshness_delay', 'null_percent'];
++    if (type.startsWith('string'))
++      return ['null_percent', 'format_validity', 'domain_validity', 'blank_count', 'distinct_count', 'duplicate_count'];
++    if (['int', 'bigint', 'double', 'float', 'decimal'].some(p => type.startsWith(p)))
++      return ['null_percent', 'range_validity', 'negative_count', 'distinct_count', 'duplicate_count'];
++    return [];
++  }
+   function syncParams() {
+     document.querySelectorAll('.param-field').forEach(el => {
+       el.style.display = el.dataset.for === sel.value ? '' : 'none';
+     });
+   }
++  function refreshFormHints() {
++    const m = sel.value, spec = ML[m] || [m, '', ''];
++    const mh = document.getElementById('metric-hint');
++    if (mh) mh.textContent = spec[1] ? ('This check answers: ' + spec[1]) : '';
++    const ch = document.getElementById('suggest-hint');
++    if (ch) {
++      const col = colsel ? colsel.value : '';
++      if (TABLE_LEVEL.includes(m) || !col || !(col in COLTYPES)) ch.textContent = '';
++      else {
++        const names = suggestsFor(COLTYPES[col] || '').map(x => ML[x] ? ML[x][0] : x);
++        ch.textContent = names.length
++          ? ('Suggested checks for ' + col + ' (' + COLTYPES[col] + '): ' + names.join(', ') + '.')
++          : '';
++      }
++    }
++    const th = document.getElementById('thr-hint');
++    if (th) {
++      if (m === 'row_count') th.textContent = 'This check uses the Min/Max rows fields below — the limit above is ignored.';
++      else if (m === 'distinct_count') th.textContent = 'The check passes when the column holds AT LEAST this many distinct values.';
++      else th.textContent = 'The check passes while the observed value stays at or below this limit' + (spec[2] ? ' (unit: ' + spec[2].trim() + ')' : '') + '.';
++    }
++    const pv = document.getElementById('rule-preview');
++    if (pv) {
++      const col = colsel ? colsel.value : '';
++      const limit = thrIn ? (thrIn.value || '0') : '0';
++      const unit = spec[2] || '';
++      let rule;
++      if (m === 'row_count') {
++        const mn = document.querySelector('.param-field[data-for="row_count"] input[name="min_rows"]');
++        const mx = document.querySelector('.param-field[data-for="row_count"] input[name="max_rows"]');
++        rule = 'Row count in this table is expected between ' + (mn && mn.value !== '' ? mn.value : '0') +
++               ' and ' + (mx && mx.value !== '' ? mx.value : 'no upper limit');
++      } else if (m === 'distinct_count') {
++        rule = spec[0] + (col ? ' in column ' + col : ' on this table') + ': at least ' + limit + unit + ' expected';
++      } else {
++        rule = spec[0] + (col ? ' in column ' + col : ' on this table') + ': allowed up to ' + limit + unit;
++      }
++      pv.textContent = 'Preview: ' + rule + '. Added as PENDING — an engineer deploys it before it scores.';
++    }
++  }
+   if (sel) {
+-    sel.addEventListener('change', syncParams);
++    sel.addEventListener('change', function () { syncParams(); refreshFormHints(); });
+     syncParams();
+   }
++  if (colsel) colsel.addEventListener('change', refreshFormHints);
++  if (thrIn) thrIn.addEventListener('input', refreshFormHints);
++  document.querySelectorAll('.param-field input').forEach(i => i.addEventListener('input', refreshFormHints));
++  if (sel) refreshFormHints();
++  function toggleDetails(id, btn) {
++    const row = document.getElementById(id);
++    if (!row) return;
++    row.hidden = !row.hidden;
++    if (btn) btn.textContent = row.hidden ? 'View Details' : 'Hide Details';
++  }
+ 
+   // Edit Monitor modal: read-only identity fields; changes are saved as a
+   // pending configuration — the deployed monitor keeps running until deployed.
+   function openEditModal(btn) {
+     const d = btn.dataset;
+     document.getElementById('em-id').textContent = d.mid;
+-    document.getElementById('em-metric').textContent = d.metric;
++    const mspec = ML[d.metric] || null;
++    document.getElementById('em-metric').textContent = mspec ? mspec[0] + ' (' + d.metric + ')' : d.metric;
++    const eh = document.getElementById('em-thr-hint');
++    if (eh) eh.textContent = d.metric === 'row_count' ? '' : (mspec && mspec[2] ? 'Unit: ' + mspec[2].trim() : '');
+     document.getElementById('em-col').textContent = d.col || '—';
+     document.getElementById('em-form').action =
+       '/table/{{ table }}/edit-monitor/' + encodeURIComponent(d.mid);
+-- 
+2.56.1
+
