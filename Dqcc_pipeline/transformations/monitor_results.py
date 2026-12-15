@@ -1,7 +1,12 @@
 # DQCC — Scheduled Quality Run (Spark Declarative Pipeline)
 #
-# Executes every DEPLOYED monitor from dqcc.dqcc_config.monitors against the
-# dqcc.retail_raw targets and emits one result row per monitor per run.
+# Executes every DEPLOYED monitor from dqcc.dqcc_config.monitors. Data targets
+# are resolved per table from dqcc.dqcc_config.table_settings (registered +
+# enabled tables only) — registration is the single source of truth, exactly as
+# the app resolves targets (registered_location), so pipeline and app always
+# agree on where a monitored table lives. Monitors on tables that are not
+# registered (or disabled) never execute; the skip is recorded as an
+# execution_error row (shows as "Not run" in the app, excluded from scores).
 # Metric executors are ported 1:1 from the validated DQCC_04_Rule_Execution_Engine
 # (PySpark DataFrame API — regex patterns bypass SQL literal parsing, so no
 # DBSQL backslash doubling is needed here). Target table is pipeline-owned and
@@ -9,6 +14,7 @@
 # history for prior days (same-day reruns are idempotent).
 
 import json
+import os
 import re
 import uuid
 from datetime import datetime, timezone
@@ -16,9 +22,10 @@ from datetime import datetime, timezone
 from pyspark import pipelines as dp
 from pyspark.sql import functions as F
 
-CATALOG = "dqcc"
-SCHEMA = "retail_raw"
+CATALOG = os.environ.get("DQCC_CATALOG", "dqcc")
+DEFAULT_SCHEMA = os.environ.get("DQCC_SCHEMA", "retail_raw")  # app default; registration (table_settings) wins when present
 MONITORS_TABLE = f"{CATALOG}.dqcc_config.monitors"
+TABLE_SETTINGS_TABLE = f"{CATALOG}.dqcc_config.table_settings"
 
 WARNING_MULTIPLIER = 2.0  # D1: warning band = threshold .. 2x threshold
 HIGHER_IS_BETTER = {"distinct_count"}  # pass when observed >= threshold (warning >= 50% of it)
@@ -38,8 +45,32 @@ def _ident(name):
     return str(name)
 
 
-def _target(monitor):
-    return f"`{CATALOG}`.`{SCHEMA}`.`{_ident(monitor['table_name'])}`"
+def _registered_locations():
+    """table_name -> (catalog, schema) for ENABLED registered tables.
+    dqcc_config.table_settings is the single source of truth for where a
+    monitored table's data lives (the app resolves the same way via
+    registered_location), so pipeline and app never disagree on targets."""
+    locs = {}
+    for r in spark.read.table(TABLE_SETTINGS_TABLE).collect():
+        d = r.asDict()
+        if d.get("enabled") is False:
+            continue
+        locs[d["table_name"]] = (
+            _ident(d.get("catalog_name") or CATALOG),
+            _ident(d.get("schema_name") or DEFAULT_SCHEMA),
+        )
+    return locs
+
+
+def _target(monitor, locs):
+    """Fully qualified target of a monitor's table, resolved from
+    registration. Unregistered tables raise — the caller records the skip."""
+    loc = locs.get(monitor["table_name"])
+    if loc is None:
+        raise ValueError(
+            f"table {monitor['table_name']!r} is not registered "
+            "(or disabled) in table_settings")
+    return f"`{loc[0]}`.`{loc[1]}`.`{_ident(monitor['table_name'])}`"
 
 
 def _evaluate(monitor, observed):
@@ -63,12 +94,12 @@ def _evaluate(monitor, observed):
     return "fail"
 
 
-def _run_metric(monitor):
+def _run_metric(monitor, locs):
     """Return (observed, evidence) for one monitor. Read-only, never raises here."""
     metric = monitor["metric"]
     column = monitor.get("column_name")
     params = monitor.get("params") or {}
-    df = spark.table(_target(monitor))
+    df = spark.table(_target(monitor, locs))
 
     if metric == "null_percent":
         c = _ident(column)
@@ -138,7 +169,14 @@ def _run_metric(monitor):
 
     if metric == "referential_integrity":
         c = _ident(column)
-        ref = spark.table(f"`{CATALOG}`.`{SCHEMA}`.`{_ident(params['ref_table'])}`")
+        ref_loc = locs.get(params["ref_table"])
+        if ref_loc is None:
+            raise ValueError(
+                f"reference table {params['ref_table']!r} is not registered "
+                "(or disabled) in table_settings")
+        ref = spark.table(
+            f"`{ref_loc[0]}`.`{ref_loc[1]}`.`{_ident(params['ref_table'])}`"
+        )
         rc = _ident(params["ref_column"])
         child = df.select(c).alias("child")
         parent = ref.select(rc).alias("parent")
@@ -306,12 +344,14 @@ def _deployed_monitors():
         "Scheduled DQ runs: one row per deployed monitor per day "
         "(REPLACE WHERE run_date = current_date(); same-day reruns replace, "
         "prior days kept as run history). Source of monitors: "
-        "dqcc.dqcc_config.monitors (deployed only)."
+        "dqcc.dqcc_config.monitors (deployed only). Targets: resolved per table "
+        "from dqcc.dqcc_config.table_settings (registered, enabled only)."
     ),
 )
 def scheduled_monitor_results():
     """Execute all deployed monitors and emit this run's result rows."""
     monitors = _deployed_monitors()
+    locs = _registered_locations()
     run_id = uuid.uuid4().hex[:12]
     now = datetime.now(timezone.utc)
     executed_at = now.strftime("%Y-%m-%d %H:%M:%S")
@@ -320,8 +360,22 @@ def scheduled_monitor_results():
     rows = []
     for m in monitors:
         observed, evidence, error = None, {}, ""
+        if m["table_name"] not in locs:
+            # Registration is the source of truth: a monitor on a table that is
+            # not registered (or disabled) never executes. Recorded as an
+            # execution_error row — visible as "Not run" in the app, excluded
+            # from scores — instead of silently disappearing.
+            rows.append((
+                run_id, run_date, m["monitor_id"], m["table_name"], m["metric"],
+                m.get("column_name") or "", float(m["threshold"] or 0.0), None,
+                "execution_error", int(m["weight"] or 0), m["severity"] or "",
+                json.dumps({}),
+                "table not registered or disabled in table_settings — skipped",
+                executed_at,
+            ))
+            continue
         try:
-            observed, evidence = _run_metric(m)
+            observed, evidence = _run_metric(m, locs)
             status = _evaluate(m, observed)
         except Exception as exc:  # execution errors are recorded, not raised (FR-19)
             status, error = "execution_error", str(exc)[:300]
