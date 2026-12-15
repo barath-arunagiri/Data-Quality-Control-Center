@@ -63,7 +63,7 @@ ROLES = {
         "rank": 2, "self_select": True,
         "summary": "Domain persona: proposes monitors (pending only) and may adjust monitor weights — sees own domain only.",
         "resp": ["See catalogs, tables and alerts for the OWN DOMAIN only",
-                 "Propose monitors via the no-code form (saved PENDING, never scores)",
+                 "Propose monitors via the form (saved PENDING, never scores)",
                  "Change monitor WEIGHT only (threshold changes need an engineer)",
                  "Trigger Data Quality Diagnosis (advisory only)",
                  "Cannot run checks, change schedules, deploy or remove monitors"],

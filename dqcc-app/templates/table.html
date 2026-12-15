@@ -7,7 +7,7 @@
 {% if request.args.get('added') %}<div class="banner ok">Monitor {{ request.args.get('added') }} added as PENDING — review below, then Deploy.</div>{% endif %}
 {% if request.args.get('deployed') %}<div class="banner ok">Monitor {{ request.args.get('deployed') }} deployed — it is scored from the next run.</div>{% endif %}
 {% if request.args.get('cancelled') %}<div class="banner ok">Pending monitor {{ request.args.get('cancelled') }} cancelled and deleted.</div>{% endif %}
-{% if request.args.get('schedule') %}<div class="banner ok">Schedule saved: {{ request.args.get('schedule') }} (POC: stored, not yet wired to a scheduler).</div>{% endif %}
+{% if request.args.get('schedule') %}<div class="banner ok">Schedule saved: {{ request.args.get('schedule') }} (stored; runs are triggered from the app).</div>{% endif %}
 {% if request.args.get('edit-saved') %}<div class="banner ok">Proposed changes saved for {{ request.args.get('edit-saved') }} — the deployed configuration stays active until an engineer deploys them.</div>{% endif %}
 {% if request.args.get('edit-deployed') %}<div class="banner ok">Proposed changes for {{ request.args.get('edit-deployed') }} deployed — the DQ score recomputes on the next run of quality checks.</div>{% endif %}
 {% if request.args.get('edit-discarded') %}<div class="banner ok">Proposed changes for {{ request.args.get('edit-discarded') }} discarded — the active configuration is unchanged.</div>{% endif %}
@@ -81,7 +81,7 @@
       </select>
     </label>
     <button>Save</button>
-    <span class="note">POC: runs are on-demand; the schedule is stored but no scheduler is wired.</span>
+    <span class="note">Runs are on-demand; the schedule is stored for reference.</span>
   </form>
   {% endif %}
 </section>
@@ -122,7 +122,7 @@
 
 {% if can_author %}
 <section class="panel">
-  <h2>Add monitor — no-code</h2>
+  <h2>Add monitor</h2>
   <form method="post" action="/table/{{ table }}/add-monitor" class="addform">
     <label>Metric
       <select name="metric" id="metric">
