@@ -257,3 +257,29 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
   .diag-sec { padding: 10px 12px; }
 }
 
+/* ---------------- Issues Requiring Attention (dashboard alerts, 2026-12-15) --- */
+/* Filter bar above the issues table (client-side only). */
+.alert-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.alert-filters label { font-size: 13px; font-weight: 600; color: var(--muted); }
+.alert-filters select { margin-left: 0; font-size: 13px; padding: 4px 8px; }
+#alert-count { margin-left: auto; }
+/* Labels inside the expandable per-issue details row. */
+.dg-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+/* Issue rows: severity badge + priority note kept compact on desktop. */
+.alerts-table td .note { margin-top: 2px; }
+/* Small screens: each issue row (and its details row) becomes a card; the
+   per-cell data-label attribute renders the column name as the row caption. */
+@media (max-width: 760px) {
+  .alerts-table thead { display: none; }
+  .alerts-table, .alerts-table tbody { display: block; width: 100%; }
+  .alerts-table tr.alert-item { display: block; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; padding: 8px 12px; background: #ffffff; }
+  .alerts-table tr.alert-item.detail-row { border-style: dashed; background: #f8fafc; }
+  .alerts-table td { display: flex; justify-content: flex-end; align-items: center; gap: 10px; border: none; padding: 4px 0; text-align: right; flex-wrap: wrap; }
+  .alerts-table td::before { content: attr(data-label); flex: 1 1 100%; text-align: left; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .alerts-table td.action-col { justify-content: flex-start; }
+  .alerts-table td.action-col::before { content: ''; flex: 0; }
+  .alerts-table tr.detail-row td { display: block; text-align: left; }
+  .alerts-table tr.detail-row td::before { content: ''; }
+  .finding-cell { max-width: none; }
+}
+

@@ -891,6 +891,81 @@ app.jinja_env.globals["finding"] = quality_finding
 app.jinja_env.globals["health"] = health_label
 
 
+def human_col(col):
+    """Column name for prose: product_id -> 'product ID', email -> 'email'."""
+    if not col:
+        return ""
+    return " ".join((p.upper() if p == "id" else p) for p in str(col).split("_"))
+
+
+def issue_summary(m, r=None):
+    """Short, metric-specific, plain-English one-liner for the issues list:
+    phrased directly from the latest observed value, with no threshold jargon
+    (the exact numbers live in the per-issue details row). Display-only."""
+    metric, col = m["metric"], m.get("column_name") or ""
+    p = m.get("params") or {}
+    st = (r or {}).get("status")
+    if st == "pass":
+        return "No issues detected in the latest run."
+    if st == "execution_error":
+        return "This check could not run — open Investigate for the error details."
+    obs = (r or {}).get("observed_value")
+    if obs is None:
+        return f"{metric_label(metric)}: check has not run yet."
+    try:
+        f = float(obs)
+        n = int(f) if f.is_integer() else f
+    except (TypeError, ValueError):
+        n = obs
+    hc = human_col(col)
+    tbl = m.get("table_name") or "the table"
+    s = "s" if n != 1 else ""
+    isare = "is" if n == 1 else "are"
+    hashave = "has" if n == 1 else "have"
+    if metric == "null_percent":
+        return f"{fmt_observed(metric, obs)} of {hc} values are missing"
+    if metric == "null_count":
+        return f"{n} missing {hc} value{s}"
+    if metric == "blank_count":
+        return f"{n} blank {hc} value{s} found"
+    if metric in ("duplicate_count", "uniqueness"):
+        return f"{n} duplicate {hc} occurrence{s} detected"
+    if metric == "duplicate_percent":
+        return f"{fmt_observed(metric, obs)} of {hc} values are duplicates"
+    if metric == "format_validity":
+        return f"{n} {hc} value{s} {isare} badly formatted"
+    if metric == "domain_validity":
+        return f"{n} {hc} value{s} {isare} not on the allowed list"
+    if metric == "range_validity":
+        return f"{n} {hc} value{s} {isare} outside the expected range"
+    if metric == "negative_count":
+        return f"{n} negative {hc} value{s} found"
+    if metric == "distinct_count":
+        return f"Only {n} distinct {hc} value{s} found"
+    if metric == "referential_integrity":
+        return f"{n} {hc} value{s} {hashave} no match in {p.get('ref_table') or 'the referenced table'}"
+    if metric == "consistency":
+        return f"{n} row{s} where the total does not equal the sum of its parts"
+    if metric == "freshness":
+        return f"Newest {tbl} record is {n} day{s} old"
+    if metric == "freshness_delay":
+        return f"{tbl} data lands up to {n} hour{s} behind business time"
+    if metric == "last_updated_time":
+        return f"{tbl} was last updated {n} hour{s} ago"
+    if metric == "row_count":
+        return f"{tbl} currently holds {n} row{s}"
+    if metric == "row_count_deviation":
+        return f"{tbl} row count is {fmt_observed(metric, obs)} off expectations"
+    if metric == "schema_check":
+        if n:
+            return f"{n} schema change{s} detected in {tbl}"
+        return f"Schema of {tbl} differs from expectations"
+    return f"{metric_label(metric)}: {fmt_observed(metric, obs)} observed"
+
+
+app.jinja_env.globals["summary"] = issue_summary
+
+
 def allowed_domain():
     """Set of table names the session may see, or None for every table.
     Two layers: (1) assigned domains from the grant in app_users ('all' or a
@@ -1159,13 +1234,16 @@ def dashboard():
         else:
             sev = "WARNING"
         st = states.get(m["monitor_id"]) or {}
+        w = m.get("weight") or 5
         alerts.append({"monitor_id": m["monitor_id"], "table": m["table_name"],
                       "metric": m["metric"], "column": m.get("column_name") or "",
                       "severity": sev, "observed": r["observed_value"],
                       "threshold": m["threshold"],
                       "observed_disp": fmt_observed(m["metric"], r["observed_value"]),
                       "threshold_disp": fmt_observed(m["metric"], m["threshold"]),
-                      "finding": quality_finding(m, r),
+                      "summary": issue_summary(m, r),
+                      "priority": ("High" if w >= 15 else "Medium" if w >= 8 else "Low"),
+                      "weight": w,
                       "state": st.get("state") or "Open",
                       "state_at": st.get("updated_at")})
     order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}

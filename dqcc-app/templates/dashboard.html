@@ -72,36 +72,73 @@
 </section>
 
 <section class="panel">
-  <h2>Active alerts</h2>
+  <div class="panel-head">
+    <h2>Issues Requiring Attention</h2>
+    <span class="note" id="alert-count"></span>
+  </div>
   {% if alerts %}
+  <div class="alert-filters">
+    <label for="flt-priority">Priority</label>
+    <select id="flt-priority">
+      <option value="">All priorities</option>
+      <option value="High">High</option>
+      <option value="Medium">Medium</option>
+      <option value="Low">Low</option>
+    </select>
+    <label for="flt-table">Table</label>
+    <select id="flt-table">
+      <option value="">All tables</option>
+      {% for t in alerts | map(attribute='table') | unique | sort %}
+      <option value="{{ t }}">{{ t }}</option>
+      {% endfor %}
+    </select>
+    <label for="flt-state">Issue status</label>
+    <select id="flt-state">
+      <option value="">All statuses</option>
+      {% for s in alert_states %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+    </select>
+  </div>
   <div class="table-scroll">
-  <table class="grid alerts-table">
-    <thead><tr><th>Severity</th><th>State</th><th>What we found</th><th>Table</th><th>Observed vs limit</th><th class="action-col">Actions</th></tr></thead>
+  <table class="grid alerts-table" id="alerts-table">
+    <thead><tr><th>Severity</th><th>Issue Summary</th><th>Table</th><th>Issue Status</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
     {% for a in alerts %}
-      <tr>
-        <td><span class="badge {{ a.severity }}">{{ a.severity }}</span></td>
-        <td>
-          <span class="badge astate {{ 'pending' if a.state == 'Open' else ('pass' if a.state == 'Resolved' else 'warn') }}">{{ a.state }}</span>
+      <tr class="alert-item" data-priority="{{ a.priority }}" data-table="{{ a.table }}" data-state="{{ a.state }}">
+        <td data-label="Severity"><span class="badge {{ a.severity }}">{{ 'Critical' if a.severity == 'CRITICAL' else ('Warning' if a.severity == 'WARNING' else 'Info') }}</span><div class="note">{{ a.priority }} priority</div></td>
+        <td data-label="Issue Summary" class="finding-cell">{{ a.summary }}<div class="note">{{ metric_label(a.metric) }}{% if a.column %} · {{ a.column }}{% endif %}</div></td>
+        <td data-label="Table"><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
+        <td data-label="Issue Status">
           {% if can_run %}
           <form method="post" action="/alert-state/{{ a.monitor_id }}">
-            <select name="state" onchange="this.form.submit()" title="Triage state (Data Ops+)">
+            <select name="state" onchange="this.form.submit()" title="Set issue status (Data Ops+)" aria-label="Issue status">
               {% for s in alert_states %}<option value="{{ s }}" {% if s == a.state %}selected{% endif %}>{{ s }}</option>{% endfor %}
             </select>
           </form>
+          {% else %}
+          <span class="badge astate {{ 'pending' if a.state == 'Open' else ('pass' if a.state == 'Resolved' else 'warn') }}">{{ a.state }}</span>
           {% endif %}
         </td>
-        <td class="finding-cell">{{ a.finding }}<div class="note">{{ metric_label(a.metric) }}{% if a.column %} · {{ a.column }}{% endif %} · {{ a.monitor_id }}</div></td>
-        <td><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
-        <td>{{ a.observed_disp }} <span class="note">vs {{ a.threshold_disp }}</span></td>
-        <td class="action-col"><a class="btn" href="/table/{{ a.table }}/diagnose/{{ a.monitor_id }}">Auto-diagnose</a></td>
+        <td data-label="Actions" class="action-col">
+          <a class="btn" href="/table/{{ a.table }}/diagnose/{{ a.monitor_id }}">Investigate</a>
+          <button class="btn" type="button" onclick="toggleDetails('alert-det-{{ a.monitor_id }}', this)">View Details</button>
+        </td>
+      </tr>
+      <tr class="alert-item detail-row" id="alert-det-{{ a.monitor_id }}" data-priority="{{ a.priority }}" data-table="{{ a.table }}" data-state="{{ a.state }}" hidden>
+        <td colspan="5">
+          <div class="detail-grid">
+            <div><span class="dg-label">Threshold (acceptable limit)</span> {{ a.threshold_disp }}</div>
+            <div><span class="dg-label">Observed value (latest run)</span> {{ a.observed_disp }}</div>
+            <div><span class="dg-label">Metric identifier</span> {{ a.metric }} — {{ metric_label(a.metric) }}</div>
+            <div><span class="dg-label">Monitor ID</span> {{ a.monitor_id }}</div>
+          </div>
+        </td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
-  {% else %}<p class="empty">No open alerts.</p>{% endif %}
-  <p class="note">Alerts are derived from failed/warning checks; triage states (Open/Acknowledged/Investigating/Resolved) are set manually by Data Ops+ and persist in dqcc_config.alert_states. Notifications remain a documented deferral.</p>
+  {% else %}<p class="empty">No issues requiring attention — all checks passed in the latest run.</p>{% endif %}
+  <p class="note">Issues come from checks that failed or are close to their limit. Issue status (Open / Acknowledged / Investigating / Resolved) is set by Data Ops+ and persists in dqcc_config.alert_states. Notifications remain a documented deferral.</p>
 </section>
 
 <section class="panel">
@@ -212,6 +249,44 @@
     search.addEventListener('focus', function () { drop.hidden = false; paint(); });
     document.addEventListener('click', function (e) { drop.hidden = !root.contains(e.target); });
     render();
+  })();
+
+  // Issues list: per-issue detail toggle + client-side filters. Filtering is
+  // display-only — severity semantics, status permissions and backend
+  // validation are untouched.
+  function toggleDetails(id, btn) {
+    const row = document.getElementById(id);
+    if (!row) return;
+    row.hidden = !row.hidden;
+    if (btn) btn.textContent = row.hidden ? 'View Details' : 'Hide Details';
+  }
+  (function () {
+    const table = document.getElementById('alerts-table');
+    if (!table) return;
+    const fp = document.getElementById('flt-priority'),
+          ft = document.getElementById('flt-table'),
+          fs = document.getElementById('flt-state'),
+          count = document.getElementById('alert-count');
+    const mains = Array.from(table.querySelectorAll('tr.alert-item:not(.detail-row)'));
+    const total = mains.length;
+    function apply() {
+      let shown = 0;
+      table.querySelectorAll('tr.alert-item').forEach(function (tr) {
+        const ok = (!fp.value || tr.dataset.priority === fp.value) &&
+                   (!ft.value || tr.dataset.table === ft.value) &&
+                   (!fs.value || tr.dataset.state === fs.value);
+        if (tr.classList.contains('detail-row')) {
+          if (!ok) tr.hidden = true;  // keep an open details row open while it still matches
+        } else {
+          tr.hidden = !ok;
+          if (ok) shown++;
+        }
+      });
+      if (count) count.textContent = shown + (shown === 1 ? ' issue' : ' issues') +
+        ' shown' + (shown !== total ? ' of ' + total : '');
+    }
+    [fp, ft, fs].forEach(function (s) { if (s) s.addEventListener('change', apply); });
+    apply();
   })();
 </script>
 {% endblock %}
