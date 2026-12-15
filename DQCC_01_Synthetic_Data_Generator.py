@@ -72,7 +72,7 @@ FIRST_NAMES = [
     "Meena", "Nila", "Rohan", "Raj", "Sneha", "Varun", "Vikranth"
 ]
 LAST_NAMES = [
-    "Sharma", "Iyer", "Rao", "Patel", "Reddy", "Krithiga", "Kumar","Rao",
+    "Sharma", "Iyer", "Rao", "Patel", "Reddy", "krithiga", "Kumar","Rao",
     "Das", "Menon", "Gupta", "Joshi", "Pillai","Raj"
 ]
 CITIES = ["Chennai", "Bengaluru", "Hyderabad", "Mumbai", "Pune", "Delhi", "Kochi"]
