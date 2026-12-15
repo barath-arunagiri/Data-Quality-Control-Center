@@ -561,11 +561,14 @@ def compute_scores(monitors, results):
             "counts": counts, "total_weight": total, "earned_weight": round(earned, 1)}
 
 
-def run_history():
-    """Per-run overall scores, oldest first (FR-11 run history)."""
+def run_history(tables=None):
+    """Per-run overall scores (optionally restricted to the given table set),
+    oldest first (FR-11 run history). Domain selection filters this history."""
     by_run = {}
-    for run_id, mid, status, weight, executed_at in q(
-            f"SELECT run_id, monitor_id, status, weight, executed_at FROM {cur_catalog()}.dqcc_results.monitor_results"):
+    for run_id, tname, status, weight, executed_at in q(
+            f"SELECT run_id, table_name, status, weight, executed_at FROM {cur_catalog()}.dqcc_results.monitor_results"):
+        if tables is not None and tname not in tables:
+            continue
         v = by_run.setdefault(run_id, {"executed_at": executed_at, "total": 0, "earned": 0.0})
         if status != "execution_error":
             v["total"] += int(weight or 0)
@@ -811,15 +814,58 @@ def run_checks(tables=None):
 # ---------------- routes ----------------
 
 
+_HEADER_CACHE = {"at": 0.0, "last": None, "sched": 0}
+
+
+def _header_info():
+    """Last check-run timestamp (ad-hoc or scheduled) + scheduled-table count
+    for the top bar (60s cache; Sync Now refreshes it)."""
+    if time.time() - _HEADER_CACHE["at"] > 60:
+        last, sched = None, 0
+        try:
+            rows = q(f"SELECT MAX(executed_at) FROM {cur_catalog()}.dqcc_results.monitor_results")
+            last = rows[0][0] if rows and rows[0] else None
+        except Exception:
+            pass
+        try:
+            rows = q(f"SELECT MAX(executed_at) FROM {cur_catalog()}.dqcc_results.scheduled_monitor_results")
+            if rows and rows[0] and (last is None or str(rows[0][0]) > str(last)):
+                last = rows[0][0]
+        except Exception:
+            pass
+        try:
+            rows = q(f"SELECT COUNT(*) FROM {SETTINGS_TABLE} "
+                     f"WHERE schedule IS NOT NULL AND schedule <> 'on-demand'")
+            sched = int(rows[0][0] or 0) if rows else 0
+        except Exception:
+            sched = 0
+        _HEADER_CACHE.update({"at": time.time(), "last": last, "sched": sched})
+    return _HEADER_CACHE
+
+
 @app.context_processor
 def inject_globals():
     role = session.get("role")
-    return {"catalog": cur_catalog(), "schema": SCHEMA, "klasses": STATUS_CLASSES,
-            "current_user": session.get("user"), "current_role": role,
-            "is_admin": role_rank(role) >= 5,
-            "can_author": role in AUTHOR_ROLES,
-            "can_run": role_rank(role) >= 3,
-            "can_gate": role_rank(role) >= 4}
+    ctx = {"catalog": cur_catalog(), "schema": SCHEMA, "klasses": STATUS_CLASSES,
+           "current_user": session.get("user"), "current_role": role,
+           "is_admin": role_rank(role) >= 5,
+           "can_author": role in AUTHOR_ROLES,
+           "can_run": role_rank(role) >= 3,
+           "can_gate": role_rank(role) >= 4}
+    if session.get("user"):
+        # top-nav domain selector (PRD §4): the grant is the ceiling — the
+        # selection can only narrow what the grant already allows.
+        granted = (session.get("domain") or "all").strip()
+        pool = (all_domains() if granted.lower() == "all"
+                else [d.strip() for d in granted.split(",") if d.strip()])
+        hi = _header_info()
+        try:
+            last_ago = ago_str(hi["last"]) if hi["last"] else None
+        except Exception:
+            last_ago = None
+        ctx.update(nav_domains=sorted(set(pool)), nav_sel=session.get("sel_domains"),
+                   nav_last_ago=last_ago, nav_sched=hi["sched"])
+    return ctx
 
 
 # ---------------- login & roles (DQCC_05 section 6) ----------------
@@ -955,20 +1001,26 @@ def inactive_emails():
     return _INACTIVE_CACHE["emails"]
 
 
+_ALL_DOMAINS_CACHE = {"at": 0.0, "v": None}
+
+
 def all_domains():
     """Selectable business domains: registered table domains plus the legacy
     per-table domains derived from monitors (the original POC domains are the
-    table names themselves — grants in app_users keep working unchanged)."""
-    doms = set()
-    try:
-        doms |= {r["domain"] for r in fetch_registered_tables(True) if r.get("domain")}
-    except Exception:
-        pass
-    try:
-        doms |= {m["table_name"] for m in fetch_monitors(include_removed=True)}
-    except Exception:
-        pass
-    return sorted(doms)
+    table names themselves — grants in app_users keep working unchanged).
+    Cached 60s: the top-bar selector reads it on every page (Sync Now resets)."""
+    if _ALL_DOMAINS_CACHE["v"] is None or time.time() - _ALL_DOMAINS_CACHE["at"] > 60:
+        doms = set()
+        try:
+            doms |= {r["domain"] for r in fetch_registered_tables(True) if r.get("domain")}
+        except Exception:
+            pass
+        try:
+            doms |= {m["table_name"] for m in fetch_monitors(include_removed=True)}
+        except Exception:
+            pass
+        _ALL_DOMAINS_CACHE.update({"at": time.time(), "v": sorted(doms)})
+    return _ALL_DOMAINS_CACHE["v"]
 
 
 def _clean_domains(raw):
@@ -1413,12 +1465,10 @@ def set_user_status():
 
 @app.route("/")
 def dashboard():
-    # chip-based domain selection (session-persisted; the grant is the ceiling).
-    # ?domains=__all__ resets to All Domains; ?domains= (empty) clears the
-    # selection; ?domains=a,b toggles to exactly that set.
+    # top-nav domain selection (session-persisted; the grant is the ceiling).
+    # Legacy ?domains= links still work; the top bar posts to /domains.
     granted_dom = (session.get("domain") or "all").strip()
     assigned = None if granted_dom.lower() == "all" else [d.strip() for d in granted_dom.split(",") if d.strip()]
-    assigned_label = ", ".join(assigned) if assigned is not None else None
     pool = assigned if assigned is not None else all_domains()
     raw = request.args.get("domains")
     if raw is not None:
@@ -1428,23 +1478,16 @@ def dashboard():
             poolset = set(pool)
             session["sel_domains"] = [p.strip() for p in raw.split(",") if p.strip() in poolset]
     sel = session.get("sel_domains")
-    current = list(sel) if sel is not None else list(pool)
-    curset = set(current)
-    domain_items = []
-    for d in pool:
-        if d in curset:
-            new, on = [x for x in current if x != d], True
-        else:
-            new, on = sorted(curset | {d}), False
-        domain_items.append({"name": d, "on": on,
-                             "href": "/?domains=" + quote(",".join(new))})
-    all_on = sel is None
 
     all_monitors = [m for m in fetch_monitors()
                     if allowed_domain() is None or m["table_name"] in allowed_domain()]
     deployed = [m for m in all_monitors if m["status"] == "deployed"]
     results = latest_results()
     overall = compute_scores(deployed, results)
+    # donut distribution of the latest run (PRD §11: pass/warning/fail/not-run)
+    _tot = sum(overall["counts"].values())
+    donut = ({k: round(v * 100 / _tot, 1) for k, v in overall["counts"].items()}
+             if _tot else {k: 0.0 for k in overall["counts"]})
 
     # Registered tables are the hierarchy source of truth (PRD §8): a table
     # with no monitors yet shows as Not yet scored — never 0%.
@@ -1490,10 +1533,13 @@ def dashboard():
     alerts.sort(key=lambda a: (order[a["severity"]], state_order.get(a["state"], 0)))
 
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
-    checks_24h = int((q(f"SELECT COUNT(*) AS n FROM {cur_catalog()}.dqcc_results.monitor_results WHERE executed_at >= '{cutoff}'")
+    vis_list = ",".join(f"'{esc(t)}'" for t in tables) or "''"
+    checks_24h = int((q(f"SELECT COUNT(*) AS n FROM {cur_catalog()}.dqcc_results.monitor_results "
+                        f"WHERE executed_at >= '{cutoff}' AND table_name IN ({vis_list})")
                      or [["0"]])[0][0] or 0)
 
-    runs = run_history()
+    # domain-filtered history: only runs of currently visible tables count
+    runs = run_history(tables=set(tables))
     week_cut = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
     week = [r["score"] for r in runs if r["executed_at"] >= week_cut and r["score"] is not None]
     week_avg = round(sum(week) / len(week), 1) if week else None
@@ -1569,9 +1615,7 @@ def dashboard():
                            fresh_ok=fresh_ok, sla_days=FRESHNESS_SLA_DAYS,
                            latest_run_at=max((r["executed_at"] for r in results.values()), default=None),
                            last_ago=last_ago, chart=chart, alert_states=ALERT_STATES,
-                           domain_items=domain_items, all_on=all_on,
-                           all_href="/?domains=__all__", assigned_label=assigned_label,
-                           sel=sel, tree=tree)
+                           donut=donut, sel=sel, tree=tree)
 
 
 @app.route("/run-all", methods=["POST"])
@@ -1579,6 +1623,45 @@ def run_all():
     require_rank(3)  # DQCC_05 / URS matrix: Data Ops+ runs checks (steward cannot)
     run_id, n = run_checks()
     return redirect(f"/?ran={run_id}")
+
+
+def _safe_back():
+    """Redirect target for nav-bar posts: same-site relative paths only."""
+    back = request.form.get("back") or "/"
+    if not back.startswith("/") or back.startswith("//") or "\r" in back or "\n" in back:
+        back = "/"
+    return back
+
+
+@app.route("/domains", methods=["POST"])
+def set_domains():
+    """Top-nav domain multi-select (PRD §4): persists across pages; the grant
+    is the ceiling — selections outside it are ignored. Display filter only:
+    it never registers tables or changes monitor configuration."""
+    granted = (session.get("domain") or "all").strip()
+    pool = (set(all_domains()) if granted.lower() == "all"
+            else {d.strip() for d in granted.split(",") if d.strip()})
+    chosen = [d.strip() for d in request.form.getlist("dom") if d.strip()]
+    if not chosen or "__all__" in chosen:
+        session["sel_domains"] = None  # All authorized domains
+    else:
+        valid = [d for d in chosen if d in pool]
+        session["sel_domains"] = valid or None
+    return redirect(_safe_back())
+
+
+@app.route("/sync", methods=["POST"])
+def sync_now():
+    """Sync Now (PRD §4): refreshes cached discovery, registration, domain and
+    header data. It NEVER triggers check execution — runs stay on demand or
+    scheduled through the pipeline."""
+    _DISCOVERY_CATALOGS_CACHE["at"] = 0.0
+    _REG_LOC_CACHE.update({"at": 0.0, "map": None})
+    _ALL_DOMAINS_CACHE.update({"at": 0.0, "v": None})
+    _HEADER_CACHE.update({"at": 0.0, "last": None, "sched": 0})
+    back = _safe_back()
+    sep = "&" if "?" in back else "?"
+    return redirect(back + sep + "synced=1")
 
 
 @app.route("/alert-state/<monitor_id>", methods=["POST"])

@@ -4,21 +4,7 @@
 {% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}
 {% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
 {% if request.args.get('registered') %}<div class="banner ok">Registered {{ request.args.get('registered') }} — it now appears under Monitored objects.</div>{% endif %}
-
-<section class="panel domain-panel">
-  <div class="panel-head">
-    <h2>Domains</h2>
-    <span class="note">{% if assigned_label %}Assigned to you: {{ assigned_label }}{% else %}All monitored tables are available to you{% endif %}</span>
-  </div>
-  <div class="domsel" id="domsel">
-    <div class="chipsel-box" id="ds-box"></div>
-    <input type="text" class="chipsel-search" id="ds-search" placeholder="Filter domains / tables…" autocomplete="off"
-           aria-label="Search domains and tables">
-    <div class="chipsel-drop" id="ds-drop" hidden></div>
-  </div>
-  <span class="note">Chips filter tables, checks, alerts and diagnosis for your session. Removing every chip shows nothing — pick chips or explicitly choose All Domains.</span>
-  {% if sel is not none and sel|length == 0 %}<div class="banner error" style="margin-top:10px">No domains selected — pick chips above or choose All Domains.</div>{% endif %}
-</section>
+{% if sel is not none and sel|length == 0 %}<div class="banner error">No domains selected — pick domains in the top bar or choose “All authorized domains”.</div>{% endif %}
 
 <section class="kpis">
   <div class="kpi">
@@ -64,12 +50,22 @@
     </form>
     {% endif %}
   </div>
-  <div class="breakdown">
-    <span class="badge pass">Pass {{ overall.counts['pass'] }}</span>
-    <span class="badge warn">Warning {{ overall.counts['warning'] }}</span>
-    <span class="badge fail">Fail {{ overall.counts['fail'] }}</span>
-    <span class="badge err">Exec error {{ overall.counts['execution_error'] }}</span>
+  <div class="donut-wrap">
+    {% set dw = (donut['pass'] + donut['warning'])|round(1) %}
+    {% set df = (donut['pass'] + donut['warning'] + donut['fail'])|round(1) %}
+    <div class="donut" role="img"
+         aria-label="Latest-run check distribution: {{ overall.counts['pass'] }} pass, {{ overall.counts['warning'] }} warning, {{ overall.counts['fail'] }} fail, {{ overall.counts['execution_error'] }} not run (errors)"
+         style="background: conic-gradient(#28a745 0% {{ donut['pass'] }}%, #f5a623 {{ donut['pass'] }}% {{ dw }}%, #dc3545 {{ dw }}% {{ df }}%, #98a2b3 {{ df }}% 100%)">
+      <div class="donut-hole"><b>{{ fmt_pct(overall.score) }}</b><span>DQ score</span></div>
+    </div>
+    <div class="donut-legend">
+      <span class="badge pass">Pass {{ overall.counts['pass'] }} · {{ donut['pass'] }}%</span>
+      <span class="badge warn">Warning {{ overall.counts['warning'] }} · {{ donut['warning'] }}%</span>
+      <span class="badge fail">Fail {{ overall.counts['fail'] }} · {{ donut['fail'] }}%</span>
+      <span class="badge err">Not run (errors) {{ overall.counts['execution_error'] }} · {{ donut['execution_error'] }}%</span>
+    </div>
   </div>
+  <p class="note">Distribution of the latest run's checks for the selected domains. Checks that could not run (execution errors) are excluded from the DQ score — they show as Not run, never as 0%.</p>
 </section>
 
 <section class="panel">
@@ -284,69 +280,17 @@
   .at-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   #at-tables { width: 100%; min-height: 140px; }
   .steps { margin: 6px 0 10px; }
+  .donut-wrap { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; padding: 8px 0; }
+  .donut { width: 150px; height: 150px; border-radius: 50%; position: relative; flex: 0 0 auto; }
+  .donut-hole { position: absolute; inset: 27px; background: #fff; border-radius: 50%; display: grid; place-content: center; text-align: center; }
+  .donut-hole b { font-size: 20px; }
+  .donut-hole span { font-size: 11px; color: #667085; }
+  .donut-legend { display: grid; gap: 8px; }
 </style>
 {% endblock %}
 
 {% block scripts %}
 <script>
-  // Searchable domain / table chip selector for the dashboard. Chips carry an ×
-  // for removal; “All Domains” is an explicit option, and removing every chip
-  // leaves an empty (fully restricted) selection — never unrestricted access.
-  (function () {
-    const POOL = [{% for d in domain_items %}{{ d.name|tojson }}{% if not loop.last %}, {% endif %}{% endfor %}];
-    let sel = {% if sel is none %}null{% else %}{{ sel|tojson }}{% endif %};
-    const box = document.getElementById('ds-box');
-    const search = document.getElementById('ds-search');
-    const drop = document.getElementById('ds-drop');
-    const root = document.getElementById('domsel');
-    function go(list) { window.location.href = '/?domains=' + encodeURIComponent((list || []).join(',')); }
-    function goAll() { window.location.href = '/?domains=__all__'; }
-    function chip(label, onRemove) {
-      const s = document.createElement('span');
-      s.className = 'chipsel-chip';
-      s.appendChild(document.createTextNode(label));
-      const x = document.createElement('button');
-      x.type = 'button'; x.className = 'chipsel-x'; x.textContent = '×';
-      x.setAttribute('aria-label', 'Remove ' + label);
-      x.onclick = onRemove;
-      s.appendChild(x);
-      box.appendChild(s);
-    }
-    function render() {
-      box.querySelectorAll('.chipsel-chip').forEach(c => c.remove());
-      if (sel === null) chip('All Domains', function () { go([]); });
-      else sel.forEach(function (v) { chip(v, function () { go(sel.filter(s => s !== v)); }); });
-      paint();
-    }
-    function paint() {
-      const q = (search.value || '').trim().toLowerCase();
-      drop.innerHTML = '';
-      if (sel !== null) {
-        const all = document.createElement('button');
-        all.type = 'button'; all.className = 'chipsel-opt allopt'; all.textContent = 'All Domains (unrestricted)';
-        all.onclick = goAll;
-        drop.appendChild(all);
-      }
-      POOL.forEach(function (name) {
-        if (sel !== null && sel.includes(name)) return;
-        if (q && !name.toLowerCase().includes(q)) return;
-        const b = document.createElement('button');
-        b.type = 'button'; b.className = 'chipsel-opt'; b.textContent = name;
-        b.onclick = function () { go((sel || []).concat(name)); };
-        drop.appendChild(b);
-      });
-      if (!drop.children.length) {
-        const e = document.createElement('span'); e.className = 'chipsel-empty';
-        e.textContent = q ? 'No matching domains / tables' : 'All options selected';
-        drop.appendChild(e);
-      }
-    }
-    search.addEventListener('input', paint);
-    search.addEventListener('focus', function () { drop.hidden = false; paint(); });
-    document.addEventListener('click', function (e) { drop.hidden = !root.contains(e.target); });
-    render();
-  })();
-
   // Issues list: per-issue detail toggle + client-side filters. Filtering is
   // display-only — severity semantics, status permissions and backend
   // validation are untouched.
