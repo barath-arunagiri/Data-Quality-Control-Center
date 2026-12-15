@@ -10,12 +10,7 @@
   {% if request.args.get('status') %}<div class="banner ok">Status changed: {{ request.args.get('status') }}</div>{% endif %}
   {% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
 
-  <div class="um-tabs" role="tablist" aria-label="User management">
-    <button type="button" id="um-tab-add" aria-pressed="true" onclick="umTab('add')">Add User</button>
-    <button type="button" id="um-tab-edit" aria-pressed="false" onclick="umTab('edit')">Edit / Inactive</button>
-  </div>
-
-  <div id="um-add-tab">
+  <div id="um-add-tab" hidden>
     <form method="post" action="/users/add" id="um-form" class="um-form" onsubmit="return umValidate()">
       <h2 id="um-form-title">Add user</h2>
       <input type="hidden" name="orig_email" value="" id="um-orig">
@@ -34,6 +29,7 @@
           </select>
         </label>
       </div>
+      <p class="note" id="um-role-note"></p>
       <span class="note">Assigned domains / tables — search and pick chips, or explicitly choose All Domains.</span>
       <div class="chipsel" id="um-domains-chipsel"
            data-options='[{"value": "__all__", "label": "All Domains (unrestricted)"}{% for d in domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
@@ -52,7 +48,7 @@
     </form>
   </div>
 
-  <div id="um-edit-tab" hidden>
+  <div id="um-edit-tab">
     <div class="um-toolbar">
       <input type="text" id="um-search" placeholder="Search name or email…" oninput="umFilter()">
       <select id="um-frole" onchange="umFilter()">
@@ -122,12 +118,19 @@
   </div>
 </div>
 <script>
-  // Tabs: Add User vs Edit / Inactive
+  // Role permission summaries for the Add form (full matrix lives in the Role reference below)
+  var UM_ROLES = {{ roles|tojson }};
+  function umRoleNote() {
+    var s = UM_ROLES[document.getElementById('um-role').value];
+    document.getElementById('um-role-note').textContent = s
+      ? (s.summary + ' (' + (s.self_select ? 'self-select' : 'grant required') + ') — full permissions in the Role reference below.')
+      : '';
+  }
+  document.addEventListener('DOMContentLoaded', umRoleNote);
+  // Views: list by default; the Add User button (top-right) opens the form
   function umTab(which) {
     document.getElementById('um-add-tab').hidden = which !== 'add';
     document.getElementById('um-edit-tab').hidden = which !== 'edit';
-    document.getElementById('um-tab-add').setAttribute('aria-pressed', which === 'add');
-    document.getElementById('um-tab-edit').setAttribute('aria-pressed', which === 'edit');
   }
   // An empty domain selection never grants unrestricted access — reject here too.
   function umValidate() {
