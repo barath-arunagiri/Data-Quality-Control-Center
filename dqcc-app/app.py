@@ -461,9 +461,16 @@ def fetch_registered_tables(include_disabled=True):
 
 
 def table_domain_map():
-    """table_name -> registered business domain (legacy rows: domain == table name)."""
+    """table_name -> set of matchable domain tokens: its registered SCHEMA
+    (schema-level domain) and its registered business domain (legacy rows:
+    domain == table name)."""
     try:
-        return {r["table_name"]: r["domain"] for r in fetch_registered_tables(True) if r.get("domain")}
+        out = {}
+        for r in fetch_registered_tables(True):
+            toks = {t for t in (r.get("schema_name"), r.get("domain")) if t}
+            if toks:
+                out[r["table_name"]] = out.get(r["table_name"], set()) | toks
+        return out
     except Exception:
         return {}
 
@@ -1029,7 +1036,14 @@ def inject_globals():
             last_ago = ago_str(hi["last"]) if hi["last"] else None
         except Exception:
             last_ago = None
-        ctx.update(nav_domains=sorted(set(pool)), nav_sel=session.get("sel_domains"),
+        # preserve all_domains() ordering (schema-level domains first) while
+        # deduping — no alphabetical sort, so retail_raw leads the nav options
+        _seen, nav_pool = set(), []
+        for d in pool:
+            if d and d not in _seen:
+                _seen.add(d)
+                nav_pool.append(d)
+        ctx.update(nav_domains=nav_pool, nav_sel=session.get("sel_domains"),
                    nav_last_ago=last_ago, nav_sched=hi["sched"])
     return ctx
 
@@ -1171,21 +1185,33 @@ _ALL_DOMAINS_CACHE = {"at": 0.0, "v": None}
 
 
 def all_domains():
-    """Selectable business domains: registered table domains plus the legacy
-    per-table domains derived from monitors (the original POC domains are the
-    table names themselves — grants in app_users keep working unchanged).
-    Cached 60s: the top-bar selector reads it on every page (Sync Now resets)."""
+    """Selectable domains, schema-level first: the ACTUAL schemas of
+    registered tables (schema-level domains), then the registered business
+    domains, then the legacy per-table domains derived from monitors (the
+    original POC domains are the table names themselves — grants in app_users
+    keep working unchanged). Cached 60s: the top-bar selector reads it on
+    every page (Sync Now resets)."""
     if _ALL_DOMAINS_CACHE["v"] is None or time.time() - _ALL_DOMAINS_CACHE["at"] > 60:
-        doms = set()
+        out, seen = [], set()
+
+        def _add(v):
+            if v and v not in seen:
+                seen.add(v)
+                out.append(v)
         try:
-            doms |= {r["domain"] for r in fetch_registered_tables(True) if r.get("domain")}
+            reg = fetch_registered_tables(True)
+            for r in reg:
+                _add(r.get("schema_name"))       # schema-level domains first
+            for r in reg:
+                _add(r.get("domain"))            # registered business domains
         except Exception:
             pass
         try:
-            doms |= {m["table_name"] for m in fetch_monitors(include_removed=True)}
+            for t in sorted({m["table_name"] for m in fetch_monitors(include_removed=True)}):
+                _add(t)                          # legacy table-name domains
         except Exception:
             pass
-        _ALL_DOMAINS_CACHE.update({"at": time.time(), "v": sorted(doms)})
+        _ALL_DOMAINS_CACHE.update({"at": time.time(), "v": out})
     return _ALL_DOMAINS_CACHE["v"]
 
 
@@ -1425,21 +1451,21 @@ def allowed_domain():
 
 def visible_tables(tables):
     """Domain visibility: a table is visible when its NAME is in the granted
-    domain set (legacy model) OR its REGISTERED business domain is."""
+    domain set (legacy model), its REGISTERED SCHEMA is (schema-level
+    domain), or its registered business domain is."""
     dom = allowed_domain()
     if dom is None:
         return sorted(tables)
     tdoms = table_domain_map()
     return sorted(t for t in tables if t in dom
-                  or (tdoms.get(t) and tdoms[t] in dom))
+                  or bool(tdoms.get(t) and tdoms[t] & dom))
 
 
 def require_table_visible(table):
     dom = allowed_domain()
     if dom is None:
         return
-    tdom = table_domain_map().get(table)
-    if table not in dom and (tdom is None or tdom not in dom):
+    if table not in dom and not (table_domain_map().get(table) or set()) & dom:
         abort(403)
 
 
@@ -1645,8 +1671,11 @@ def dashboard():
             session["sel_domains"] = [p.strip() for p in raw.split(",") if p.strip() in poolset]
     sel = session.get("sel_domains")
 
+    _dom = allowed_domain()
+    _tdoms = table_domain_map()
     all_monitors = [m for m in fetch_monitors()
-                    if allowed_domain() is None or m["table_name"] in allowed_domain()]
+                    if _dom is None or m["table_name"] in _dom
+                    or bool(_tdoms.get(m["table_name"]) and _tdoms[m["table_name"]] & _dom)]
     deployed = [m for m in all_monitors if m["status"] == "deployed"]
     results = latest_results()
     overall = compute_scores(deployed, results)
@@ -1658,10 +1687,11 @@ def dashboard():
     # Registered tables are the hierarchy source of truth (PRD §8): a table
     # with no monitors yet shows as Not yet scored — never 0%.
     reg = fetch_registered_tables()
-    dom = allowed_domain()
+    dom = _dom
     reg_visible = [r for r in reg
                    if dom is None or r["table_name"] in dom
-                   or (r.get("domain") and r["domain"] in dom)]
+                   or (r.get("domain") and r["domain"] in dom)
+                   or (r.get("schema_name") and r["schema_name"] in dom)]
     reg_by_name = {r["table_name"]: r for r in reg_visible}
     tables = sorted(set(reg_by_name) |
                     set(visible_tables({m["table_name"] for m in all_monitors})))
@@ -1678,7 +1708,8 @@ def dashboard():
     for i in sorted(fetch_issues().values(), key=lambda x: str(x["detected_at"] or ""), reverse=True):
         if i["status"] not in OPEN_ISSUE_STATUSES:
             continue
-        if allowed_domain() is not None and i["table_name"] not in allowed_domain():
+        if _dom is not None and i["table_name"] not in _dom \
+                and not (_tdoms.get(i["table_name"]) or set()) & _dom:
             continue
         m = mon_by_id.get(i["monitor_id"])
         if not m or m["status"] != "deployed":
@@ -1813,7 +1844,12 @@ def set_domains():
     granted = (session.get("domain") or "all").strip()
     pool = (set(all_domains()) if granted.lower() == "all"
             else {d.strip() for d in granted.split(",") if d.strip()})
-    chosen = [d.strip() for d in request.form.getlist("dom") if d.strip()]
+    # the chip selector posts a single comma-joined value; explode it, and
+    # normalize the chipsel 'all' token to '__all__' (All authorized domains)
+    chosen = [p for raw in request.form.getlist("dom")
+              for p in str(raw).split(",") if p.strip()]
+    if "all" in chosen:
+        chosen = [c if c != "all" else "__all__" for c in chosen]
     if not chosen or "__all__" in chosen:
         session["sel_domains"] = None  # All authorized domains
     else:
@@ -1870,11 +1906,14 @@ def issues_page():
     rows = []
     tables_seen, assignees_seen = set(), set()
     for i in sorted(fetch_issues().values(), key=lambda x: str(x["detected_at"] or ""), reverse=True):
+        if dom is not None and i["table_name"] not in dom \
+                and not (dom_map.get(i["table_name"]) or set()) & dom:
+            continue
+        # filter dropdowns list only what this session is allowed to see —
+        # table and assignee names from inaccessible domains must not leak
         tables_seen.add(i["table_name"])
         if i["assigned_to"]:
             assignees_seen.add(i["assigned_to"])
-        if dom is not None and i["table_name"] not in dom and dom_map.get(i["table_name"]) not in dom:
-            continue
         if f_status != "__all__" and (f_status or "active") != "active" and i["status"] != f_status:
             continue
         if f_status != "__all__" and not f_status and i["status"] == "Resolved":

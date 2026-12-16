@@ -6,17 +6,19 @@
   <title>DQCC — Data Quality Control Center</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <style>
-    /* top-nav domain dropdown (PRD §4) */
-    .navdom { position: relative; }
-    .navdom > summary { cursor: pointer; list-style: none; padding: 4px 10px; border: 1px solid #d0d5dd;
-      border-radius: 8px; background: #fff; font-size: 13px; white-space: nowrap; color: #344054; }
-    .navdom > summary::-webkit-details-marker { display: none; }
-    .navdom[open] > summary { border-radius: 8px 8px 0 0; }
-    .navdom-form { position: absolute; z-index: 60; top: 100%; left: 0; background: #fff; border: 1px solid #d0d5dd;
-      padding: 10px 12px; min-width: 230px; max-height: 320px; overflow: auto; box-shadow: 0 8px 20px rgba(16,24,40,.14);
-      display: grid; gap: 4px; border-radius: 0 0 8px 8px; }
-    .navdom-opt { display: flex; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; white-space: nowrap; color: #344054; }
-    .navdom-form .primary { margin-top: 8px; width: 100%; }
+    /* top-nav searchable domain multi-select (PRD §4) — chips + search + Apply.
+       The chip selector itself (.chipsel*) lives in style.css and is shared with
+       the user-management form; only compact nav sizing is defined here. */
+    .navdom-sel { display: flex; gap: 6px; align-items: flex-start; }
+    .navdom-sel .chipsel { flex: 0 1 360px; min-width: 220px; }
+    .navdom-sel .chipsel-box { min-height: 26px; margin-bottom: 2px; }
+    .navdom-sel .chipsel-search { min-height: 26px; padding: 4px 8px; font-size: 13px; }
+    .navdom-sel .primary { margin-top: 2px; padding: 5px 12px; font-size: 13px; white-space: nowrap; }
+    /* mobile: the topbar-status strip wraps; let the selector take the full row */
+    @media (max-width: 640px) {
+      .navdom-sel { flex-wrap: wrap; width: 100%; }
+      .navdom-sel .chipsel { min-width: 0; flex: 1 1 100%; }
+    }
     .inline-form { display: inline; }
   </style>
   {% block head %}{% endblock %}
@@ -45,18 +47,20 @@
   </div>
   <div class="topbar-status">
     {% if current_user and nav_domains %}
-    <details class="navdom" id="navdom">
-      <summary title="Filter monitored tables, checks, alerts, issues and trends by business domain">Domains:
-        {%- if nav_sel is none %} All{% else %} {{ nav_sel|length }} selected{% endif %} ▾</summary>
-      <form method="post" action="/domains" class="navdom-form">
-        <input type="hidden" name="back" value="{{ request.path }}">
-        <label class="navdom-opt"><input type="checkbox" name="dom" value="__all__" {% if nav_sel is none %}checked{% endif %}> All authorized domains</label>
-        {% for d in nav_domains %}
-        <label class="navdom-opt"><input type="checkbox" name="dom" value="{{ d }}" {% if nav_sel and d in nav_sel %}checked{% endif %}> {{ d }}</label>
-        {% endfor %}
-        <button type="submit" class="primary">Apply</button>
-      </form>
-    </details>
+    <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
+          title="Filter monitored tables, checks, alerts, issues and trends by domain — schema-level domains first">
+      <input type="hidden" name="back" value="{{ request.path }}">
+      <div class="chipsel" id="navdom-chipsel"
+           data-options='[{"value": "__all__", "label": "All authorized domains"}{% for d in nav_domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
+        <div class="chipsel-box"></div>
+        <input type="hidden" name="dom" id="navdom-dom"
+               value="{{ '__all__' if nav_sel is none else nav_sel|join(',') }}">
+        <input type="text" class="chipsel-search" placeholder="Search domains…" autocomplete="off"
+               aria-label="Search domains">
+        <div class="chipsel-drop" hidden></div>
+      </div>
+      <button type="submit" class="primary">Apply</button>
+    </form>
     {% endif %}
     <span class="env-label" title="Last recorded check run (on demand or scheduled)">last sync {{ nav_last_ago or '—' }}</span>
     <span class="env-label" title="Tables with a stored schedule (reference only — runs are on demand or via the pipeline)">{{ nav_sched }} scheduled</span>
