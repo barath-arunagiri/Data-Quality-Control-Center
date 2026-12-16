@@ -6,74 +6,65 @@
     <p><strong>Monitor:</strong> {{ metric_label(m.metric) }} ({{ m.monitor_id }}){% if m.column_name %} on column {{ m.column_name }}{% endif %} · table {{ m.table_name }}</p>
     {% if metric_desc %}<p class="note">This check measures: {{ metric_desc }}</p>{% endif %}
     <p><strong>Result:</strong> observed {{ fmt_obs(m.metric, r.observed_value) }} vs limit {{ fmt_obs(m.metric, m.threshold) }} → <span class="badge {{ klasses[r.status] }}">{{ r.status }}</span></p>
-    <p class="note">Result recorded at {{ r.executed_at }}; the evidence behind this diagnosis was re-queried live at diagnosis time — the data may have changed since.</p>
-    <p class="note">The status above is the rule engine's outcome. The sections below are this AI diagnosis, kept separate from it. Verified evidence is always shown apart from AI explanations.</p>
+    <p class="note">The result above is the rule engine's outcome. Everything below is AI advice from evidence re-queried live at diagnosis time — keep the two separate.</p>
   </div>
 
+  {% if d %}
   <div class="diag-sec">
-    <h3>What happened</h3>
-    <p class="diag-plain">{{ finding(m, r) }}</p>
-    {% if d %}
+    <h3>Verdict</h3>
     <p class="diag-plain"><strong>{{ d.classification }}</strong> — {{ d.issue_summary }}</p>
+    {% if d.business_impact %}<p class="diag-plain"><strong>Impact:</strong> {{ d.business_impact }}</p>{% endif %}
     {% if d.supporting_evidence %}
     <p class="diag-sec-label">Verified evidence</p>
     <ul class="diag-list">{% for b in d.supporting_evidence %}<li>{{ b }}</li>{% endfor %}</ul>
     {% endif %}
-    {% if d.data_and_business_context %}
-    <p class="diag-sec-label">Data & business context</p>
-    <p class="diag-plain">{{ d.data_and_business_context }}</p>
-    {% endif %}
-    {% else %}
-    <p class="note">The model did not return a valid structured diagnosis — showing its raw output below.</p>
-    {% endif %}
-    <details class="sqlitem diag-ev">
-      <summary>Verified evidence recorded at run time (queried from the data)</summary>
-      <pre>{{ r.evidence }}</pre>
-    </details>
-    {% if not d %}<pre class="diagnosis">{{ raw }}</pre>{% endif %}
   </div>
 
   <div class="diag-sec">
-    <h3>Why it might have happened</h3>
-    <p class="note">Possible explanations — NOT verified facts. Verify before acting.</p>
-    {% if d and d.possible_root_causes %}
+    <h3>What to do next</h3>
+    {% if d.recommended_actions %}
+    <ul class="diag-list">{% for b in d.recommended_actions %}<li>{{ b }}</li>{% endfor %}</ul>
+    {% else %}<p class="empty">No recommended actions available.</p>{% endif %}
+  </div>
+
+  <details class="sqlitem diag-ev">
+    <summary>Why it might have happened — {{ d.possible_root_causes|length }} possible cause(s), not verified facts</summary>
+    {% if d.possible_root_causes %}
     <ul class="diag-list">{% for b in d.possible_root_causes %}<li>{{ b }}</li>{% endfor %}</ul>
-    {% else %}<p class="empty">No possible causes available.</p>{% endif %}
-    {% if d and d.business_impact %}<p class="diag-plain"><strong>Business impact:</strong> {{ d.business_impact }}</p>{% endif %}
-    {% if d and d.missing_context %}
+    {% else %}<p class="empty">No possible causes suggested.</p>{% endif %}
+    {% if d.data_and_business_context %}<p class="diag-plain"><strong>Context:</strong> {{ d.data_and_business_context }}</p>{% endif %}
+    {% if d.missing_context %}
     <p class="diag-sec-label">Missing business context</p>
     <ul class="diag-list">{% for b in d.missing_context %}<li>{{ b }}</li>{% endfor %}</ul>
     {% endif %}
-  </div>
+  </details>
 
-  <div class="diag-sec">
-    <h3>What should I do next</h3>
-    {% if d and d.recommended_actions %}
-    <ul class="diag-list">{% for b in d.recommended_actions %}<li>{{ b }}</li>{% endfor %}</ul>
-    {% else %}<p class="empty">No recommended actions available.</p>{% endif %}
-    {% if d and d.diagnostic_sql %}
-    <details class="sqlitem diag-ev">
-      <summary>Diagnostic SQL — read-only suggestions</summary>
-      {% for s in d.diagnostic_sql %}<pre>{{ s }}</pre>{% endfor %}
-    </details>
-    {% endif %}
-  </div>
+  <details class="sqlitem diag-ev">
+    <summary>Evidence recorded at run time (queried from the data)</summary>
+    <pre>{{ r.evidence }}</pre>
+  </details>
+
+  {% if d.diagnostic_sql %}
+  <details class="sqlitem diag-ev">
+    <summary>Diagnostic SQL — read-only suggestions</summary>
+    {% for s in d.diagnostic_sql %}<pre>{{ s }}</pre>{% endfor %}
+  </details>
+  {% endif %}
 
   {% if dedup_relevant %}
-  <div class="panel diag-card">
-    <h2>Deduplication safety assessment</h2>
-    <p><span class="badge {{ safety.klass }}">{{ safety.final }}</span>
-      <span class="note">deterministic verdict — the AI cannot override it</span></p>
-    {% if safety.ai and safety.ai != safety.final %}
-    <p class="note">AI suggested {{ safety.ai }}; overridden by the safety layer.</p>
-    {% endif %}
-    {% if safety.classification_override %}
-    <p class="note">Deterministic classification override: {{ safety.classification_override }}.</p>
-    {% endif %}
+  <details class="sqlitem diag-ev">
+    <summary>Deduplication safety assessment — <span class="badge {{ safety.klass }}">{{ safety.final }}</span> (deterministic; the AI cannot override it)</summary>
+    {% if safety.ai and safety.ai != safety.final %}<p class="note">AI suggested {{ safety.ai }}; overridden by the safety layer.</p>{% endif %}
+    {% if safety.classification_override %}<p class="note">Deterministic classification override: {{ safety.classification_override }}.</p>{% endif %}
     <p class="diag-plain">{{ safety.evidence }}</p>
     <ul class="diag-list">{% for b in safety.reasoning %}<li>{{ b }}</li>{% endfor %}</ul>
     {% if safety.next_steps %}<p class="diag-plain"><strong>Next step:</strong> {{ safety.next_steps }}</p>{% endif %}
-  </div>
+  </details>
+  {% endif %}
+  {% else %}
+  <p class="note">The model did not return a valid structured diagnosis — raw output below.</p>
+  <details class="sqlitem diag-ev"><summary>Model raw output</summary><pre class="diagnosis">{{ raw }}</pre></details>
+  <details class="sqlitem diag-ev"><summary>Verified evidence recorded at run time</summary><pre>{{ r.evidence }}</pre></details>
   {% endif %}
 
   <div class="actions"><a class="btn" href="/table/{{ table }}">← back to {{ table }}</a></div>

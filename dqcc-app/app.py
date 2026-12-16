@@ -2961,25 +2961,27 @@ def build_diagnosis_prompt(m, r, ctx, history, ev_blocks):
         "these keys:\n"
         '{"classification": one of DATA_QUALITY_ISSUE, NORMAL_DATA_BEHAVIOUR, '
         'INCORRECT_MONITOR_CONFIGURATION, REQUIRES_REVIEW,\n'
-        ' "issue_summary": string,\n'
-        ' "supporting_evidence": [strings - verified facts taken ONLY from the collected '
-        'evidence above; never invent records],\n'
-        ' "data_and_business_context": string - the registered grain, keys and rules that '
-        'apply to this verdict, or exactly what context is missing,\n'
-        ' "possible_root_causes": [strings - clearly possible explanations, not verified facts],\n'
-        ' "business_impact": string,\n'
+        ' "issue_summary": string - one or two short sentences,\n'
+        ' "supporting_evidence": [at most 3 strings - the most important verified facts, taken '
+        'ONLY from the collected evidence above; never invent records],\n'
+        ' "data_and_business_context": string - at most 2 sentences: the registered grain, keys '
+        'and rules that apply, or exactly what context is missing,\n'
+        ' "possible_root_causes": [at most 3 strings - possible explanations, not verified '
+        'facts; one short sentence each],\n'
+        ' "business_impact": string - one sentence,\n'
         ' "deduplication_required": one of REQUIRED, NOT_REQUIRED, REQUIRES_VERIFICATION, '
         'NOT_APPLICABLE - use NOT_APPLICABLE unless the check concerns duplicate keys; never '
         'say REQUIRED without confirmed table grain,\n'
-        ' "recommended_actions": [strings],\n'
-        ' "diagnostic_sql": [strings - single read-only SELECT statements],\n'
-        ' "missing_context": [strings - business facts that were unavailable and would change '
-        'the assessment]}\n'
+        ' "recommended_actions": [at most 3 strings - ordered by priority, one short '
+        'sentence each],\n'
+        ' "diagnostic_sql": [at most 2 strings - single read-only SELECT statements],\n'
+        ' "missing_context": [at most 3 strings - one short line each]}\n'
         "Rules: keep the monitor status (pass/fail) separate from the classification. If the "
         "table grain says the checked key legitimately repeats, classify "
         "INCORRECT_MONITOR_CONFIGURATION rather than recommending deduplication. If business "
         "context is missing or ambiguous, prefer REQUIRES_REVIEW and list what is missing. "
-        "Distinguish verified findings from possible explanations. A deterministic safety "
+        "Distinguish verified findings from possible explanations. Be concise: short "
+        "sentences, no filler - respect every cap above. A deterministic safety "
         "layer validates your deduplication verdict afterwards: REQUIRED survives only when "
         "the compared duplicate records are fully identical AND the registered context "
         "explicitly confirms the retention rule; differing business values, timestamp-only "
@@ -3017,6 +3019,10 @@ def _parse_diagnosis_json(text):
     # governance: display only single, read-only SELECT statements
     out["diagnostic_sql"] = [s for s in out["diagnostic_sql"]
                              if s.upper().startswith("SELECT") and s.count(";") <= 1]
+    # conciseness: enforce the per-field caps even when the model ignores them
+    for k, cap in (("supporting_evidence", 3), ("possible_root_causes", 3),
+                   ("recommended_actions", 3), ("diagnostic_sql", 2), ("missing_context", 3)):
+        out[k] = out[k][:cap]
     return out
 
 
