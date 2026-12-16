@@ -23,27 +23,41 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">DQCC <span>Data Quality Control Center</span></div>
-  <nav>
-    <a href="{{ url_for('dashboard') }}">Dashboard</a>
-    <a href="/issues">Issues</a>
-    {% if is_admin %}<a href="{{ url_for('users_page') }}">Users</a>{% endif %}
-  </nav>
-  {% if current_user and nav_domains %}
-  <details class="navdom" id="navdom">
-    <summary title="Filter monitored tables, checks, alerts, issues and trends by business domain">Domains:
-      {%- if nav_sel is none %} All{% else %} {{ nav_sel|length }} selected{% endif %} ▾</summary>
-    <form method="post" action="/domains" class="navdom-form">
-      <input type="hidden" name="back" value="{{ request.path }}">
-      <label class="navdom-opt"><input type="checkbox" name="dom" value="__all__" {% if nav_sel is none %}checked{% endif %}> All authorized domains</label>
-      {% for d in nav_domains %}
-      <label class="navdom-opt"><input type="checkbox" name="dom" value="{{ d }}" {% if nav_sel and d in nav_sel %}checked{% endif %}> {{ d }}</label>
-      {% endfor %}
-      <button type="submit" class="primary">Apply</button>
-    </form>
-  </details>
-  {% endif %}
-  <div class="topbar-right">
+  <div class="topbar-main">
+    <div class="brand">DQCC <span>Data Quality Control Center</span></div>
+    <nav>
+      <a href="{{ url_for('dashboard') }}">Dashboard</a>
+      <a href="/issues">Issues</a>
+      {% if is_admin %}<a href="{{ url_for('users_page') }}">Users</a>{% endif %}
+    </nav>
+    <div class="topbar-right">
+      {% if current_user %}
+      <div class="user-block">
+        <div class="userchip">
+          <span class="avatar">{{ current_user[0]|upper }}</span>
+          <span class="user-name">{{ current_user }}</span>
+          <span class="role-badge">{{ current_role }}</span>
+        </div>
+        <a class="logout" href="/logout">Sign out</a>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  <div class="topbar-status">
+    {% if current_user and nav_domains %}
+    <details class="navdom" id="navdom">
+      <summary title="Filter monitored tables, checks, alerts, issues and trends by business domain">Domains:
+        {%- if nav_sel is none %} All{% else %} {{ nav_sel|length }} selected{% endif %} ▾</summary>
+      <form method="post" action="/domains" class="navdom-form">
+        <input type="hidden" name="back" value="{{ request.path }}">
+        <label class="navdom-opt"><input type="checkbox" name="dom" value="__all__" {% if nav_sel is none %}checked{% endif %}> All authorized domains</label>
+        {% for d in nav_domains %}
+        <label class="navdom-opt"><input type="checkbox" name="dom" value="{{ d }}" {% if nav_sel and d in nav_sel %}checked{% endif %}> {{ d }}</label>
+        {% endfor %}
+        <button type="submit" class="primary">Apply</button>
+      </form>
+    </details>
+    {% endif %}
     <span class="env-label" title="Last recorded check run (on demand or scheduled)">last sync {{ nav_last_ago or '—' }}</span>
     <span class="env-label" title="Tables with a stored schedule (reference only — runs are on demand or via the pipeline)">{{ nav_sched }} scheduled</span>
     <form method="post" action="/sync" class="inline-form" title="Refresh cached catalog, registration and domain data — never runs checks">
@@ -51,16 +65,6 @@
       <button class="btn" type="submit">Sync Now</button>
     </form>
     <span class="env-label">{{ catalog }}.{{ schema }}</span>
-    {% if current_user %}
-    <div class="user-block">
-      <div class="userchip">
-        <span class="avatar">{{ current_user[0]|upper }}</span>
-        <span class="user-name">{{ current_user }}</span>
-        <span class="role-badge">{{ current_role }}</span>
-      </div>
-      <a class="logout" href="/logout">Sign out</a>
-    </div>
-    {% endif %}
   </div>
 </header>
 <main>

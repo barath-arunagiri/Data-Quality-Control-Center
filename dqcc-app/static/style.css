@@ -4,7 +4,13 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); }
-.topbar { display: flex; align-items: center; gap: 24px; padding: 14px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.topbar { background: var(--panel); border-bottom: 1px solid var(--line); }
+.topbar-main { display: flex; align-items: center; gap: 24px; padding: 14px 24px 10px; }
+.topbar-status { display: flex; align-items: center; gap: 18px; padding: 7px 24px; border-top: 1px solid var(--line); background: #fbfcfd; flex-wrap: wrap; }
+.topbar-status .env-label { font-size: 12px; }
+.topbar-status .btn { padding: 3px 10px; font-size: 12px; }
+.topbar-status .navdom > summary { padding: 2px 8px; font-size: 12px; }
+.topbar-status .inline-form { margin: 0; }
 .brand { font-size: 20px; font-weight: 700; color: var(--accent); }
 .brand span { font-size: 13px; color: var(--muted); font-weight: 400; margin-left: 8px; }
 .topbar nav a { color: var(--text); text-decoration: none; margin-right: 16px; }
@@ -73,7 +79,7 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .back { font-size: 13px; color: var(--muted); text-decoration: none; margin-left: 12px; }
 
 @media (max-width: 900px) {
-  .topbar { flex-wrap: wrap; row-gap: 10px; }
+  .topbar-main { flex-wrap: wrap; row-gap: 10px; }
   .topbar-right { margin-left: 0; }
 }
 
