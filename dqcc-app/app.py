@@ -1550,7 +1550,8 @@ def users_page():
     users = [{"email": r[0], "user_name": r[1], "role": r[2], "domain": r[3],
               "granted_by": r[4], "granted_at": r[5], "status": r[6],
               "updated_at": r[7]} for r in rows]
-    return render_template("users.html", users=users, roles=ROLES, domains=all_domains())
+    return render_template("users.html", users=users, roles=ROLES, domains=all_domains(),
+                           fragment=bool(request.args.get("fragment")))
 
 
 USER_STATUS = ("active", "inactive")
@@ -1585,8 +1586,12 @@ def add_user():
         q(f"INSERT INTO {APP_USERS_TABLE} (email, user_name, role, granted_by, granted_at, status, domain, updated_at) "
           f"VALUES ('{esc(email)}', '{esc(name)}', '{esc(role)}', '{esc(session.get('user') or 'admin')}', "
           f"'{now}', '{esc(status)}', '{esc(domain)}', '{now}')")
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?users=1&umsg={quote('User added: ' + email)}")
         return redirect(f"/users?added={quote(email)}")
     except Exception as exc:
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?users=1&uerr={quote(str(exc)[:300])}")
         return redirect(f"/users?error={quote(str(exc)[:300])}")
 
 
@@ -1628,8 +1633,12 @@ def edit_user():
           f"status = '{esc(status)}', domain = '{esc(domain)}', updated_at = '{now}' "
           f"WHERE lower(email) = '{esc(orig)}'")
         _INACTIVE_CACHE["at"] = 0.0
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?users=1&umsg={quote('User updated: ' + email)}")
         return redirect(f"/users?updated={quote(email)}")
     except Exception as exc:
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?users=1&uerr={quote(str(exc)[:300])}")
         return redirect(f"/users?error={quote(str(exc)[:300])}")
 
 
@@ -1650,8 +1659,12 @@ def set_user_status():
         q(f"UPDATE {APP_USERS_TABLE} SET status = '{esc(status)}', updated_at = '{now}' "
           f"WHERE lower(email) = '{esc(email)}'")
         _INACTIVE_CACHE["at"] = 0.0  # lockout check sees the change immediately
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?users=1&umsg={quote(f'{email}: {status}')}")
         return redirect(f"/users?status={quote(f'{email}: {status}')}")
     except Exception as exc:
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?users=1&uerr={quote(str(exc)[:300])}")
         return redirect(f"/users?error={quote(str(exc)[:300])}")
 
 
@@ -1960,13 +1973,19 @@ def set_issue_state(monitor_id):
     ensure_issue_support()
     issue = fetch_issues().get(monitor_id)
     if not issue:
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?error={quote('no issue exists for this monitor yet — it has not failed')}")
         return redirect(f"/issues?error={quote('no issue exists for this monitor yet — it has not failed')}")
     status = (request.form.get("status") or "").strip()
     assigned_to = (request.form.get("assigned_to") or "").strip()
     note = (request.form.get("note") or "").strip()
     if status not in ISSUE_STATUSES:
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?error={quote('invalid status')}")
         return redirect(f"/issues?error={quote('invalid status')}")
     if status == "Resolved" and _latest_result_status(monitor_id) != "pass":
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?error={quote('cannot resolve: the check has not passed since the failure (revalidation required)')}")
         return redirect(f"/issues?error={quote('cannot resolve: the check has not passed since the failure (revalidation required)')}")
     now = now_str()
     upd = (f"status = '{esc(status)}', updated_at = '{now}', "
@@ -1977,6 +1996,8 @@ def set_issue_state(monitor_id):
     q(f"UPDATE {issues_table()} SET {upd} WHERE monitor_id = '{esc(monitor_id)}'")
     _issue_history(monitor_id, issue["status"], status, session.get("user") or "",
                    note or "manual update")
+    if request.form.get("from") == "workspace":
+        return redirect(f"/?msg={quote(f'{monitor_id}: {status}')}")
     return redirect(f"/issues?msg={quote(f'{monitor_id}: {status}')}")
 
 
@@ -2109,7 +2130,18 @@ def table_page(table):
                            results=results, columns=columns, column_types=column_types,
                            settings=fetch_settings(),
                            stats=stats, metrics=METRICS, severities=SEVERITIES,
-                           schedules=SCHEDULES)
+                           schedules=SCHEDULES, fragment=bool(request.args.get("fragment")))
+
+
+def _after_action(table, suffix):
+    """Unified workspace: embedded fragments POST with from=workspace, so send
+    those users back to the dashboard with the confirmation banner and the
+    inspector auto-expanded. Direct /table/<t> pages keep the original
+    behaviour (deep links and back-compat)."""
+    if request.form.get("from") == "workspace":
+        # suffix starts with "?" but the URL already carries ?table= — join with &
+        return redirect(f"/?table={quote(table)}{suffix.replace('?', '&', 1)}")
+    return redirect(f"/table/{table}{suffix}")
 
 
 @app.route("/table/<table>/run", methods=["POST"])
@@ -2117,7 +2149,7 @@ def run_table(table):
     require_rank(3)  # DQCC_05 / URS matrix: Data Ops+ runs checks
     _ident_or_404(table)
     run_id, _n = run_checks(tables=[table])
-    return redirect(f"/table/{table}?ran={run_id}")
+    return _after_action(table, f"?ran={run_id}")
 
 
 @app.route("/table/<table>/schedule", methods=["POST"])
@@ -2133,7 +2165,7 @@ def set_schedule(table):
       f"ON t.table_name = s.table_name "
       f"WHEN MATCHED THEN UPDATE SET schedule = s.schedule, updated_at = s.updated_at "
       f"WHEN NOT MATCHED THEN INSERT (table_name, schedule, updated_at) VALUES (s.table_name, s.schedule, s.updated_at)")
-    return redirect(f"/table/{table}?schedule={schedule}")
+    return _after_action(table, f"?schedule={schedule}")
 
 
 @app.route("/table/<table>/add-monitor", methods=["POST"])
@@ -2251,9 +2283,9 @@ def add_monitor(table):
                     f"'pending', '{now}', '{now}'")
             q(f"INSERT INTO {cur_catalog()}.dqcc_config.monitors ({cols}) VALUES ({vals})")
             added.append(monitor_id)
-        return redirect(f"/table/{table}?added={quote(', '.join(added))}")
+        return _after_action(table, f"?added={quote(', '.join(added))}")
     except Exception as exc:
-        return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
+        return _after_action(table, f"?error={quote(str(exc)[:300])}")
 
 
 @app.route("/table/<table>/deploy/<monitor_id>", methods=["POST"])
@@ -2262,7 +2294,7 @@ def deploy_monitor(table, monitor_id):
     _ident_or_404(table)
     q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET status = 'deployed', updated_at = '{now_str()}' "
       f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
-    return redirect(f"/table/{table}?deployed={monitor_id}")
+    return _after_action(table, f"?deployed={monitor_id}")
 
 
 @app.route("/table/<table>/cancel/<monitor_id>", methods=["POST"])
@@ -2270,7 +2302,7 @@ def cancel_monitor(table, monitor_id):
     require_rank(4)  # FR-16 gate: Data Engineer+ only
     _ident_or_404(table)
     q(f"DELETE FROM {cur_catalog()}.dqcc_config.monitors WHERE monitor_id = '{esc(monitor_id)}' AND status = 'pending'")
-    return redirect(f"/table/{table}?cancelled={monitor_id}")
+    return _after_action(table, f"?cancelled={monitor_id}")
 
 
 @app.route("/table/<table>/remove/<monitor_id>", methods=["POST"])
@@ -2280,7 +2312,7 @@ def remove_monitor(table, monitor_id):
     # audit-friendly: flag as removed (kept, never executed) instead of deleting
     q(f"UPDATE {cur_catalog()}.dqcc_config.monitors SET status = 'removed', updated_at = '{now_str()}' "
       f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed'")
-    return redirect(f"/table/{table}?removed={monitor_id}")
+    return _after_action(table, f"?removed={monitor_id}")
 
 
 @app.route("/table/<table>/edit-monitor/<monitor_id>", methods=["POST"])
@@ -2319,9 +2351,9 @@ def edit_monitor(table, monitor_id):
           f"pending_severity = '{esc(severity)}', proposed_by = '{esc(actor)}', proposed_at = '{now}' "
           f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed'")
         _log_monitor_edit(m, "proposed", threshold, weight, severity, actor, now)
-        return redirect(f"/table/{table}?edit-saved={monitor_id}")
+        return _after_action(table, f"?edit-saved={monitor_id}")
     except Exception as exc:
-        return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
+        return _after_action(table, f"?error={quote(str(exc)[:300])}")
 
 
 @app.route("/table/<table>/deploy-edit/<monitor_id>", methods=["POST"])
@@ -2348,9 +2380,9 @@ def deploy_edit(table, monitor_id):
           f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed' AND pending_threshold IS NOT NULL")
         _log_monitor_edit(m, "deployed", m["pending_threshold"], m["pending_weight"],
                           m["pending_severity"], actor, now)
-        return redirect(f"/table/{table}?edit-deployed={monitor_id}")
+        return _after_action(table, f"?edit-deployed={monitor_id}")
     except Exception as exc:
-        return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
+        return _after_action(table, f"?error={quote(str(exc)[:300])}")
 
 
 @app.route("/table/<table>/discard-edit/<monitor_id>", methods=["POST"])
@@ -2373,9 +2405,9 @@ def discard_edit(table, monitor_id):
           f"WHERE monitor_id = '{esc(monitor_id)}' AND status = 'deployed' AND pending_threshold IS NOT NULL")
         _log_monitor_edit(m, "discarded", m["pending_threshold"], m["pending_weight"],
                           m["pending_severity"], actor, now)
-        return redirect(f"/table/{table}?edit-discarded={monitor_id}")
+        return _after_action(table, f"?edit-discarded={monitor_id}")
     except Exception as exc:
-        return redirect(f"/table/{table}?error={quote(str(exc)[:300])}")
+        return _after_action(table, f"?error={quote(str(exc)[:300])}")
 
 
 # ---------------- Data Quality Diagnosis (context-aware, advisory only) ------
@@ -3084,11 +3116,16 @@ def diagnose(table, monitor_id):
     require_rank(1)  # URS matrix: diagnosis is open to every role; advisory and read-only
     _ident_or_404(table)
     require_table_visible(table)  # steward domain scoping still applies
+    frag = bool(request.args.get("fragment"))  # workspace drawer fetch (async fragment)
     m = next((x for x in fetch_monitors() if x["monitor_id"] == monitor_id), None)
     if not m:
+        if frag:
+            return "<p class='empty'>Unknown monitor — it may have been removed.</p>"
         return redirect(f"/table/{table}?error=Unknown+monitor+{monitor_id}")
     r = diagnosis_latest_result(monitor_id)
     if not r:
+        if frag:
+            return "<p class='empty'>No recorded result yet for this monitor — run the checks first.</p>"
         return redirect(f"/table/{table}?error=No+recorded+result+yet+for+{monitor_id}")
     ctx = fetch_table_context(table)
     try:
@@ -3102,7 +3139,9 @@ def diagnose(table, monitor_id):
                                  (parsed or {}).get("deduplication_required") or "")
     return render_template("diagnose.html", table=table, m=m, r=r, d=parsed, raw=raw,
                            model=AI_MODEL, metric_desc=METRICS.get(m["metric"], ""),
-                           dedup_relevant=m["metric"] in DEDUP_METRICS, safety=safety)
+                           dedup_relevant=m["metric"] in DEDUP_METRICS, safety=safety,
+                           history=history, issue=fetch_issues().get(monitor_id),
+                           fragment=frag)
 
 
 if __name__ == "__main__":

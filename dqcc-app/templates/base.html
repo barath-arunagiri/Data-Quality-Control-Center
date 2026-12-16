@@ -27,12 +27,13 @@
 <header class="topbar">
   <div class="topbar-main">
     <div class="brand">DQCC <span>Data Quality Control Center</span></div>
-    <nav>
-      <a href="{{ url_for('dashboard') }}">Dashboard</a>
-      <a href="/issues">Issues</a>
-      {% if is_admin %}<a href="{{ url_for('users_page') }}">Users</a>{% endif %}
-    </nav>
+    {# unified single-page workspace: no separate page tabs — dashboard, issues
+       and user management all live on the dashboard (#) #}
     <div class="topbar-right">
+      {% if is_admin %}
+      <button class="btn" type="button" id="um-open-btn" onclick="dqccUsersPanel(true)"
+              title="User Management (Platform Admin only)">Users</button>
+      {% endif %}
       {% if current_user %}
       <div class="user-block">
         <div class="userchip">
@@ -75,6 +76,25 @@
 {% if request.args.get('synced') %}<div class="banner ok">Cached catalog, registration and domain data refreshed.</div>{% endif %}
 {% block content %}{% endblock %}
 </main>
+<!-- Unified workspace overlays: AI Diagnosis drawer (right side, responsive) and
+     the admin-only User Management side panel. Content loads asynchronously via
+     ?fragment=1; state survives POST redirects by reopening from ?table= / ?users=1. -->
+<div class="modal-backdrop" id="diag-backdrop" hidden onclick="dqccDiagClose()"></div>
+<aside class="dqcc-drawer" id="diag-drawer" role="dialog" aria-modal="true" aria-label="AI Diagnosis" hidden>
+  <div class="modal-head">
+    <h3 id="diag-title">AI Diagnosis</h3>
+    <button type="button" class="modal-x" onclick="dqccDiagClose()" aria-label="Close diagnosis drawer">×</button>
+  </div>
+  <div class="dqcc-drawer-body" id="diag-body"></div>
+</aside>
+<div class="modal-backdrop" id="um-panel-backdrop" hidden onclick="dqccUsersPanel(false)"></div>
+<aside class="dqcc-drawer dqcc-panel" id="um-panel" role="dialog" aria-modal="true" aria-label="User Management" hidden>
+  <div class="modal-head">
+    <h3>User Management</h3>
+    <button type="button" class="modal-x" onclick="dqccUsersPanel(false)" aria-label="Close user management">×</button>
+  </div>
+  <div class="dqcc-drawer-body" id="um-panel-body"></div>
+</aside>
 <footer class="foot">
   AI output is suggestion-only; no data or configuration changes without explicit human confirmation.
   Alerts are derived from check results; roles are enforced at login.
@@ -177,7 +197,106 @@
     hidden.value = value || '';
     if (cs.__sync) cs.__sync();
   }
-  document.addEventListener('DOMContentLoaded', function () { dqccChipInit(document); });
+  // ---------- unified workspace: async fragments, inspector, drawer, panel ----------
+  // Injected fragments carry <script> tags that innerHTML will NOT execute —
+  // re-create each element so the inspector's form logic runs after injection.
+  function dqccRunScripts(root) {
+    (root || document).querySelectorAll('script').forEach(function (old) {
+      const s = document.createElement('script');
+      s.textContent = old.textContent;
+      old.parentNode.replaceChild(s, old);
+    });
+  }
+  // Fragments live inside the workspace: their mutations must return to the
+  // dashboard (banner + inspector re-expanded) instead of a standalone page.
+  function dqccTagForms(root) {
+    (root || document).querySelectorAll('form[method="post"]').forEach(function (f) {
+      if (!f.querySelector('input[name="from"]')) {
+        const h = document.createElement('input');
+        h.type = 'hidden'; h.name = 'from'; h.value = 'workspace';
+        f.appendChild(h);
+      }
+    });
+  }
+  function dqccLoad(url, target, cb) {
+    return fetch(url, {credentials: 'same-origin'})
+      .then(function (r) { return r.text(); })
+      .then(function (html) {
+        target.innerHTML = html;
+        dqccRunScripts(target);
+        dqccTagForms(target);
+        if (cb) cb();
+      });
+  }
+  // Table Inspector: click a monitored table to expand it inside the dashboard.
+  // One inspector at a time; the open table persists across POST redirects
+  // via the ?table= param the server sets.
+  function dqccInspect(table) {
+    const slot = document.getElementById('insp-' + table);
+    if (!slot) return;
+    if (!slot.hidden) { dqccCloseInspect(table); return; }
+    document.querySelectorAll('.inspector-slot').forEach(function (s) {
+      s.hidden = true; s.innerHTML = '';
+    });
+    document.querySelectorAll('.tree-row.insp-open').forEach(function (r) {
+      r.classList.remove('insp-open');
+    });
+    slot.hidden = false;
+    const row = document.getElementById('treerow-' + table);
+    if (row) { row.classList.add('insp-open'); row.scrollIntoView({block: 'nearest', behavior: 'smooth'}); }
+    slot.innerHTML = '<p class="note">Loading Table Inspector…</p>';
+    dqccLoad('/table/' + encodeURIComponent(table) + '?fragment=1', slot)
+      .catch(function () { slot.innerHTML = '<p class="empty">The inspector could not be loaded.</p>'; });
+    try { localStorage.setItem('dqccOpenTable', table); } catch (e) {}
+  }
+  function dqccCloseInspect(table) {
+    const slot = document.getElementById('insp-' + table);
+    const row = document.getElementById('treerow-' + table);
+    if (slot) { slot.hidden = true; slot.innerHTML = ''; }
+    if (row) row.classList.remove('insp-open');
+    try { localStorage.removeItem('dqccOpenTable'); } catch (e) {}
+  }
+  // AI Diagnosis drawer: replaces the standalone diagnosis page. Evidence is
+  // re-queried live server-side; the drawer stays advisory and read-only.
+  function dqccDiagOpen(table, mid) {
+    document.getElementById('diag-backdrop').hidden = false;
+    const dw = document.getElementById('diag-drawer');
+    dw.hidden = false;
+    document.getElementById('diag-title').textContent = 'AI Diagnosis — ' + mid;
+    const body = document.getElementById('diag-body');
+    body.innerHTML = '<p class="note">Investigating — re-querying live evidence and running the AI diagnosis…</p>';
+    dqccLoad('/table/' + encodeURIComponent(table) + '/diagnose/' + encodeURIComponent(mid) + '?fragment=1', body)
+      .catch(function () { body.innerHTML = '<p class="empty">Diagnosis could not be loaded.</p>'; });
+  }
+  function dqccDiagClose() {
+    document.getElementById('diag-backdrop').hidden = true;
+    document.getElementById('diag-drawer').hidden = true;
+  }
+  // Admin-only User Management side panel (loads the users fragment).
+  function dqccUsersPanel(open) {
+    const bd = document.getElementById('um-panel-backdrop');
+    const pn = document.getElementById('um-panel');
+    const body = document.getElementById('um-panel-body');
+    if (!bd || !pn) return;
+    if (!open || !pn.hidden) { bd.hidden = true; pn.hidden = true; return; }
+    bd.hidden = false; pn.hidden = false;
+    if (pn.__loaded) return;
+    body.innerHTML = '<p class="note">Loading User Management…</p>';
+    dqccLoad('/users?fragment=1', body).then(function () { pn.__loaded = true; })
+      .catch(function () { body.innerHTML = '<p class="empty">User Management could not be loaded.</p>'; });
+  }
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { dqccDiagClose(); dqccUsersPanel(false); }
+  });
+  // Restore workspace state after a POST redirect or reload: re-expand the
+  // inspector (?table=) and reopen User Management (?users=1).
+  document.addEventListener('DOMContentLoaded', function () {
+    dqccChipInit(document);
+    const p = new URLSearchParams(location.search);
+    const want = p.get('table');
+    if (want && document.getElementById('insp-' + want)) dqccInspect(want);
+    if (p.get('users') === '1' && document.getElementById('um-panel')) dqccUsersPanel(true);
+  });
 </script>
 {% block scripts %}{% endblock %}
 </body>

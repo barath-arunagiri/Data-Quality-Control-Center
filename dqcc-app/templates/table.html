@@ -1,7 +1,7 @@
-{% extends "base.html" %}
+{% extends "_bare.html" if fragment else "base.html" %}
 {% block content %}
 
-<h1 class="table-title">{{ table }} <a class="back" href="/">← Dashboard</a></h1>
+{% if not fragment %}<h1 class="table-title">{{ table }} <a class="back" href="/">← Dashboard</a></h1>{% endif %}
 
 {% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} completed — results below.</div>{% endif %}
 {% if request.args.get('added') %}<div class="banner ok">Monitor {{ request.args.get('added') }} added as PENDING — review below, then Deploy.</div>{% endif %}
@@ -18,11 +18,14 @@
   <div class="panel-head">
     <h2>Quality checks · DQ score {{ fmt_pct(stats.score) }} ({{ stats.earned_weight }}/{{ stats.total_weight }} weight)
       {% set sh = health(stats.score) %}<span class="pill {{ sh[1] }}">{{ sh[0] }}</span></h2>
-    {% if can_run %}
-    <form method="post" action="/table/{{ table }}/run">
-      <button class="primary">Run all checks</button>
-    </form>
-    {% endif %}
+    <div class="row-actions">
+      {% if can_author %}<button class="primary" type="button" onclick="openAddModal()">Add Monitor</button>{% endif %}
+      {% if can_run %}
+      <form method="post" action="/table/{{ table }}/run">
+        <button class="primary">Run all checks</button>
+      </form>
+      {% endif %}
+    </div>
   </div>
   <input class="tree-search" type="text" placeholder="Filter checks by name, column or monitor id…" oninput="dqccFilter(this, '#mon-grid tbody tr')">
   <div class="table-scroll">
@@ -46,7 +49,7 @@
       <td class="action-col">
         <div class="row-actions">
         {% if m.monitor_id in results and results[m.monitor_id].status in ('fail', 'warning') %}
-          <a class="btn" href="/table/{{ table }}/diagnose/{{ m.monitor_id }}">Diagnose Issue</a>
+          <button class="btn" type="button" onclick="dqccDiagOpen('{{ table }}', '{{ m.monitor_id }}')">Diagnose Issue</button>
         {% endif %}
         <button class="btn" type="button" onclick="toggleDetails('det-{{ m.monitor_id }}', this)">View Details</button>
         {% if m.status == 'deployed' and (can_author or can_gate) %}
@@ -139,9 +142,13 @@
 {% endif %}
 
 {% if can_author %}
-<section class="panel">
-  <h2>Add a quality check — no code needed</h2>
-  <form method="post" action="/table/{{ table }}/add-monitor" class="addform">
+<div class="modal-backdrop" id="add-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addm-title">
+    <div class="modal-head">
+      <h3 id="addm-title">Add a quality check — no code needed</h3>
+      <button type="button" class="modal-x" onclick="closeAddModal()" aria-label="Close">×</button>
+    </div>
+    <form method="post" action="/table/{{ table }}/add-monitor" class="addform modal-body">
     <label>What do you want to check?
       <select name="metric" id="metric">
         {% for k, v in metrics.items() %}<option value="{{ k }}">{{ metric_label(k) }} — {{ v }}</option>{% endfor %}
@@ -185,10 +192,14 @@
     <div class="param-field" data-for="row_count_deviation"><label>Expected rows <input name="expected_rows" type="number" placeholder="1000" required></label></div>
 
     <div class="rule-preview" id="rule-preview" aria-live="polite"></div>
-    <button class="primary">Add as pending</button>
+    <div class="modal-actions">
+      <button type="button" class="btn" onclick="closeAddModal()">Cancel</button>
+      <button class="primary">Add as pending</button>
+    </div>
     <span class="note">New monitors are PENDING until a Data Engineer explicitly deploys them.</span>
   </form>
-</section>
+  </div>
+</div>
 {% endif %}
 
 {% if can_gate %}
@@ -404,7 +415,11 @@
     document.getElementById('edit-backdrop').hidden = false;
   }
   function closeEditModal() { document.getElementById('edit-backdrop').hidden = true; }
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeEditModal(); });
+  function openAddModal() { document.getElementById('add-backdrop').hidden = false; }
+  function closeAddModal() { document.getElementById('add-backdrop').hidden = true; }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { closeEditModal(); closeAddModal(); }
+  });
   document.getElementById('edit-backdrop').addEventListener('click', e => {
     if (e.target === e.currentTarget) closeEditModal();
   });

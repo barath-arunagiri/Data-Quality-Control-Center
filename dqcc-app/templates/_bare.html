@@ -1,0 +1,6 @@
+{# Fragment shell for the unified workspace: renders just the content block
+   with no page chrome. Loaded asynchronously via ?fragment=1 into the Table
+   Inspector, the AI Diagnosis drawer and the User Management side panel.
+   Full pages always extend base.html; conditional extends picks this shell
+   only when the route was asked for a fragment. #}
+{% block content %}{% endblock %}
