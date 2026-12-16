@@ -70,7 +70,7 @@
         <option value="all">All Domains (unscoped)</option>
         {% for d in domains %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
       </select>
-      <button class="primary" onclick="umAdd()">+ Add User</button>
+      {% if not fragment %}<button class="primary" onclick="umAdd()">+ Add User</button>{% endif %}
     </div>
     <div class="table-scroll">
       <table class="grid" id="um-table">
@@ -132,7 +132,17 @@
       ? (s.summary + ' (' + (s.self_select ? 'self-select' : 'grant required') + ') — full permissions in the Role reference below.')
       : '';
   }
-  document.addEventListener('DOMContentLoaded', umRoleNote);
+  // Workspace (fragment) mode: DOMContentLoaded has already fired when this
+  // script is re-executed by dqccRunScripts — initialize directly. dqccChipInit
+  // is idempotent (it skips already-wired chipsels), so this is safe in both
+  // the standalone page and the admin side panel: it wires the modal's domain
+  // selector here, not only on the full page.
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { umRoleNote(); dqccChipInit(document); });
+  } else {
+    umRoleNote();
+    dqccChipInit(document);
+  }
   // Views: the user list is the default; Add User / Edit User open the modal form
   function umTab(which) {
     document.getElementById('um-modal').hidden = which !== 'add';
@@ -169,6 +179,7 @@
     document.getElementById('um-orig').value = r.dataset.email;
     f.user_name.value = r.dataset.name === '—' ? '' : r.dataset.name;
     f.email.value = r.dataset.email; f.role.value = r.dataset.role; f.status.value = r.dataset.status;
+    umRoleNote();
     dqccChipSet('um-domains-chipsel', r.dataset.domains);
     umTab('add');
     document.getElementById('um-name').focus();

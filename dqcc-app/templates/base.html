@@ -4,20 +4,26 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DQCC — Data Quality Control Center</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=2">
   <style>
-    /* top-nav searchable domain multi-select (PRD §4) — chips + search + Apply.
-       The chip selector itself (.chipsel*) lives in style.css and is shared with
-       the user-management form; only compact nav sizing is defined here. */
-    .navdom-sel { display: flex; gap: 6px; align-items: flex-start; }
-    .navdom-sel .chipsel { flex: 0 1 360px; min-width: 220px; }
-    .navdom-sel .chipsel-box { min-height: 26px; margin-bottom: 2px; }
-    .navdom-sel .chipsel-search { min-height: 26px; padding: 4px 8px; font-size: 13px; }
-    .navdom-sel .primary { margin-top: 2px; padding: 5px 12px; font-size: 13px; white-space: nowrap; }
-    /* mobile: the topbar-status strip wraps; let the selector take the full row */
+    /* unified workspace header: clickable brand back to the dashboard, compact
+       domain dropdown (contents shown only while open), panel-header Add User.
+       The chip selector component (.chipsel*) lives in style.css and is shared
+       with the user-management form. */
+    a.brand { text-decoration: none; }
+    a.brand:visited { color: var(--accent); }
+    .navdom-wrap { position: relative; }
+    .navdom-panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 70; }
+    .navdom-panel .navdom-sel { display: flex; gap: 6px; align-items: flex-start; background: #ffffff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: 340px; }
+    .navdom-panel .navdom-sel .chipsel { flex: 0 1 360px; min-width: 200px; }
+    .navdom-panel .navdom-sel .chipsel-box { min-height: 26px; margin-bottom: 2px; }
+    .navdom-panel .navdom-sel .chipsel-search { min-height: 26px; padding: 4px 8px; font-size: 13px; }
+    .navdom-panel .navdom-sel .primary { margin-top: 2px; padding: 5px 12px; font-size: 13px; white-space: nowrap; }
+    .modal-head-right { display: flex; gap: 8px; align-items: center; }
     @media (max-width: 640px) {
-      .navdom-sel { flex-wrap: wrap; width: 100%; }
-      .navdom-sel .chipsel { min-width: 0; flex: 1 1 100%; }
+      .navdom-panel { position: fixed; left: 12px; right: 12px; top: 60px; }
+      .navdom-panel .navdom-sel { min-width: 0; flex-wrap: wrap; width: 100%; }
+      .navdom-panel .navdom-sel .chipsel { min-width: 0; flex: 1 1 100%; }
     }
     .inline-form { display: inline; }
   </style>
@@ -26,7 +32,34 @@
 <body>
 <header class="topbar">
   <div class="topbar-main">
-    <div class="brand">DQCC <span>Data Quality Control Center</span></div>
+    <a class="brand" href="/" title="DQCC workspace — back to the dashboard">DQCC <span>Data Quality Control Center</span></a>
+    {% if current_user and nav_domains %}
+    {% set ns_j = '' if nav_sel is none else nav_sel|join(',') %}
+    {% set nav_all = ns_j in ('', '__all__', 'all') %}
+    <div class="navdom-wrap" id="navdom-wrap">
+      <button type="button" class="btn navdom-trigger" id="navdom-trigger" onclick="dqccDomToggle()"
+              aria-expanded="false" aria-controls="navdom-panel"
+              title="Filter monitored tables, checks, alerts, issues and trends by domain{% if not nav_all %} — selected: {{ nav_sel|join(', ') }}{% endif %}">
+        🏷 Domains: {{ 'All' if nav_all else nav_sel|length ~ ' selected' }} ▾
+      </button>
+      <div class="navdom-panel" id="navdom-panel" hidden>
+        <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
+              title="Filter monitored tables, checks, alerts, issues and trends by domain — schema-level domains first">
+          <input type="hidden" name="back" value="{{ request.path }}">
+          <div class="chipsel" id="navdom-chipsel"
+               data-options='[{"value": "__all__", "label": "All authorized domains"}{% for d in nav_domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
+            <div class="chipsel-box"></div>
+            <input type="hidden" name="dom" id="navdom-dom"
+                   value="{{ '__all__' if nav_sel is none else nav_sel|join(',') }}">
+            <input type="text" class="chipsel-search" placeholder="Search domains…" autocomplete="off"
+                   aria-label="Search domains">
+            <div class="chipsel-drop" hidden></div>
+          </div>
+          <button type="submit" class="primary">Apply</button>
+        </form>
+      </div>
+    </div>
+    {% endif %}
     {# unified single-page workspace: no separate page tabs — dashboard, issues
        and user management all live on the dashboard (#) #}
     <div class="topbar-right">
@@ -47,22 +80,6 @@
     </div>
   </div>
   <div class="topbar-status">
-    {% if current_user and nav_domains %}
-    <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
-          title="Filter monitored tables, checks, alerts, issues and trends by domain — schema-level domains first">
-      <input type="hidden" name="back" value="{{ request.path }}">
-      <div class="chipsel" id="navdom-chipsel"
-           data-options='[{"value": "__all__", "label": "All authorized domains"}{% for d in nav_domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
-        <div class="chipsel-box"></div>
-        <input type="hidden" name="dom" id="navdom-dom"
-               value="{{ '__all__' if nav_sel is none else nav_sel|join(',') }}">
-        <input type="text" class="chipsel-search" placeholder="Search domains…" autocomplete="off"
-               aria-label="Search domains">
-        <div class="chipsel-drop" hidden></div>
-      </div>
-      <button type="submit" class="primary">Apply</button>
-    </form>
-    {% endif %}
     <span class="env-label" title="Last recorded check run (on demand or scheduled)">last sync {{ nav_last_ago or '—' }}</span>
     <span class="env-label" title="Tables with a stored schedule (reference only — runs are on demand or via the pipeline)">{{ nav_sched }} scheduled</span>
     <form method="post" action="/sync" class="inline-form" title="Refresh cached catalog, registration and domain data — never runs checks">
@@ -91,7 +108,11 @@
 <aside class="dqcc-drawer dqcc-panel" id="um-panel" role="dialog" aria-modal="true" aria-label="User Management" hidden>
   <div class="modal-head">
     <h3>User Management</h3>
-    <button type="button" class="modal-x" onclick="dqccUsersPanel(false)" aria-label="Close user management">×</button>
+    <div class="modal-head-right">
+      <button type="button" class="primary" id="um-add-btn"
+              onclick="if (typeof umAdd === 'function') umAdd()">+ Add User</button>
+      <button type="button" class="modal-x" onclick="dqccUsersPanel(false)" aria-label="Close user management">×</button>
+    </div>
   </div>
   <div class="dqcc-drawer-body" id="um-panel-body"></div>
 </aside>
@@ -285,8 +306,29 @@
     dqccLoad('/users?fragment=1', body).then(function () { pn.__loaded = true; })
       .catch(function () { body.innerHTML = '<p class="empty">User Management could not be loaded.</p>'; });
   }
+  // Compact domain dropdown (main header): contents (search, chips, Apply)
+  // are shown only while the panel is open. Closes on outside click / Escape.
+  function dqccDomToggle() {
+    const pnl = document.getElementById('navdom-panel');
+    const trg = document.getElementById('navdom-trigger');
+    if (!pnl) return;
+    pnl.hidden = !pnl.hidden;
+    if (trg) trg.setAttribute('aria-expanded', String(!pnl.hidden));
+    if (!pnl.hidden) {
+      const s = pnl.querySelector('.chipsel-search');
+      if (s) s.focus();
+    }
+  }
+  function dqccDomClose() {
+    const pnl = document.getElementById('navdom-panel');
+    const trg = document.getElementById('navdom-trigger');
+    if (pnl && !pnl.hidden) { pnl.hidden = true; if (trg) trg.setAttribute('aria-expanded', 'false'); }
+  }
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('#navdom-wrap')) dqccDomClose();
+  });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') { dqccDiagClose(); dqccUsersPanel(false); }
+    if (e.key === 'Escape') { dqccDomClose(); dqccDiagClose(); dqccUsersPanel(false); }
   });
   // Restore workspace state after a POST redirect or reload: re-expand the
   // inspector (?table=) and reopen User Management (?users=1).

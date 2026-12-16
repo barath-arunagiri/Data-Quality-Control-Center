@@ -314,3 +314,10 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
   .inspector-slot { margin-left: 0; }
 }
 
+/* ---------- Phase 2 navigation fixes ----------
+   Clickable brand and the compact domain dropdown are styled inline in
+   base.html <head> (kept beside the original navdom sizing); these are the
+   shared pieces. */
+.navdom-trigger { white-space: nowrap; }
+.dqcc-drawer .modal-head .primary { padding: 5px 12px; font-size: 13px; white-space: nowrap; }
+
