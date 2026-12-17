@@ -364,3 +364,9 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
 .pending-card .pending-actions { justify-content: flex-end; margin-left: auto; }
 .pending-card .inline-form { display: flex; gap: 8px; flex-wrap: wrap; }
 
+/* compact diagnosis view: numerical evidence summary chips */
+.diag-stats { display: flex; flex-wrap: wrap; gap: 10px; }
+.diag-stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; background: #ffffff; min-width: 96px; }
+.diag-stat span { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.diag-stat strong { font-size: 17px; }
+

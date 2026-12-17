@@ -2860,17 +2860,32 @@ def _govern_remediation(parsed, safety):
             "Confirm how many duplicate groups are fully identical vs conflicting, and that the failure still reproduces.",
             "Verify expected grain and business keys with the data owner.",
         ]
-        if nxt:
-            governed.append(nxt)
     else:  # NOT_REQUIRED — the data is legitimate; the check contradicts the grain
         governed = [
             "Do not delete or merge records — the data matches the registered grain.",
+            "Fix or remove the monitor so it matches the registered grain, then re-run.",
         ]
-        if nxt:
-            governed.append(nxt)
-        governed.append("Fix or remove the monitor so it matches the registered grain, then re-run.")
     out = dict(parsed)
-    out["recommended_actions"] = governed + kept
+    # Compact remediation UX: the governed safety steps always lead and are never
+    # dropped; the deterministic next step and any surviving (non-destructive) AI
+    # actions are merged in ONLY when they add a distinct instruction — similar
+    # statements are consolidated instead of appended — and at most 3 steps are
+    # shown. Mandatory safety conditions stay untruncated in the governed steps
+    # and remediation_note; the deterministic verdict still rules the AI advice.
+    def _distinct(step, seen):
+        words = set(re.findall(r"[a-z0-9]+", step.lower()))
+        for s in seen:
+            other = set(re.findall(r"[a-z0-9]+", s.lower()))
+            if words and other and len(words & other) / min(len(words), len(other)) >= 0.6:
+                return False
+        return True
+    steps = list(governed)
+    for cand in ([nxt] if nxt else []) + kept:
+        if len(steps) >= 3:
+            break
+        if cand and _distinct(cand, steps):
+            steps.append(cand)
+    out["recommended_actions"] = steps
     out["remediation_governed"] = verdict
     if verdict == "REQUIRES_VERIFICATION":
         out["remediation_note"] = (
@@ -3194,13 +3209,14 @@ def build_diagnosis_prompt(m, r, ctx, history, ev_blocks, alerts):
         "these keys:\n"
         '{"classification": one of DATA_QUALITY_ISSUE, NORMAL_DATA_BEHAVIOUR, '
         'INCORRECT_MONITOR_CONFIGURATION, REQUIRES_REVIEW,\n'
-        ' "issue_summary": string - one or two short sentences,\n'
+        ' "issue_summary": string - what happened, in plain business language; at most 2 '
+        'short sentences,\n'
         ' "supporting_evidence": [at most 3 strings - the most important verified facts, taken '
         'ONLY from the collected evidence above; never invent records],\n'
         ' "data_and_business_context": string - at most 2 sentences: the registered grain, keys '
         'and rules that apply, or exactly what context is missing,\n'
-        ' "possible_root_causes": [at most 3 strings - possible explanations, not verified '
-        'facts; one short sentence each],\n'
+        ' "possible_root_causes": [at most 2 strings - possible explanations, phrased as '
+        'unverified possibilities and never as facts; one short sentence each],\n'
         ' "business_impact": string - one sentence,\n'
         ' "deduplication_required": one of REQUIRED, NOT_REQUIRED, REQUIRES_VERIFICATION, '
         'NOT_APPLICABLE - use NOT_APPLICABLE unless the check concerns duplicate keys; never '
@@ -3216,8 +3232,10 @@ def build_diagnosis_prompt(m, r, ctx, history, ev_blocks, alerts):
         "table grain says the checked key legitimately repeats, classify "
         "INCORRECT_MONITOR_CONFIGURATION rather than recommending deduplication. If business "
         "context is missing or ambiguous, prefer REQUIRES_REVIEW and list what is missing. "
-        "Distinguish verified findings from possible explanations. Be concise: short "
-        "sentences, no filler - respect every cap above. A deterministic safety "
+        "Distinguish verified findings from possible explanations. Be concise and "
+        "data-driven: state each fact exactly once, never repeat a fact, phrase or "
+        "instruction across fields, and prefer exact numbers from the evidence over "
+        "prose - respect every cap above. A deterministic safety "
         "layer validates your deduplication verdict afterwards: REQUIRED survives only when "
         "the compared duplicate records are fully identical AND the registered context "
         "explicitly confirms the retention rule; differing business values, timestamp-only "
@@ -3255,10 +3273,29 @@ def _parse_diagnosis_json(text):
     # governance: display only single, read-only SELECT statements
     out["diagnostic_sql"] = [s for s in out["diagnostic_sql"]
                              if s.upper().startswith("SELECT") and s.count(";") <= 1]
-    # conciseness: enforce the per-field caps even when the model ignores them
-    for k, cap in (("supporting_evidence", 3), ("possible_root_causes", 3),
+    # conciseness: dedupe identical AI steps FIRST (so a distinct action is
+    # never displaced by an earlier duplicate), then enforce the per-field
+    # caps even when the model ignores them
+    seen_acts, kept_acts = set(), []
+    for a in out["recommended_actions"]:
+        key = re.sub(r"\s+", " ", a.lower())
+        if key not in seen_acts:
+            seen_acts.add(key)
+            kept_acts.append(a)
+    out["recommended_actions"] = kept_acts
+    for k, cap in (("supporting_evidence", 3), ("possible_root_causes", 2),
                    ("recommended_actions", 3), ("diagnostic_sql", 2), ("missing_context", 3)):
         out[k] = out[k][:cap]
+
+    def _sentences(text, n):
+        # compact-view length contract: keep at most n sentences (backstop for
+        # models that ignore the prompt caps; deterministic safety text never
+        # passes through here - it is authored, not model output)
+        parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+", str(text)) if p.strip()]
+        return " ".join(parts[:n]) if parts else str(text)
+    out["issue_summary"] = _sentences(out["issue_summary"], 2)
+    out["business_impact"] = _sentences(out["business_impact"], 1)
+    out["possible_root_causes"] = [_sentences(c, 1) for c in out["possible_root_causes"]]
     return out
 
 
@@ -3310,7 +3347,7 @@ def diagnose(table, monitor_id):
     return render_template("diagnose.html", table=table, m=m, r=r, d=parsed, raw=raw,
                            model=AI_MODEL, metric_desc=METRICS.get(m["metric"], ""),
                            dedup_relevant=m["metric"] in DEDUP_METRICS, safety=safety,
-                           history=history, issue=fetch_issues().get(monitor_id),
+                           dup=dup_facts, history=history, issue=fetch_issues().get(monitor_id),
                            fragment=frag)
 
 
