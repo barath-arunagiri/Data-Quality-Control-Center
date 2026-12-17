@@ -1024,7 +1024,8 @@ def inject_globals():
            "is_admin": role_rank(role) >= 5,
            "can_author": role in AUTHOR_ROLES,
            "can_run": role_rank(role) >= 3,
-           "can_gate": role_rank(role) >= 4}
+           "can_gate": role_rank(role) >= 4,
+           "role_spec": ROLES.get(role or "")}
     if session.get("user"):
         # top-nav domain selector (PRD §4): the grant is the ceiling — the
         # selection can only narrow what the grant already allows.

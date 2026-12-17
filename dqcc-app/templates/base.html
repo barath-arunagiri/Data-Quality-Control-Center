@@ -68,9 +68,18 @@
         <div class="userchip">
           <span class="avatar">{{ current_user[0]|upper }}</span>
           <span class="user-name">{{ current_user }}</span>
-          <span class="role-badge">{{ current_role }}</span>
+          <span class="role-badge role-badge-btn" role="button" tabindex="0"
+                onclick="dqccRoleInfo(event)" onkeydown="if(event.key==='Enter')dqccRoleInfo(event)"
+                title="Click to see what this role can do">{{ current_role }}</span>
         </div>
         <a class="logout" href="/logout">Sign out</a>
+        {% if role_spec %}
+        <div class="role-pop" id="role-pop" hidden>
+          <h4>{{ current_role }} — what this role can do</h4>
+          <p>{{ role_spec.summary }}</p>
+          <ul>{% for r in role_spec.resp %}<li>{{ r }}</li>{% endfor %}</ul>
+        </div>
+        {% endif %}
       </div>
       {% endif %}
     </div>
@@ -343,7 +352,21 @@
     if (!e.target.closest('#navdom-wrap')) dqccDomClose();
   });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') { dqccDomClose(); dqccDiagClose(); dqccUsersPanel(false); }
+    if (e.key === 'Escape') {
+      dqccDomClose(); dqccDiagClose(); dqccUsersPanel(false);
+      const rp = document.getElementById('role-pop');
+      if (rp) rp.hidden = true;
+    }
+  });
+  // Role badge popover — shows the signed-in user their own responsibilities
+  function dqccRoleInfo(e) {
+    if (e) e.stopPropagation();
+    const pop = document.getElementById('role-pop');
+    if (pop) pop.hidden = !pop.hidden;
+  }
+  document.addEventListener('click', function (e) {
+    const pop = document.getElementById('role-pop');
+    if (pop && !pop.hidden && !pop.contains(e.target)) pop.hidden = true;
   });
   // Restore workspace state after a POST redirect or reload: re-expand the
   // inspector (?table=) and reopen User Management (?users=1).

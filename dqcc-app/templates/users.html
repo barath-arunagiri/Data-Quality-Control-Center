@@ -22,7 +22,7 @@
         <label>User name *<input name="user_name" id="um-name" required placeholder="Jane Doe"></label>
         <label>Email address *<input name="email" id="um-email" type="email" required placeholder="user@company.com"></label>
         <label>Role *
-          <select name="role" id="um-role">
+          <select name="role" id="um-role" onchange="umRoleNote()">
             {% for r in roles %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
           </select>
         </label>
@@ -33,7 +33,8 @@
           </select>
         </label>
       </div>
-      <p class="note" id="um-role-note"></p>
+      <div class="um-role-panel" id="um-role-note" hidden aria-live="polite"
+           title="Responsibilities of the selected role"></div>
       <span class="note">Assigned domains / tables — search and pick chips, or explicitly choose All Domains.</span>
       <div class="chipsel" id="um-domains-chipsel"
            data-options='[{"value": "__all__", "label": "All Domains (unrestricted)"}{% for d in domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
@@ -44,7 +45,7 @@
         <div class="chipsel-drop" hidden></div>
       </div>
       <div class="banner error" id="um-domain-error" hidden></div>
-      <p class="note">Select specific tables, or explicitly choose All Domains. Removing the last chip does not grant unrestricted access — an empty selection is rejected here and by the server.</p>
+      <p class="note">Empty selection is rejected — removing the last chip never grants unrestricted access.</p>
       <div class="modal-actions">
         <button type="button" class="btn" onclick="umTab('edit')">Cancel</button>
         <button class="primary" id="um-submit">Add user</button>
@@ -124,13 +125,22 @@
   </details>
 </div>
 <script>
-  // Role permission summaries for the Add form (full matrix lives in the Role reference below)
+  // Role permission panel for the Add/Edit form: shows the selected role's
+  // summary and full responsibility list as soon as a role is chosen
+  // (the complete matrix also lives in the Role reference below).
   var UM_ROLES = {{ roles|tojson }};
   function umRoleNote() {
-    var s = UM_ROLES[document.getElementById('um-role').value];
-    document.getElementById('um-role-note').textContent = s
-      ? (s.summary + ' (' + (s.self_select ? 'self-select' : 'grant required') + ') — full permissions in the Role reference below.')
-      : '';
+    const host = document.getElementById('um-role-note');
+    const role = document.getElementById('um-role').value;
+    const s = UM_ROLES[role];
+    if (!s) { host.hidden = true; host.innerHTML = ''; return; }
+    host.hidden = false;
+    host.innerHTML =
+      '<div class="um-role-head"><strong>' + role + '</strong>' +
+      '<span class="badge ' + (s.self_select ? 'open' : 'pending') + '">' +
+      (s.self_select ? 'self-select' : 'grant required') + '</span></div>' +
+      '<p>' + s.summary + '</p>' +
+      '<ul>' + s.resp.map(function (r) { return '<li>' + r + '</li>'; }).join('') + '</ul>';
   }
   // Workspace (fragment) mode: DOMContentLoaded has already fired when this
   // script is re-executed by dqccRunScripts — initialize directly. dqccChipInit
@@ -168,6 +178,7 @@
     f.user_name.value = ''; f.email.value = ''; f.role.selectedIndex = 0; f.status.value = 'active';
     dqccChipSet('um-domains-chipsel', '');
     document.getElementById('um-domain-error').hidden = true;
+    umRoleNote();
   }
   function umAdd() { umReset(); umTab('add'); document.getElementById('um-name').focus(); }
   function umEdit(btn) {
