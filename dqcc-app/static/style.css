@@ -230,6 +230,13 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .role-pop h4 { margin: 0 0 4px; font-size: 13px; }
 .role-pop p { margin: 0 0 6px; color: var(--muted); }
 .role-pop ul { margin: 0; padding-left: 16px; display: grid; gap: 3px; }
+
+/* First-login welcome banner — role responsibilities */
+.welcome-banner { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.welcome-banner p { margin: 6px 0; }
+.welcome-resp { margin: 0 0 6px; padding-left: 18px; display: grid; gap: 3px; font-size: 13px; }
+.banner-x { border: none; background: transparent; font-size: 18px; line-height: 1; cursor: pointer; color: var(--muted); border-radius: 6px; padding: 2px 8px; text-decoration: none; flex: none; }
+.banner-x:hover { background: rgba(47,111,237,.1); color: var(--accent); }
 .um-tabs button { border-radius: 8px 8px 0 0; }
 @media (max-width: 640px) {
   .chipsel, .domsel { max-width: 100%; }

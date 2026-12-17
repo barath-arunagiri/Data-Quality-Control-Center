@@ -95,6 +95,19 @@
   </div>
 </header>
 <main>
+{% if request.args.get('welcome') and current_user and role_spec %}
+<div class="banner ok welcome-banner">
+  <div class="welcome-body">
+    <strong>Welcome, {{ current_user }}.</strong> You are signed in as <strong>{{ current_role }}</strong>.
+    <p>{{ role_spec.summary }}</p>
+    <ul class="welcome-resp">
+      {% for r in role_spec.resp %}<li>{{ r }}</li>{% endfor %}
+    </ul>
+    <span class="note">Click your role badge in the top-right corner any time to see this again.</span>
+  </div>
+  <a class="banner-x" href="{{ request.path }}" aria-label="Dismiss welcome banner">&times;</a>
+</div>
+{% endif %}
 {% if request.args.get('synced') %}<div class="banner ok">Cached catalog, registration and domain data refreshed.</div>{% endif %}
 {% block content %}{% endblock %}
 </main>

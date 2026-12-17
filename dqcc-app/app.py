@@ -1528,7 +1528,8 @@ def login():
                 # with that grant; self-selected logins see every table.
                 session["domain"] = granted_domain if granted_domain else "all"
                 session["sel_domains"] = None  # chip filter starts at All Domains
-                return redirect("/")
+                # first-login banner: shows the role's responsibilities once
+                return redirect("/?welcome=1")
     return render_template("login.html", email=email, username=username,
                            granted=granted, roles=ROLES, error=error,
                            catalogs=catalogs, default_catalog=CATALOG)
@@ -3101,7 +3102,22 @@ def diagnosis_latest_result(monitor_id):
     return d
 
 
-def build_diagnosis_prompt(m, r, ctx, history, ev_blocks):
+def diagnosis_table_alerts(table_name, exclude_monitor):
+    """Active issues on the SAME table (issue register, system-synced).
+    Sibling failures let the model corroborate or rule out SHARED root
+    causes - e.g. one delayed ingestion load breaking freshness, referential
+    integrity and row counts at the same time."""
+    try:
+        rows = q(f"SELECT monitor_id, metric, column_name, status, summary, last_fail_at "
+                 f"FROM {issues_table()} WHERE table_name = '{esc(table_name)}' "
+                 f"AND status != 'Resolved' AND monitor_id != '{esc(exclude_monitor)}' LIMIT 8")
+    except Exception:  # issue register not created yet
+        return []
+    return [{"monitor_id": r[0], "metric": r[1], "column": r[2] or "", "status": r[3],
+             "summary": _cap(r[4], 160), "last_fail_at": r[5]} for r in rows if r and r[0]]
+
+
+def build_diagnosis_prompt(m, r, ctx, history, ev_blocks, alerts):
     """Assemble the single-call diagnosis prompt: context + config + result +
     history + metric-specific evidence, with the JSON contract appended."""
     metric_desc = METRICS.get(m["metric"], "")
@@ -3114,6 +3130,10 @@ def build_diagnosis_prompt(m, r, ctx, history, ev_blocks):
         ctx_txt = ("- NONE REGISTERED. Do not guess the grain, keys or business rules; "
                    "list what is missing in missing_context and prefer REQUIRES_REVIEW.")
     hist_txt = "\n".join(f"- {h['executed_at']} observed {h['observed_value']} -> {h['status']}" for h in history[:10]) or "- (no history)"
+    alerts_txt = "\n".join(
+        f"- {a['monitor_id']} ({a['metric']}{' on ' + a['column'] if a['column'] else ''}): "
+        f"{a['status']} since {a['last_fail_at'] or '?'} - {a['summary']}" for a in alerts) \
+        or "- (no other active issues on this table)"
     err_line = f" Execution error recorded: {_cap(r.get('error'), 300)}." if r.get("error") else ""
     return (
         "You are diagnosing a data quality monitor result. Decide whether the detected violation "
@@ -3130,6 +3150,10 @@ def build_diagnosis_prompt(m, r, ctx, history, ev_blocks):
         f"data may have changed since the recorded observation.\n"
         f"BUSINESS CONTEXT (verified with the business unless stated otherwise):\n{ctx_txt}\n"
         f"RECENT RESULTS (newest first; on-demand and scheduled runs):\n{hist_txt}\n\n"
+        f"OTHER ACTIVE ISSUES ON THIS TABLE (verified from the issue register): sibling "
+        f"failures corroborate or rule out SHARED root causes - e.g. one delayed ingestion "
+        f"load can break freshness, referential integrity and row counts together; use "
+        f"them when they explain this failure too.\n{alerts_txt}\n\n"
         "COLLECTED DATA EVIDENCE (verified facts queried from the data):\n"
         + "\n\n".join(ev_blocks)[:6000] + "\n\n"
         "Respond with ONLY a raw JSON object (no markdown fences, no commentary) with exactly "
@@ -3148,7 +3172,10 @@ def build_diagnosis_prompt(m, r, ctx, history, ev_blocks):
         'NOT_APPLICABLE - use NOT_APPLICABLE unless the check concerns duplicate keys; never '
         'say REQUIRED without confirmed table grain,\n'
         ' "recommended_actions": [at most 3 strings - ordered by priority, one short '
-        'sentence each],\n'
+        'sentence each; every action must be specific to THIS table and column and cite a '
+         'verified fact from the evidence (a count, key, value, threshold or date) - no '
+         'generic advice such as reviewing or improving the data; omit any action you '
+         'cannot ground in the evidence],\n'
         ' "diagnostic_sql": [at most 2 strings - single read-only SELECT statements],\n'
         ' "missing_context": [at most 3 strings - one short line each]}\n'
         "Rules: keep the monitor status (pass/fail) separate from the classification. If the "
@@ -3237,7 +3264,8 @@ def diagnose(table, monitor_id):
     except Exception as exc:
         ev_blocks, ev_warns, dup_facts = [f"evidence collection error: {exc}"], [], None
     history = diagnosis_history(monitor_id)
-    prompt = build_diagnosis_prompt(m, r, ctx, history, ev_blocks)
+    alerts = diagnosis_table_alerts(m["table_name"], monitor_id)
+    prompt = build_diagnosis_prompt(m, r, ctx, history, ev_blocks, alerts)
     parsed, raw = run_diagnosis(prompt)
     safety = _apply_dedup_safety(m, ctx, dup_facts, ev_warns,
                                  (parsed or {}).get("deduplication_required") or "")
