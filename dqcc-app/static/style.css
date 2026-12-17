@@ -214,6 +214,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .chipsel-opt:last-child { border-bottom: none; }
 .chipsel-opt:hover { background: rgba(47,111,237,.08); }
 .chipsel-opt.allopt { font-weight: 700; color: var(--accent); }
+.chipsel-opt.selm { background: rgba(47,111,237,.06); color: var(--accent); font-weight: 600; }
 .chipsel-empty { color: var(--muted); font-size: 12px; padding: 8px 12px; }
 .um-tabs button { border-radius: 8px 8px 0 0; }
 @media (max-width: 640px) {

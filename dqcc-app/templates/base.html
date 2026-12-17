@@ -185,14 +185,16 @@
         const sel = selection();
         drop.innerHTML = '';
         options.forEach(function (opt) {
-          if (sel.includes(opt.value)) return;
           if (q && !opt.label.toLowerCase().includes(q)) return;
+          const chosen = sel.includes(opt.value);
           const b = document.createElement('button');
           b.type = 'button';
-          b.className = 'chipsel-opt' + (opt.value === '__all__' ? ' allopt' : '');
-          b.textContent = opt.label;
+          b.className = 'chipsel-opt' + (opt.value === '__all__' ? ' allopt' : '') + (chosen ? ' selopt' : '');
+          b.textContent = (chosen ? '✓ ' : '') + opt.label;
+          b.title = chosen ? 'Click to remove ' + opt.label : 'Click to add ' + opt.label;
           b.onclick = function () {
             if (opt.value === '__all__') hidden.value = 'all';
+            else if (chosen) hidden.value = sel.filter(s => s !== opt.value).join(',');
             else hidden.value = sel.filter(s => s !== '__all__').concat(opt.value).join(',');
             search.value = '';
             commit();
@@ -208,11 +210,14 @@
       }
       search.addEventListener('input', paint);
       search.addEventListener('focus', function () { drop.hidden = false; paint(); });
+      // clicks elsewhere in the domain panel (trigger button, panel padding)
+      // must not close the option list — only clicks outside navdom-wrap do
       document.addEventListener('click', function (e) {
-        if (!cs.contains(e.target)) drop.hidden = true;
+        if (!cs.contains(e.target) && !e.target.closest('#navdom-wrap')) drop.hidden = true;
       });
       drop.hidden = true;
       cs.__sync = sync;
+      cs.__openDrop = function () { drop.hidden = false; paint(); };
       sync();
       cs.__ready = true;
     });
@@ -313,8 +318,9 @@
     dqccLoad('/users?fragment=1', body).then(function () { pn.__loaded = true; })
       .catch(function () { body.innerHTML = '<p class="empty">User Management could not be loaded.</p>'; });
   }
-  // Compact domain dropdown (main header): contents (search, chips, Apply)
-  // are shown only while the panel is open. Closes on outside click / Escape.
+  // Compact domain dropdown (main header): search box with inline chips and
+  // the option list are shown only while the panel is open. Closes on outside
+  // click / Escape; any selection change applies immediately (auto-submit).
   function dqccDomToggle() {
     const pnl = document.getElementById('navdom-panel');
     const trg = document.getElementById('navdom-trigger');
@@ -322,8 +328,10 @@
     pnl.hidden = !pnl.hidden;
     if (trg) trg.setAttribute('aria-expanded', String(!pnl.hidden));
     if (!pnl.hidden) {
+      const cs = pnl.querySelector('.chipsel');
       const s = pnl.querySelector('.chipsel-search');
       if (s) s.focus();
+      if (cs && cs.__openDrop) cs.__openDrop();  // option list visible immediately
     }
   }
   function dqccDomClose() {
