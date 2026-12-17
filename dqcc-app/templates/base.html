@@ -75,9 +75,23 @@
         <a class="logout" href="/logout">Sign out</a>
         {% if role_spec %}
         <div class="role-pop" id="role-pop" hidden>
-          <h4>{{ current_role }} — what this role can do</h4>
-          <p>{{ role_spec.summary }}</p>
-          <ul>{% for r in role_spec.resp %}<li>{{ r }}</li>{% endfor %}</ul>
+          <h4>My access</h4>
+          <div class="access-meta">
+            <div><span>Signed in as</span><strong>{{ current_user }}</strong></div>
+            <div><span>Application role</span><strong>{{ current_role }}</strong></div>
+            <div><span>Authorized domains</span><strong>{{ user_domains_label }}</strong></div>
+            <div><span>Access basis</span>{{ role_spec.approval }}</div>
+          </div>
+          <p class="um-role-purpose">{{ role_spec.purpose }}</p>
+          <div class="role-cols">
+            <div><h5>Allowed</h5>
+              <ul>{% for c in role_spec.allowed %}<li>{{ c }}</li>{% endfor %}</ul>
+            </div>
+            <div><h5>Not allowed</h5>
+              <ul>{% for c in role_spec.restricted %}<li>{{ c }}</li>{% endfor %}</ul>
+            </div>
+          </div>
+          <span class="note">Enforced by the backend on every action — roles cannot be self-elevated.</span>
         </div>
         {% endif %}
       </div>
@@ -99,9 +113,9 @@
 <div class="banner ok welcome-banner">
   <div class="welcome-body">
     <strong>Welcome, {{ current_user }}.</strong> You are signed in as <strong>{{ current_role }}</strong>.
-    <p>{{ role_spec.summary }}</p>
+    <p class="um-role-purpose">{{ role_spec.purpose }}</p>
     <ul class="welcome-resp">
-      {% for r in role_spec.resp %}<li>{{ r }}</li>{% endfor %}
+      {% for r in role_spec.allowed %}<li>{{ r }}</li>{% endfor %}
     </ul>
     <span class="note">Click your role badge in the top-right corner any time to see this again.</span>
   </div>

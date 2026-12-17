@@ -115,19 +115,25 @@
         <span class="role-name">{{ name }}</span>
         <span class="badge {{ 'deployed' if not spec.self_select else 'pending' }}">{{ 'grant required' if not spec.self_select else 'self-select' }}</span>
       </div>
-      <p class="role-summary">{{ spec.summary }}</p>
-      <ul class="role-resp">
-        {% for r in spec.resp %}<li>{{ r }}</li>{% endfor %}
-      </ul>
+      <p class="role-summary">{{ spec.purpose }}</p>
+      <div class="role-cols">
+        <div><h5>Allowed</h5>
+          <ul>{% for r in spec.allowed %}<li>{{ r }}</li>{% endfor %}</ul>
+        </div>
+        <div><h5>Restricted</h5>
+          <ul>{% for r in spec.restricted %}<li>{{ r }}</li>{% endfor %}</ul>
+        </div>
+      </div>
+      <p class="note"><strong>Domains:</strong> {{ spec.scope }} · <strong>Approval:</strong> {{ spec.approval }}</p>
     </div>
     {% endfor %}
   </div>
   </details>
 </div>
 <script>
-  // Role permission panel for the Add/Edit form: shows the selected role's
-  // summary and full responsibility list as soon as a role is chosen
-  // (the complete matrix also lives in the Role reference below).
+  // Role permission panel for the Add/Edit form: the selected role's purpose,
+  // responsibilities, restrictions, domain scope and approval basis — shown
+  // BEFORE the grant is confirmed (full matrix in the Role reference below).
   var UM_ROLES = {{ roles|tojson }};
   function umRoleNote() {
     const host = document.getElementById('um-role-note');
@@ -135,12 +141,20 @@
     const s = UM_ROLES[role];
     if (!s) { host.hidden = true; host.innerHTML = ''; return; }
     host.hidden = false;
+    const li = function (items) {
+      return '<ul>' + items.map(function (r) { return '<li>' + r + '</li>'; }).join('') + '</ul>';
+    };
     host.innerHTML =
       '<div class="um-role-head"><strong>' + role + '</strong>' +
       '<span class="badge ' + (s.self_select ? 'open' : 'pending') + '">' +
-      (s.self_select ? 'self-select' : 'grant required') + '</span></div>' +
-      '<p>' + s.summary + '</p>' +
-      '<ul>' + s.resp.map(function (r) { return '<li>' + r + '</li>'; }).join('') + '</ul>';
+      (s.self_select ? 'self-select at login' : 'grant required') + '</span></div>' +
+      '<p class="um-role-purpose">' + s.purpose + '</p>' +
+      '<div class="role-cols">' +
+      '<div><h5>Key responsibilities — allowed</h5>' + li(s.allowed) + '</div>' +
+      '<div><h5>Restricted</h5>' + li(s.restricted) + '</div>' +
+      '</div>' +
+      '<div class="um-role-foot"><span><strong>Domains:</strong> ' + s.scope + '</span>' +
+      '<span><strong>Approval:</strong> ' + s.approval + '</span></div>';
   }
   // Workspace (fragment) mode: DOMContentLoaded has already fired when this
   // script is re-executed by dqccRunScripts — initialize directly. dqccChipInit

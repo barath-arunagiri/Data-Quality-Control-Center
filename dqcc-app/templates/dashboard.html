@@ -142,11 +142,11 @@
           {% endif %}
         </td>
         <td data-label="Assigned To">
-          {% if can_run %}
+          {% if can_assign %}
           <form method="post" action="/issues/{{ a.monitor_id }}/state">
             <input type="hidden" name="status" value="{{ a.state }}">
             <select name="assigned_to" onchange="this.form.submit()"
-                    title="Assign this issue to an eligible user (Data Ops+) — the assignment is recorded in issue history"
+                    title="Assign this issue to an eligible active user (Data Steward+ within authorized domains) — the assignment is recorded in issue history"
                     aria-label="Assigned To">
               <option value="">Unassigned</option>
               {% if a.assigned_to %}<option value="{{ a.assigned_to }}" selected>{{ a.assigned_to }}</option>{% endif %}

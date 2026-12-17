@@ -54,41 +54,72 @@ ROLES = {
     "Viewer": {
         "rank": 1, "self_select": True,
         "summary": "Read-only: dashboard scores, alerts, run history, generated SQL — plus Data Quality Diagnosis on failures.",
-        "resp": ["View overall/table DQ scores and trend", "Triage the active-alerts feed",
-                 "Inspect per-monitor results, evidence and generated SQL", "Review run history",
-                 "Trigger Data Quality Diagnosis on a failed check (advisory only)",
-                 "Cannot run checks, author or change monitors"],
+        "purpose": "Read-only visibility of data quality for authorized domains, with advisory AI diagnosis of failures.",
+        "allowed": ["View authorized dashboards, DQ scores and trends",
+                    "View active alerts, monitor results, evidence and generated SQL",
+                    "View run history", "Trigger advisory Data Quality Diagnosis"],
+        "restricted": ["Run checks", "Manage schedules", "Add, edit, deploy or remove monitors",
+                       "Assign or manage issues", "Manage users and grants"],
+        "scope": "Authorized domains (a self-select login sees all)",
+        "approval": "Self-select at login — no grant required",
     },
     "Data Steward": {
         "rank": 2, "self_select": True,
         "summary": "Domain persona: proposes monitors (pending only) and may adjust monitor weights — sees own domain only.",
-        "resp": ["See catalogs, tables and alerts for the OWN DOMAIN only",
-                 "Propose monitors via the form (saved PENDING, never scores)",
-                 "Change monitor WEIGHT only (threshold changes need an engineer)",
-                 "Trigger Data Quality Diagnosis (advisory only)",
-                 "Cannot run checks, change schedules, deploy or remove monitors"],
+        "purpose": "Business-domain owner: registers permitted tables, proposes monitors and tunes weights within assigned domains.",
+        "allowed": ["See assigned domains only",
+                    "Select and register permitted tables",
+                    "Propose column-level monitors (saved pending, never scores)",
+                    "Adjust monitor weights",
+                    "Assign issues within the authorized domain",
+                    "Trigger Data Quality Diagnosis"],
+        "restricted": ["Change deployed thresholds", "Run checks", "Manage schedules",
+                       "Deploy or remove monitors", "Manage users and grants"],
+        "scope": "Assigned domains only (grant-scoped)",
+        "approval": "Self-select at login — visibility limited to granted domains",
     },
     "Data Ops": {
         "rank": 3, "self_select": False,
         "summary": "Operational persona: runs checks on demand and manages schedules — cannot author or modify monitors.",
-        "resp": ["Run all checks / per-table checks on demand",
-                 "Change per-table schedules",
-                 "Trigger Data Quality Diagnosis", "Cannot add, edit, deploy or remove monitors"],
+        "purpose": "Operational responder: runs configured checks and manages schedules, never authors monitors.",
+        "allowed": ["Run individual and all configured checks",
+                    "Manage supported schedules",
+                    "View authorized monitoring results and active alerts",
+                    "Assign and manage operational issues",
+                    "Trigger Data Quality Diagnosis"],
+        "restricted": ["Add, edit, deploy or remove monitors",
+                       "Change thresholds, weights or severities", "Manage users and grants"],
+        "scope": "All domains (or grant-scoped)",
+        "approval": "Explicit Platform Admin grant required",
     },
     "Data Engineer": {
         "rank": 4, "self_select": False,
         "summary": "Gate authority: deploys, cancels, removes monitors; owns weights, thresholds, severities and the catalogue.",
-        "resp": ["Deploy / cancel / remove monitors (approval gate: pending to deployed)",
-                 "Change monitor weight AND threshold", "See all catalogs and tables",
-                 "Own the metric catalogue and scoring scheme",
-                 "Trigger Data Quality Diagnosis"],
+        "purpose": "Gate authority: authors, approves and maintains monitors, thresholds and the scoring scheme.",
+        "allowed": ["Discover and register authorized workspace tables",
+                    "Add and configure monitors",
+                    "Manage weights, thresholds and severities",
+                    "Approve, deploy, cancel and remove monitors",
+                    "Run checks and manage supported schedules",
+                    "Manage the metric catalogue and scoring configuration",
+                    "Assign and manage authorized issues",
+                    "Trigger Data Quality Diagnosis"],
+        "restricted": ["Manage application users, roles and grants"],
+        "scope": "All workspace tables",
+        "approval": "Explicit Platform Admin grant required",
     },
     "Platform Admin": {
         "rank": 5, "self_select": False,
         "summary": "Workspace administrator: full authority plus in-app user access management. No password — identity is the workspace login.",
-        "resp": ["Grant and revoke in-app roles for users (Users page)",
-                 "Everything the Data Engineer can do",
-                 "App deployment (Git), UC grants and warehouse management (outside the app)"],
+        "purpose": "Workspace administrator: full application authority plus user, role and domain-grant management.",
+        "allowed": ["Everything the Data Engineer application role can do",
+                    "Manage users, roles and domain access",
+                    "Grant and revoke application access",
+                    "Activate and deactivate users",
+                    "Assign any application-level issue"],
+        "restricted": ["External workspace administration — requires separate Databricks privileges"],
+        "scope": "All domains",
+        "approval": "Explicit Platform Admin grant required",
     },
 }
 
@@ -1025,7 +1056,11 @@ def inject_globals():
            "can_author": role in AUTHOR_ROLES,
            "can_run": role_rank(role) >= 3,
            "can_gate": role_rank(role) >= 4,
+           "can_assign": role_rank(role) >= 2,
            "role_spec": ROLES.get(role or "")}
+    _dom = str(session.get("domain") or "all").strip()
+    ctx["user_domains_label"] = ("All authorized domains" if _dom.lower() in ("", "all")
+                                 else _dom)
     if session.get("user"):
         # top-nav domain selector (PRD §4): the grant is the ceiling — the
         # selection can only narrow what the grant already allows.
@@ -1993,10 +2028,11 @@ def issues_page():
 
 @app.route("/issues/<monitor_id>/state", methods=["POST"])
 def set_issue_state(monitor_id):
-    """Manual issue lifecycle (PRD §13): Data Ops+ (steward scoping applies).
-    Resolved is revalidation-gated — only allowed when the check currently
-    passes. Every transition is recorded in issue_history."""
-    require_rank(3)
+    """Manual issue lifecycle (PRD §13): Data Steward+ may ASSIGN an issue
+    (their authorized domains still apply via require_table_visible); status
+    transitions need Data Ops+. Resolved is revalidation-gated — only allowed
+    when the check currently passes. Every change is recorded in issue_history."""
+    require_rank(2)
     m = next((x for x in fetch_monitors() if x["monitor_id"] == monitor_id), None)
     if not m:
         abort(404)
@@ -2014,6 +2050,12 @@ def set_issue_state(monitor_id):
         if request.form.get("from") == "workspace":
             return redirect(f"/?error={quote('invalid status')}")
         return redirect(f"/issues?error={quote('invalid status')}")
+    # Stewards may assign but not change status (assignment permission tiering)
+    if status != issue["status"] and role_rank(session.get("role")) < 3:
+        _msg = "issue status changes require Data Ops or above — stewards may only assign"
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?error={quote(_msg)}")
+        return redirect(f"/issues?error={quote(_msg)}")
     if status == "Resolved" and _latest_result_status(monitor_id) != "pass":
         if request.form.get("from") == "workspace":
             return redirect(f"/?error={quote('cannot resolve: the check has not passed since the failure (revalidation required)')}")
