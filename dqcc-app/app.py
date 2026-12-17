@@ -2360,8 +2360,12 @@ def add_monitor(table):
         for c in columns:
             monitor_id = f"{table[:2]}-{metric}-{uuid.uuid4().hex[:4]}"
             cols = ", ".join(MONITOR_COLS)
+            # DBSQL string literals consume backslash escapes: double them so the
+            # params JSON round-trips verbatim (regexes keep \s, \d, \. intact) —
+            # the same doubling build_sql applies on the read side.
+            params_json = json.dumps(params).replace("\\", "\\\\")
             vals = (f"'{esc(monitor_id)}', '{esc(table)}', '{esc(metric)}', '{esc(c)}', "
-                    f"{sqlval(threshold)}, {weight}, '{esc(severity)}', '{esc(json.dumps(params))}', "
+                    f"{sqlval(threshold)}, {weight}, '{esc(severity)}', '{esc(params_json)}', "
                     f"'pending', '{now}', '{now}'")
             q(f"INSERT INTO {cur_catalog()}.dqcc_config.monitors ({cols}) VALUES ({vals})")
             added.append(monitor_id)
