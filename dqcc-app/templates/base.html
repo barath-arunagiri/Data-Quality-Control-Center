@@ -16,9 +16,6 @@
     .navdom-panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 70; }
     .navdom-panel .navdom-sel { display: flex; gap: 6px; align-items: flex-start; background: #ffffff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: 340px; }
     .navdom-panel .navdom-sel .chipsel { flex: 0 1 360px; min-width: 200px; }
-    .navdom-panel .navdom-sel .chipsel-box { min-height: 26px; margin-bottom: 2px; }
-    .navdom-panel .navdom-sel .chipsel-search { min-height: 26px; padding: 4px 8px; font-size: 13px; }
-    .navdom-panel .navdom-sel .primary { margin-top: 2px; padding: 5px 12px; font-size: 13px; white-space: nowrap; }
     .modal-head-right { display: flex; gap: 8px; align-items: center; }
     @media (max-width: 640px) {
       .navdom-panel { position: fixed; left: 12px; right: 12px; top: 60px; }
@@ -46,7 +43,7 @@
         <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
               title="Filter monitored tables, checks, alerts, issues and trends by domain — schema-level domains first">
           <input type="hidden" name="back" value="{{ request.path }}">
-          <div class="chipsel" id="navdom-chipsel"
+          <div class="chipsel" id="navdom-chipsel" data-autosubmit="1"
                data-options='[{"value": "__all__", "label": "All authorized domains"}{% for d in nav_domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
             <div class="chipsel-box"></div>
             <input type="hidden" name="dom" id="navdom-dom"
@@ -55,7 +52,6 @@
                    aria-label="Search domains">
             <div class="chipsel-drop" hidden></div>
           </div>
-          <button type="submit" class="primary">Apply</button>
         </form>
       </div>
     </div>
@@ -155,6 +151,16 @@
       function selection() {
         return hidden.value === 'all' ? ['__all__'] : (hidden.value ? hidden.value.split(',') : []);
       }
+      // data-autosubmit selectors (domain filter) apply instantly: any user
+      // change syncs the chips and submits the form. Programmatic changes
+      // (dqccChipSet) and the initial paint never submit.
+      function commit() {
+        sync();
+        if (cs.dataset.autosubmit && cs.__ready) {
+          const f = cs.closest('form');
+          if (f) f.submit();
+        }
+      }
       function sync() {
         const sel = selection();
         box.querySelectorAll('.chipsel-chip').forEach(c => c.remove());
@@ -168,7 +174,7 @@
           x.className = 'chipsel-x';
           x.textContent = '×';
           x.setAttribute('aria-label', 'Remove ' + label);
-          x.onclick = function () { hidden.value = sel.filter(s => s !== v).join(','); sync(); };
+          x.onclick = function () { hidden.value = sel.filter(s => s !== v).join(','); commit(); };
           chip.appendChild(x);
           box.appendChild(chip);
         });
@@ -189,7 +195,7 @@
             if (opt.value === '__all__') hidden.value = 'all';
             else hidden.value = sel.filter(s => s !== '__all__').concat(opt.value).join(',');
             search.value = '';
-            sync();
+            commit();
           };
           drop.appendChild(b);
         });
@@ -208,6 +214,7 @@
       drop.hidden = true;
       cs.__sync = sync;
       sync();
+      cs.__ready = true;
     });
   }
   // Set a chip selector's value programmatically (used by user editing)
