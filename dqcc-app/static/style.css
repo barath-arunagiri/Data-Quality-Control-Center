@@ -258,22 +258,30 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 /* Edit-monitor modal + proposed-change cards (blue/white theme) */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(31,39,51,.45); display: flex; align-items: center; justify-content: center; z-index: 60; padding: 16px; }
 .modal-backdrop[hidden] { display: none; }
-.modal { background: #ffffff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 32px rgba(31,39,51,.22); width: 100%; max-width: 440px; }
-.modal-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.modal { background: #ffffff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 32px rgba(31,39,51,.22); width: 100%; max-width: 440px; max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
+.modal-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); flex: none; }
 .modal-head h3 { margin: 0; font-size: 15px; }
 .modal-x { border: none; background: transparent; font-size: 18px; line-height: 1; cursor: pointer; color: var(--muted); border-radius: 6px; padding: 2px 8px; }
 .modal-x:hover { background: rgba(47,111,237,.1); color: var(--accent); }
-.modal-body { padding: 14px 16px; display: grid; gap: 12px; }
+.modal-body { padding: 14px 16px; display: grid; gap: 12px; overflow-y: auto; min-height: 0; }
 .ro-grid { display: grid; gap: 6px; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
 .ro-grid > div { display: flex; gap: 10px; font-size: 13px; align-items: baseline; }
 .ro-label { color: var(--muted); min-width: 84px; }
 .ro-val { font-weight: 600; }
 .modal-field { display: grid; gap: 4px; font-size: 13px; font-weight: 600; color: var(--text); margin: 0; }
 .modal-field input, .modal-field select { width: 100%; margin-left: 0; }
-.modal-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); flex: none; }
 .edit-diff { margin: 10px 0; }
 .edit-diff td.new { color: var(--accent); font-weight: 700; }
-@media (max-width: 640px) { .modal { max-width: 100%; } }
+@media (max-width: 640px) { .modal { max-width: 100%; max-height: calc(100dvh - 24px); } }
+
+/* Compact the in-modal role permission preview (Add User) and intro steps (Add Table):
+   the tall dialogs scroll internally — header and action bar stay pinned. */
+.modal .um-role-panel { padding: 10px 12px; }
+.modal .role-cols { gap: 6px; margin: 4px 0; }
+.modal .role-cols ul { font-size: 12px; }
+.modal .um-role-foot { gap: 2px 12px; }
+.modal ol.steps { margin: 0; padding-left: 18px; }
 
 /* UI redesign 2026-12-15: health pills, plain-English findings, expandable details */
 .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; }
