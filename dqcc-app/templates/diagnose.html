@@ -23,7 +23,7 @@
   <div class="diag-sec">
     <h3>What to do next</h3>
     {% if d.remediation_governed %}
-    <p class="note"><span class="badge warn">Safety-governed</span> {{ d.remediation_note }} No deletion, merging or cleanup is to be performed until sufficient evidence and an approved retention policy establish it.</p>
+    <p class="note"><span class="badge warn">Safety-governed</span> {{ d.remediation_note }}</p>
     {% endif %}
     {% if d.recommended_actions %}
     <ul class="diag-list">{% for b in d.recommended_actions %}<li>{{ b }}</li>{% endfor %}</ul>
@@ -31,7 +31,6 @@
     {% if d.suppressed_actions %}
     <details class="sqlitem diag-ev">
       <summary>AI actions withheld by the safety verdict ({{ d.suppressed_actions|length }})</summary>
-      <p class="note">These AI-generated steps were withheld because they recommend changing data while the deterministic verdict is {{ d.remediation_governed }}. They are recorded for transparency only and must not be performed.</p>
       <ul class="diag-list">{% for b in d.suppressed_actions %}<li>{{ b }}</li>{% endfor %}</ul>
     </details>
     {% endif %}

@@ -2856,40 +2856,28 @@ def _govern_remediation(parsed, safety):
     governed = []
     if verdict == "REQUIRES_VERIFICATION":
         governed = [
-            "Gather evidence first: compare the full duplicate records across all "
-            "columns (read-only) before any decision — do not delete, merge or "
-            "modify records yet.",
-            "Validate with read-only queries: confirm how many duplicate groups are "
-            "fully identical vs conflicting, and whether the recorded observation "
-            "still reproduces.",
-            "Verify the business context with the data owner / steward: expected "
-            "table grain, business keys, and whether this column legitimately "
-            "repeats.",
+            "Compare the full duplicate records across all columns (read-only) before any decision.",
+            "Confirm how many duplicate groups are fully identical vs conflicting, and that the failure still reproduces.",
+            "Verify expected grain and business keys with the data owner.",
         ]
         if nxt:
             governed.append(nxt)
-        governed.append(
-            "Only once sufficient evidence and an approved retention policy (e.g. "
-            "keep one row per key) establish the records are redundant: request the "
-            "cleanup through the normal data-pipeline review — never delete records "
-            "directly from the source table.")
     else:  # NOT_REQUIRED — the data is legitimate; the check contradicts the grain
         governed = [
-            "Do not delete, merge or clean up any records — this check contradicts "
-            "the registered table grain, so the data is legitimate as it is.",
+            "Do not delete or merge records — the data matches the registered grain.",
         ]
         if nxt:
             governed.append(nxt)
-        governed.append(
-            "Fix the monitor configuration (or remove the monitor) so it matches the "
-            "registered grain, then re-run the checks.")
+        governed.append("Fix or remove the monitor so it matches the registered grain, then re-run.")
     out = dict(parsed)
     out["recommended_actions"] = governed + kept
     out["remediation_governed"] = verdict
-    out["remediation_note"] = (
-        f"Safety verdict {verdict}: deletion, merging and cleanup are NOT "
-        "recommended yet. Only evidence-gathering, read-only validation and "
-        "business-context verification steps are shown below.")
+    if verdict == "REQUIRES_VERIFICATION":
+        out["remediation_note"] = (
+            f"{verdict}: no cleanup yet — read-only steps only below; deletion or merge "
+            "becomes recommendable only after an approved retention policy, via pipeline review.")
+    else:
+        out["remediation_note"] = f"{verdict}: the data is legitimate — no cleanup; see steps below."
     if suppressed:
         out["suppressed_actions"] = suppressed
     return out
