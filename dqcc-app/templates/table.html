@@ -205,12 +205,25 @@
 {% if can_gate %}
 <section class="panel">
   <h2>Engineering — pending deployment (approval gate)</h2>
+  <p class="note">Business view of each proposed check. The raw configuration JSON and the generated SQL are kept under Technical details. Deployment stays human-controlled: nothing runs or is scored until you deploy.</p>
   {% if pending %}
   {% for m in pending %}
   <div class="pending-card">
-    <div class="pending-head"><strong>{{ m.monitor_id }}</strong> — {{ m.metric }} on {{ m.column_name or 'table' }}</div>
-    <pre class="config-json" id="cfg-{{ m.monitor_id }}">{{ m.config_json }}</pre>
-    <div class="inline-form">
+    <div class="pending-head"><strong>{{ m.monitor_id }}</strong> — proposed check for {{ m.table_name }}</div>
+    <div class="detail-grid pending-summary">
+      <div><span class="dg-label">Table</span> {{ m.table_name }}</div>
+      <div><span class="dg-label">Column</span> {{ m.column_name or '— (table-level)' }}</div>
+      <div><span class="dg-label">Quality check</span> {{ metric_label(m.metric) }} · limit {{ fmt_obs(m.metric, m.threshold) }}</div>
+      <div><span class="dg-label">Business rule</span> {{ metric_question(m.metric) }}</div>
+      <div><span class="dg-label">Assigned weight</span> {{ m.weight }}</div>
+      <div><span class="dg-label">Severity</span> {{ m.severity }}</div>
+    </div>
+    <details class="sqlitem">
+      <summary>Technical details — configuration JSON and generated SQL</summary>
+      <pre class="config-json" id="cfg-{{ m.monitor_id }}">{{ m.config_json }}</pre>
+      <pre id="sql-{{ m.monitor_id }}">{{ m.sql }}</pre>
+    </details>
+    <div class="inline-form pending-actions">
       <form method="post" action="/table/{{ table }}/deploy/{{ m.monitor_id }}"
             onsubmit="return confirm('Deploy {{ m.monitor_id }}? It becomes active and scored on the next run.')">
         <button class="primary">Deploy</button>

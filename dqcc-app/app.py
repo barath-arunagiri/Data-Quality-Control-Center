@@ -1669,6 +1669,30 @@ def set_user_status():
         return redirect(f"/users?error={quote(str(exc)[:300])}")
 
 
+def eligible_assignees(table):
+    """Real, active user accounts that may own an issue for this table: the
+    account's domain grant must cover the table's domain ('all' covers
+    everything). Read-only; used to populate the Assigned To dropdown in the
+    dashboard issues table and to validate assignment posts (PRD §13 —
+    accountability). Existing permissions and domain restrictions are the
+    source of truth; this never grants anything."""
+    try:
+        ensure_app_users_columns()
+        doms = table_domain_map().get(table) or set()
+        rows = q(f"SELECT email, COALESCE(user_name, ''), role, COALESCE(domain, 'all') "
+                 f"FROM {APP_USERS_TABLE} WHERE status = 'active' ORDER BY email")
+    except Exception:
+        return []
+    out = []
+    for email, name, role, grant in rows:
+        g = str(grant or "").strip().lower()
+        toks = None if g == "all" else {t.strip() for t in str(grant or "").split(",") if t.strip()}
+        if toks is None or not doms or (toks & doms):
+            out.append({"email": email,
+                        "label": (f"{name} ({role})" if name else f"{email} ({role})")})
+    return out
+
+
 @app.route("/")
 def dashboard():
     # top-nav domain selection (session-persisted; the grant is the ceiling).
@@ -1749,6 +1773,10 @@ def dashboard():
     state_order = {"Open": 0, "Assigned": 1, "In Progress": 1, "Pending Revalidation": 2}
     alerts.sort(key=lambda a: (order[a["severity"]], state_order.get(a["state"], 0)))
 
+    # Issue accountability (PRD §13): real eligible accounts per table for the
+    # Assigned To column — active users whose domain grant covers the table.
+    assignees = {t: eligible_assignees(t) for t in {a["table"] for a in alerts}}
+
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
     vis_list = ",".join(f"'{esc(t)}'" for t in tables) or "''"
     checks_24h = int((q(f"SELECT COUNT(*) AS n FROM {cur_catalog()}.dqcc_results.monitor_results "
@@ -1827,7 +1855,8 @@ def dashboard():
     chart = [{"day": d, "score": round(sum(v) / len(v), 1)} for d, v in sorted(by_day.items())][-14:]
 
     return render_template("dashboard.html", overall=overall, tables=tables,
-                           per_table=per_table, alerts=alerts, checks_24h=checks_24h,
+                           per_table=per_table, alerts=alerts, assignees=assignees,
+                           checks_24h=checks_24h,
                            week_avg=week_avg, trend=runs[-10:], fresh=fresh,
                            fresh_ok=fresh_ok, sla_days=FRESHNESS_SLA_DAYS,
                            latest_run_at=max((r["executed_at"] for r in results.values()), default=None),
@@ -1988,6 +2017,15 @@ def set_issue_state(monitor_id):
         if request.form.get("from") == "workspace":
             return redirect(f"/?error={quote('cannot resolve: the check has not passed since the failure (revalidation required)')}")
         return redirect(f"/issues?error={quote('cannot resolve: the check has not passed since the failure (revalidation required)')}")
+    # Assignment accountability: an assignee must be a real, active account
+    # whose domain grant covers the table. A no-change post (same assignee as
+    # stored) passes untouched; history is still recorded by _issue_history.
+    if assigned_to and assigned_to != (issue.get("assigned_to") or "") \
+            and not any(u["email"] == assigned_to for u in eligible_assignees(m["table_name"])):
+        _msg = f"assignee {assigned_to} is not an active user eligible for this table's domain"
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?error={quote(_msg)}")
+        return redirect(f"/issues?error={quote(_msg)}")
     now = now_str()
     upd = (f"status = '{esc(status)}', updated_at = '{now}', "
            f"updated_by = '{esc(session.get('user') or '')}'")
@@ -2745,6 +2783,71 @@ def _apply_dedup_safety(m, ctx, facts, warns, ai_verdict):
     return out
 
 
+def _govern_remediation(parsed, safety):
+    """Deterministic remediation governance: the safety verdict rules the AI's
+    recommended actions, including the What-to-do-next section. While dedup
+    removal is NOT established (REQUIRES_VERIFICATION / NOT_REQUIRED), only
+    evidence-gathering, read-only validation and business-context verification
+    steps may be shown — destructive actions (delete / merge / cleanup scripts)
+    are stripped and recorded for transparency. The AI can never override
+    this, and nothing here ever modifies source data: diagnosis stays
+    read-only. Deletion/merge/cleanup becomes recommendable only when the
+    verdict is REQUIRED, i.e. evidence AND an approved registered retention
+    policy establish the action is appropriate."""
+    if not isinstance(parsed, dict) or not isinstance(safety, dict):
+        return parsed
+    verdict = str(safety.get("final") or "")
+    if verdict not in ("REQUIRES_VERIFICATION", "NOT_REQUIRED"):
+        return parsed
+    destructive = ("delete", "remove", "merge", "cleanup", "clean up", "dedup",
+                   "deduplicat", "drop", "truncate", "purge", "overwrite")
+    acts = [str(a) for a in (parsed.get("recommended_actions") or [])]
+    kept, suppressed = [], []
+    for a in acts:
+        (suppressed if any(d in a.lower() for d in destructive) else kept).append(a)
+    nxt = str(safety.get("next_steps") or "").strip()
+    governed = []
+    if verdict == "REQUIRES_VERIFICATION":
+        governed = [
+            "Gather evidence first: compare the full duplicate records across all "
+            "columns (read-only) before any decision — do not delete, merge or "
+            "modify records yet.",
+            "Validate with read-only queries: confirm how many duplicate groups are "
+            "fully identical vs conflicting, and whether the recorded observation "
+            "still reproduces.",
+            "Verify the business context with the data owner / steward: expected "
+            "table grain, business keys, and whether this column legitimately "
+            "repeats.",
+        ]
+        if nxt:
+            governed.append(nxt)
+        governed.append(
+            "Only once sufficient evidence and an approved retention policy (e.g. "
+            "keep one row per key) establish the records are redundant: request the "
+            "cleanup through the normal data-pipeline review — never delete records "
+            "directly from the source table.")
+    else:  # NOT_REQUIRED — the data is legitimate; the check contradicts the grain
+        governed = [
+            "Do not delete, merge or clean up any records — this check contradicts "
+            "the registered table grain, so the data is legitimate as it is.",
+        ]
+        if nxt:
+            governed.append(nxt)
+        governed.append(
+            "Fix the monitor configuration (or remove the monitor) so it matches the "
+            "registered grain, then re-run the checks.")
+    out = dict(parsed)
+    out["recommended_actions"] = governed + kept
+    out["remediation_governed"] = verdict
+    out["remediation_note"] = (
+        f"Safety verdict {verdict}: deletion, merging and cleanup are NOT "
+        "recommended yet. Only evidence-gathering, read-only validation and "
+        "business-context verification steps are shown below.")
+    if suppressed:
+        out["suppressed_actions"] = suppressed
+    return out
+
+
 def collect_diagnosis_evidence(m, ctx):
     """Metric-specific, read-only evidence for one monitor (bounded queries,
     free-text sample values masked). Returns (blocks, warnings, dup_facts);
@@ -3138,6 +3241,10 @@ def diagnose(table, monitor_id):
     parsed, raw = run_diagnosis(prompt)
     safety = _apply_dedup_safety(m, ctx, dup_facts, ev_warns,
                                  (parsed or {}).get("deduplication_required") or "")
+    # The deterministic verdict governs the AI's remediation advice (including
+    # What to do next): while removal is not established, only read-only,
+    # evidence-gathering and business-verification steps may be shown.
+    parsed = _govern_remediation(parsed, safety)
     return render_template("diagnose.html", table=table, m=m, r=r, d=parsed, raw=raw,
                            model=AI_MODEL, metric_desc=METRICS.get(m["metric"], ""),
                            dedup_relevant=m["metric"] in DEDUP_METRICS, safety=safety,

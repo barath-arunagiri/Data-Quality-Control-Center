@@ -123,7 +123,7 @@
   </div>
   <div class="table-scroll">
   <table class="grid alerts-table" id="alerts-table">
-    <thead><tr><th>Severity</th><th>Issue Summary</th><th>Table</th><th>Issue Status</th><th class="action-col">Actions</th></tr></thead>
+    <thead><tr><th>Severity</th><th>Issue Summary</th><th>Table</th><th>Issue Status</th><th>Assigned To</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
     {% for a in alerts %}
       <tr class="alert-item" data-priority="{{ a.priority }}" data-table="{{ a.table }}" data-state="{{ a.state }}" data-severity="{{ a.severity }}" data-assignee="{{ a.assigned_to or '' }}">
@@ -141,13 +141,29 @@
           <span class="badge astate {{ 'pending' if a.state == 'Open' else ('pass' if a.state == 'Resolved' else 'warn') }}">{{ a.state }}</span>
           {% endif %}
         </td>
+        <td data-label="Assigned To">
+          {% if can_run %}
+          <form method="post" action="/issues/{{ a.monitor_id }}/state">
+            <input type="hidden" name="status" value="{{ a.state }}">
+            <select name="assigned_to" onchange="this.form.submit()"
+                    title="Assign this issue to an eligible user (Data Ops+) — the assignment is recorded in issue history"
+                    aria-label="Assigned To">
+              <option value="">Unassigned</option>
+              {% if a.assigned_to %}<option value="{{ a.assigned_to }}" selected>{{ a.assigned_to }}</option>{% endif %}
+              {% for u in assignees.get(a.table, []) if u.email != a.assigned_to %}
+              <option value="{{ u.email }}">{{ u.label }}</option>
+              {% endfor %}
+            </select>
+          </form>
+          {% else %}{{ a.assigned_to or '—' }}{% endif %}
+        </td>
         <td data-label="Actions" class="action-col">
           <a class="btn" href="/table/{{ a.table }}/diagnose/{{ a.monitor_id }}">Diagnose Issue</a>
           <button class="btn" type="button" onclick="toggleDetails('alert-det-{{ a.monitor_id }}', this)">View Details</button>
         </td>
       </tr>
       <tr class="alert-item detail-row" id="alert-det-{{ a.monitor_id }}" data-priority="{{ a.priority }}" data-table="{{ a.table }}" data-state="{{ a.state }}" data-severity="{{ a.severity }}" data-assignee="{{ a.assigned_to or '' }}" hidden>
-        <td colspan="5">
+        <td colspan="6">
           <div class="detail-grid">
             <div><span class="dg-label">Threshold (acceptable limit)</span> {{ a.threshold_disp }}</div>
             <div><span class="dg-label">Observed value (latest run)</span> {{ a.observed_disp }}</div>
@@ -168,7 +184,7 @@
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Monitored objects {% if current_role == 'Data Steward' %}<span class="badge pending">your domain only</span>{% endif %}</h2>
+    <h2>Monitored Tables {% if current_role == 'Data Steward' %}<span class="badge pending">your domain only</span>{% endif %}</h2>
     <div class="row-actions">
       <button class="btn" type="button" onclick="document.querySelectorAll('#mon-objects details').forEach(d => d.open = true)">Expand all</button>
       <button class="btn" type="button" onclick="document.querySelectorAll('#mon-objects details').forEach(d => d.open = false)">Collapse all</button>
@@ -254,8 +270,8 @@
     <div class="modal-body">
       <ol class="steps note">
         <li>Pick catalog → schema → table (only tables the app can read are selectable).</li>
-        <li>Describe the business context — domain, purpose, owner, load type, grain.</li>
-        <li>Register — the table appears under Monitored objects and in the Table Inspector.</li>
+        <li>Add business context — domain and load type are required; owner, purpose and grain describe the table.</li>
+        <li>Register — the table appears under Monitored Tables in the workspace.</li>
       </ol>
       <div id="at-error" class="banner error" hidden></div>
       <div class="at-grid">
@@ -271,14 +287,15 @@
         <select id="at-tables" size="8" multiple disabled><option value="">Pick a schema first</option></select>
       </label>
       <div class="at-grid">
-        <label class="modal-field">Business domain
+        <label class="modal-field">Business domain *
           <input type="text" id="at-domain" placeholder="e.g. sales" required>
         </label>
         <label class="modal-field">Table owner
           <input type="text" id="at-owner" placeholder="e.g. data-eng-orders">
         </label>
-        <label class="modal-field">Load type
+        <label class="modal-field">Load type *
           <select id="at-load">
+            <option value="" selected disabled>Select load type…</option>
             <option value="incremental">Incremental Load</option>
             <option value="full">Full Load</option>
             <option value="static">Static / Reference</option>
@@ -460,8 +477,10 @@
     const sel = document.getElementById('at-tables');
     const picked = Array.from(sel.selectedOptions).filter(o => !o.disabled).map(o => o.value);
     const domain = document.getElementById('at-domain').value.trim();
+    const load = document.getElementById('at-load').value;
     if (!picked.length) { atErr('Select at least one table to register.'); return; }
     if (!domain) { atErr('Business domain is required.'); return; }
+    if (!load) { atErr('Select the load type — it is never assumed automatically.'); return; }
     atErr('');
     document.getElementById('at-submit').disabled = true;
     const f = document.createElement('form');
@@ -477,7 +496,7 @@
     add('owner', document.getElementById('at-owner').value);
     add('purpose', document.getElementById('at-purpose').value);
     add('grain', document.getElementById('at-grain').value);
-    add('load_type', document.getElementById('at-load').value);
+    add('load_type', load);
     document.body.appendChild(f);
     f.submit();
   }

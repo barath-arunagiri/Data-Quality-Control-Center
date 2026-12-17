@@ -340,3 +340,8 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
 .navdom-trigger { white-space: nowrap; }
 .dqcc-drawer .modal-head .primary { padding: 5px 12px; font-size: 13px; white-space: nowrap; }
 
+/* pending-deployment cards (engineering approval gate): business summary
+   first; Deploy / Cancel / Copy config aligned to the right */
+.pending-card .pending-actions { justify-content: flex-end; margin-left: auto; }
+.pending-card .inline-form { display: flex; gap: 8px; flex-wrap: wrap; }
+
