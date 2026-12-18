@@ -98,6 +98,29 @@
             <input type="text" name="note" placeholder="Note (optional)" maxlength="200">
             <button class="btn" type="submit">Save Changes</button>
           </form>
+          {# Data Steward (URS rank 2): reassignment within authorized domains only
+             — issue status is carried through unchanged via the hidden field.
+             Mirrors the dashboard's can_assign combo (auto-submits on pick). #}
+          {% elif can_assign %}
+          <form method="post" action="/issues/{{ r.monitor_id }}/state" class="issue-form">
+            <input type="hidden" name="status" value="{{ r.status }}">
+            {% set ns = namespace(opts=[]) %}
+            {% if r.assigned_to %}{% set ns.opts = ns.opts + [{"value": r.assigned_to, "label": r.assigned_to, "name": r.assigned_to, "email": r.assigned_to}] %}{% endif %}
+            {% for u in assignees_map.get(r.table, []) if u.email != r.assigned_to %}
+            {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label, "name": u.name, "email": u.email, "role": u.role}] %}
+            {% endfor %}
+            <div class="dqcombo" data-autosubmit="1" data-placeholder="Unassigned"
+                 data-empty="No matching users found"
+                 title="Assign this issue to an eligible active user (Data Steward+ within authorized domains) — the assignment is recorded in issue history"
+                 data-options='{{ ns.opts|tojson }}'>
+              <input type="hidden" name="assigned_to" value="{{ r.assigned_to or '' }}">
+              <button type="button" class="dqcombo-btn" aria-label="Assigned To">{{ r.assigned_to or 'Unassigned' }}</button>
+              <div class="dqcombo-drop" hidden>
+                <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search eligible users">
+                <div class="dqcombo-list"></div>
+              </div>
+            </div>
+          </form>
           {% else %}
           <div class="note">lifecycle is managed by Data Ops+</div>
           {% endif %}
