@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DQCC — Data Quality Control Center</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=8">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=9">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -319,11 +319,17 @@
     if (d && !d.hidden && !e.target.closest('.prof-wrap')) dqccProfClose();
   });
 
-  // Searchable single-select combo (Phase 1): options from data-options JSON
-  // [{value,label}]; the value lives in a hidden input. Case-insensitive
-  // search, arrow-key navigation, Enter picks, Escape closes, "No matching
-  // results" state; a change auto-submits the surrounding form when
-  // data-autosubmit is set (e.g. the Active Alerts Assigned To control).
+  // Searchable single-select combo (Phase 1; Step 4 user rows): options from
+  // data-options JSON [{value,label}] or rich user options
+  // [{value,label,name,email,role}]; the value lives in a hidden input.
+  // Case-insensitive search (label, value, name, email, role), arrow-key
+  // navigation, Enter picks, Escape closes, empty state via data-empty
+  // ("No matching users found" on user pickers); a change auto-submits the
+  // surrounding form when data-autosubmit is set (e.g. the Active Alerts
+  // Assigned To control) and dispatches a change event on the hidden input
+  // when data-change is set (e.g. the dashboard assignee filter). User
+  // options render with an initials avatar, name, email and a role badge;
+  // the search field stays fixed while the list scrolls.
   function dqccComboInit(root) {
     (root || document).querySelectorAll('.dqcombo').forEach(function (cb) {
       if (cb.__init) return;
@@ -335,7 +341,12 @@
       var list = cb.querySelector('.dqcombo-list');
       var opts = JSON.parse(cb.dataset.options || '[]');
       var kb = -1;
-      function labelOf(v) { for (var i = 0; i < opts.length; i++) if (opts[i].value === v) return opts[i].label; return ''; }
+      function optOf(v) { for (var i = 0; i < opts.length; i++) if (opts[i].value === v) return opts[i]; return null; }
+      function initials(s) {
+        var t = String(s || '').trim().split(/\s+/);
+        return ((t[0] || '?').charAt(0) + (t[1] ? t[1].charAt(0) : '')).toUpperCase();
+      }
+      function labelOf(v) { var o = optOf(v); return o ? (o.name || o.label) : ''; }
       function paintBtn() {
         var l = labelOf(hidden.value);
         btn.textContent = l || (hidden.value ? hidden.value : (cb.dataset.placeholder || 'Select…'));
@@ -346,11 +357,37 @@
         list.innerHTML = ''; kb = -1;
         var shown = 0;
         opts.forEach(function (o) {
-          if (q && o.label.toLowerCase().indexOf(q) === -1 && o.value.toLowerCase().indexOf(q) === -1) return;
+          var hay = (o.label + ' ' + o.value + ' ' + (o.name || '') + ' ' + (o.email || '') + ' ' + (o.role || '')).toLowerCase();
+          if (q && hay.indexOf(q) === -1) return;
           var b = document.createElement('button');
           b.type = 'button';
           b.className = 'dqcombo-opt' + (o.value === hidden.value ? ' selm' : '');
-          b.textContent = o.label;
+          if (o.name || o.email) {  // rich user row: avatar + name + email + role badge
+            b.className += ' dqcombo-user';
+            var av = document.createElement('span');
+            av.className = 'dqcombo-av';
+            av.textContent = initials(o.name || o.email);
+            var info = document.createElement('span');
+            info.className = 'dqcombo-uinfo';
+            var nm = document.createElement('span');
+            nm.className = 'dqcombo-uname';
+            nm.textContent = o.name || o.email;
+            info.appendChild(nm);
+            var em = document.createElement('span');
+            em.className = 'dqcombo-uemail';
+            em.textContent = o.email;
+            info.appendChild(em);
+            if (o.role) {
+              var rb = document.createElement('span');
+              rb.className = 'dqcombo-urole';
+              rb.textContent = o.role;
+              info.appendChild(rb);
+            }
+            b.appendChild(av);
+            b.appendChild(info);
+          } else {
+            b.textContent = o.label;
+          }
           b.onclick = function () { pick(o.value); };
           list.appendChild(b);
           shown += 1;
@@ -358,7 +395,7 @@
         if (!shown) {
           var sp = document.createElement('span');
           sp.className = 'dqcombo-empty';
-          sp.textContent = q ? 'No matching results' : 'No options available';
+          sp.textContent = q ? (cb.dataset.empty || 'No matching results') : 'No options available';
           list.appendChild(sp);
         }
       }
@@ -370,6 +407,9 @@
         paintBtn();
         if (changed && cb.dataset.onpick && typeof window[cb.dataset.onpick] === 'function') {
           try { window[cb.dataset.onpick](v); } catch (er) {}
+        }
+        if (changed && cb.dataset.change) {
+          try { hidden.dispatchEvent(new Event('change', { bubbles: true })); } catch (er) {}
         }
         if (changed && cb.dataset.autosubmit) {
           var f = cb.closest('form');
@@ -387,6 +427,7 @@
           if (!its.length) return;
           kb = e.key === 'ArrowDown' ? (kb + 1) % its.length : (kb <= 0 ? its.length - 1 : kb - 1);
           its.forEach(function (el, i) { el.classList.toggle('kb', i === kb); });
+          its[kb].scrollIntoView({ block: 'nearest' });
         } else if (e.key === 'Enter') {
           e.preventDefault();
           if (kb >= 0 && its[kb]) its[kb].click();

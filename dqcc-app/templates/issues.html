@@ -30,10 +30,24 @@
       <option value="__all__" {% if f_status == '__all__' %}selected{% endif %}>All statuses</option>
     </select>
     <label for="flt-a">Assignee</label>
-    <select id="flt-a" name="assignee">
-      <option value="">Anyone</option>
-      {% for a in assignees_seen %}<option value="{{ a }}" {% if a == f_assignee %}selected{% endif %}>{{ a }}</option>{% endfor %}
-    </select>
+    {# Searchable assignee filter (Step 4): historical assignees are kept as
+       filter options; the hidden input carries name="assignee" so the GET
+       form and Apply button work unchanged. #}
+    {% set ns_f = namespace(opts=[{"value": "", "label": "Anyone"}]) %}
+    {% for a in assignees_seen %}
+    {% set ns_f.opts = ns_f.opts + [{"value": a, "label": a, "name": a, "email": a}] %}
+    {% endfor %}
+    <div class="dqcombo" data-placeholder="Anyone"
+         data-empty="No matching users found"
+         data-options='{{ ns_f.opts|tojson }}'
+         title="Filter issues by assignee — searches name or email">
+      <input type="hidden" id="flt-a" name="assignee" value="{{ f_assignee }}">
+      <button type="button" class="dqcombo-btn" aria-label="Assignee filter">{{ f_assignee or 'Anyone' }}</button>
+      <div class="dqcombo-drop" hidden>
+        <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search assignees">
+        <div class="dqcombo-list"></div>
+      </div>
+    </div>
     <button class="btn" type="submit">Apply</button>
     <a class="btn" href="/issues">Clear</a>
   </form>
@@ -66,13 +80,14 @@
                for this table's domain; the current assignee stays selectable
                so an existing assignment is never silently dropped. #}
             {% set ns = namespace(opts=[{"value": "", "label": "Unassigned"}]) %}
-            {% if r.assigned_to %}{% set ns.opts = ns.opts + [{"value": r.assigned_to, "label": r.assigned_to ~ " (current)"}] %}{% endif %}
+            {% if r.assigned_to %}{% set ns.opts = ns.opts + [{"value": r.assigned_to, "label": r.assigned_to ~ " (current)", "name": r.assigned_to ~ " (current)", "email": r.assigned_to}] %}{% endif %}
             {% for u in assignees_map.get(r.table, []) if u.email != r.assigned_to %}
-            {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label}] %}
+            {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label, "name": u.name, "email": u.email, "role": u.role}] %}
             {% endfor %}
             <div class="dqcombo" data-placeholder="Unassigned"
+                 data-empty="No matching users found"
                  title="Assign this issue to an eligible active user (Data Steward+ within authorized domains) — the assignment is recorded in issue history"
-                 data-options="{{ ns.opts|tojson|e }}">
+                 data-options='{{ ns.opts|tojson }}'>
               <input type="hidden" name="assigned_to" value="{{ r.assigned_to or '' }}">
               <button type="button" class="dqcombo-btn" aria-label="Assigned To">{{ r.assigned_to or 'Unassigned' }}</button>
               <div class="dqcombo-drop" hidden>

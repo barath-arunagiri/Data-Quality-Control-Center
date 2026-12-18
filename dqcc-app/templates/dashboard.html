@@ -112,12 +112,25 @@
       <option value="INFO">Info</option>
     </select>
     <label for="flt-assignee">Assignee</label>
-    <select id="flt-assignee">
-      <option value="">Anyone</option>
-      {% for a in alerts | map(attribute='assigned_to') | select | unique | sort %}
-      <option value="{{ a }}">{{ a }}</option>
-      {% endfor %}
-    </select>
+    {# Searchable assignee filter (Step 4): historical assignees are kept as
+       filter options; the hidden input keeps id flt-assignee so the existing
+       client-side filter wiring (change listener, localStorage restore,
+       apply()) continues to work unchanged. #}
+    {% set ns_f = namespace(opts=[{"value": "", "label": "Anyone"}]) %}
+    {% for a in alerts | map(attribute='assigned_to') | select | unique | sort %}
+    {% set ns_f.opts = ns_f.opts + [{"value": a, "label": a, "name": a, "email": a}] %}
+    {% endfor %}
+    <div class="dqcombo" data-change="1" data-placeholder="Anyone"
+         data-empty="No matching users found"
+         data-options='{{ ns_f.opts|tojson }}'
+         title="Filter issues by assignee — searches name or email">
+      <input type="hidden" id="flt-assignee" value="">
+      <button type="button" class="dqcombo-btn" aria-label="Assignee filter">Anyone</button>
+      <div class="dqcombo-drop" hidden>
+        <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search assignees">
+        <div class="dqcombo-list"></div>
+      </div>
+    </div>
   </div>
   <div class="table-scroll">
   <table class="grid alerts-table" id="alerts-table">
@@ -145,15 +158,16 @@
              users; the current assignee stays selectable even if no longer
              eligible, so an existing assignment is never silently dropped. #}
           {% set ns = namespace(opts=[{"value": "", "label": "Unassigned"}]) %}
-          {% if a.assigned_to %}{% set ns.opts = ns.opts + [{"value": a.assigned_to, "label": a.assigned_to ~ " (current)"}] %}{% endif %}
+          {% if a.assigned_to %}{% set ns.opts = ns.opts + [{"value": a.assigned_to, "label": a.assigned_to ~ " (current)", "name": a.assigned_to ~ " (current)", "email": a.assigned_to}] %}{% endif %}
           {% for u in assignees.get(a.table, []) if u.email != a.assigned_to %}
-          {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label}] %}
+          {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label, "name": u.name, "email": u.email, "role": u.role}] %}
           {% endfor %}
           <form method="post" action="/issues/{{ a.monitor_id }}/state">
             <input type="hidden" name="status" value="{{ a.state }}">
             <div class="dqcombo" data-autosubmit="1" data-placeholder="Unassigned"
+                 data-empty="No matching users found"
                  title="Assign this issue to an eligible active user (Data Steward+ within authorized domains) — the assignment is recorded in issue history"
-                 data-options="{{ ns.opts|tojson|e }}">
+                 data-options='{{ ns.opts|tojson }}'>
               <input type="hidden" name="assigned_to" value="{{ a.assigned_to or '' }}">
               <button type="button" class="dqcombo-btn" aria-label="Assigned To">Unassigned</button>
               <div class="dqcombo-drop" hidden>
@@ -271,7 +285,7 @@
       <div class="at-grid">
         <div class="modal-field">Catalog
           <div class="dqcombo" id="at-catalog-combo" data-onpick="atSchemas" data-placeholder="Select a catalog…"
-               data-options="{{ [{'value': '', 'label': 'Loading…'}]|tojson|e }}">
+               data-options='{{ [{'value': '', 'label': 'Loading…'}]|tojson }}'>
             <input type="hidden" id="at-catalog" value="">
             <button type="button" class="dqcombo-btn" disabled aria-label="Catalog">Loading…</button>
             <div class="dqcombo-drop" hidden>
@@ -282,7 +296,7 @@
         </div>
         <div class="modal-field">Schema
           <div class="dqcombo" id="at-schema-combo" data-onpick="atTables" data-placeholder="Pick a catalog first"
-               data-options="{{ [{'value': '', 'label': 'Pick a catalog first'}]|tojson|e }}">
+               data-options='{{ [{'value': '', 'label': 'Pick a catalog first'}]|tojson }}'>
             <input type="hidden" id="at-schema" value="">
             <button type="button" class="dqcombo-btn" disabled aria-label="Schema">Pick a catalog first</button>
             <div class="dqcombo-drop" hidden>
