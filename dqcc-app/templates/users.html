@@ -4,8 +4,8 @@
   <div class="panel-head">
     <h1>User Management</h1>
     <div class="row-actions">
-      {% if not fragment %}<a class="btn" href="/" title="Back to the Dashboard">← Dashboard</a>{% endif %}
-      <span class="note">Stored in {{ catalog }}.dqcc_config.app_users · Platform Admin only</span>
+      {% if not fragment %}<a class="btn" href="/" title="Back to the Dashboard">← Back to Dashboard</a>{% endif %}
+      <button type="button" class="primary" onclick="umAdd()">+ Add User</button>
     </div>
   </div>
   {% if request.args.get('added') %}<div class="banner ok">User added: {{ request.args.get('added') }}</div>{% endif %}
@@ -105,7 +105,6 @@
         <option value="all">All Domains (unscoped)</option>
         {% for d in domains %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
       </select>
-      {% if not fragment %}<button class="primary" onclick="umAdd()">+ Add User</button>{% endif %}
     </div>
     <div class="table-scroll">
       <table class="grid" id="um-table">
@@ -137,32 +136,8 @@
         </tbody>
       </table>
     </div>
-    <p class="note">Inactive users cannot sign in, and running sessions are locked out within a minute. Deactivation keeps the grant for audit — nothing is deleted. The domain list scopes a user's visibility ('All Domains', or specific tables).</p>
+    <p class="note">Deactivating a user blocks sign-in — records are kept for audit and never deleted.</p>
   </div>
-
-  <details class="sqlitem um-role-ref">
-    <summary>Role reference — exactly what each role may do (review before granting)</summary>
-    <div class="role-ref-grid">
-    {% for name, spec in roles.items() %}
-    <div class="role-ref-card">
-      <div class="role-head">
-        <span class="role-name">{{ name }}</span>
-        <span class="badge {{ 'deployed' if not spec.self_select else 'pending' }}">{{ 'grant required' if not spec.self_select else 'self-select' }}</span>
-      </div>
-      <p class="role-summary">{{ spec.purpose }}</p>
-      <div class="role-cols">
-        <div><h5>Allowed</h5>
-          <ul>{% for r in spec.allowed %}<li>{{ r }}</li>{% endfor %}</ul>
-        </div>
-        <div><h5>Restricted</h5>
-          <ul>{% for r in spec.restricted %}<li>{{ r }}</li>{% endfor %}</ul>
-        </div>
-      </div>
-      <p class="note"><strong>Domains:</strong> {{ spec.scope }} · <strong>Approval:</strong> {{ spec.approval }}</p>
-    </div>
-    {% endfor %}
-  </div>
-  </details>
 </div>
 <script>
   // Role matrix: the only role control in the Add/Edit form. Columns are
