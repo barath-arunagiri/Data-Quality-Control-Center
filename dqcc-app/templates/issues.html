@@ -79,7 +79,7 @@
             {# Searchable reassignment selector (Phase 1): eligible active users
                for this table's domain; the current assignee stays selectable
                so an existing assignment is never silently dropped. #}
-            {% set ns = namespace(opts=[{"value": "", "label": "Unassigned"}]) %}
+            {% set ns = namespace(opts=[]) %}
             {% if r.assigned_to %}{% set ns.opts = ns.opts + [{"value": r.assigned_to, "label": r.assigned_to, "name": r.assigned_to, "email": r.assigned_to}] %}{% endif %}
             {% for u in assignees_map.get(r.table, []) if u.email != r.assigned_to %}
             {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label, "name": u.name, "email": u.email, "role": u.role}] %}

@@ -157,7 +157,7 @@
           {# Searchable Assigned To selector (Phase 1): only eligible active
              users; the current assignee stays selectable even if no longer
              eligible, so an existing assignment is never silently dropped. #}
-          {% set ns = namespace(opts=[{"value": "", "label": "Unassigned"}]) %}
+          {% set ns = namespace(opts=[]) %}
           {% if a.assigned_to %}{% set ns.opts = ns.opts + [{"value": a.assigned_to, "label": a.assigned_to, "name": a.assigned_to, "email": a.assigned_to}] %}{% endif %}
           {% for u in assignees.get(a.table, []) if u.email != a.assigned_to %}
           {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label, "name": u.name, "email": u.email, "role": u.role}] %}
