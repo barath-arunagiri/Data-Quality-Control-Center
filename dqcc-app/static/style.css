@@ -309,6 +309,35 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
   .diag-sec { padding: 10px 12px; }
 }
 
+/* ---------------- Add User role selection matrix (2026-12-18) ----------------
+   Interactive comparison grid: columns are roles (radio in the header), rows
+   are the permissions the backend RBAC actually enforces. Blue selection
+   theme, green checks, muted dashes; horizontal scroll on small screens. */
+.modal.um-wide { max-width: 780px; }
+.um-grid-2 { grid-template-columns: 1fr 1fr; }
+.um-matrix-sec, .um-domains-sec { display: grid; gap: 8px; }
+.um-matrix-sec > label, .um-domains-sec > label { font-weight: 600; margin: 0; }
+.role-matrix-wrap { border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; background: #ffffff; }
+.role-matrix { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
+.role-matrix th, .role-matrix td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: center; }
+.role-matrix tbody tr:last-child th, .role-matrix tbody tr:last-child td { border-bottom: none; }
+.role-matrix thead th { border-bottom: 2px solid var(--line); background: #f8fafc; vertical-align: top; }
+.role-matrix .perm, .role-matrix .perm-head { text-align: left; font-weight: 600; color: var(--text); white-space: nowrap; position: sticky; left: 0; background: #ffffff; z-index: 5; }
+.role-matrix thead .perm-head { background: #f8fafc; }
+.role-col-l { display: grid; justify-items: center; gap: 4px; cursor: pointer; font-weight: 700; color: var(--text); font-size: 12px; }
+.role-matrix input[type="radio"] { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; margin: 0; }
+.role-matrix .role-col { cursor: pointer; transition: background .12s ease; }
+.role-matrix .role-col:hover { background: rgba(47,111,237,.06); }
+.role-matrix .role-col.sel { background: rgba(47,111,237,.1); box-shadow: inset 0 0 0 1px var(--accent); }
+.role-matrix .role-col.sel .role-col-l { color: var(--accent); }
+.ic-ok { color: var(--green); font-weight: 700; font-size: 14px; line-height: 1; }
+.ic-no { color: var(--muted); opacity: .5; font-size: 13px; line-height: 1; }
+.um-role-sel { font-size: 13px; font-weight: 600; color: var(--accent); }
+@media (max-width: 640px) {
+  .um-grid-2 { grid-template-columns: 1fr; }
+  .role-matrix { min-width: 560px; }
+}
+
 /* ---------------- Issues Requiring Attention (dashboard alerts, 2026-12-15) --- */
 /* Filter bar above the issues table (client-side only). */
 .alert-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }

@@ -11,41 +11,70 @@
   {% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
 
   <div class="modal-backdrop" id="um-modal" hidden>
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="um-form-title">
+    <div class="modal um-wide" role="dialog" aria-modal="true" aria-labelledby="um-form-title">
       <div class="modal-head">
         <h3 id="um-form-title">Add user</h3>
         <button type="button" class="modal-x" onclick="umTab('edit')" aria-label="Close">×</button>
       </div>
       <form method="post" action="/users/add" id="um-form" class="um-form modal-body" onsubmit="return umValidate()">
       <input type="hidden" name="orig_email" value="" id="um-orig">
-      <div class="um-grid">
+      <div class="um-grid um-grid-2">
         <label>User name *<input name="user_name" id="um-name" required placeholder="Jane Doe"></label>
         <label>Email address *<input name="email" id="um-email" type="email" required placeholder="user@company.com"></label>
-        <label>Role *
-          <select name="role" id="um-role" onchange="umRoleNote()">
-            {% for r in roles %}<option value="{{ r }}">{{ r }}</option>{% endfor %}
-          </select>
-        </label>
-        <label>Status
-          <select name="status" id="um-status">
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
-          </select>
-        </label>
       </div>
-      <div class="um-role-panel" id="um-role-note" hidden aria-live="polite"
-           title="Responsibilities of the selected role"></div>
-      <span class="note">Assigned domains / tables — search and pick chips, or explicitly choose All Domains.</span>
-      <div class="chipsel" id="um-domains-chipsel"
-           data-options='[{"value": "__all__", "label": "All Domains (unrestricted)"}{% for d in domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
-        <div class="chipsel-box"></div>
-        <input type="hidden" name="domains" id="um-domains" value="">
-        <input type="text" class="chipsel-search" placeholder="Select a domain / table…" autocomplete="off"
-               aria-label="Search domains and tables">
-        <div class="chipsel-drop" hidden></div>
+      <div class="um-matrix-sec">
+        <label>Role *</label>
+        <div class="role-matrix-wrap">
+          <table class="role-matrix" id="um-role-matrix">
+            <thead>
+              <tr>
+                <th scope="col" class="perm-head">Permission</th>
+                {% for r in roles %}
+                <th scope="col" class="role-col" data-role="{{ r }}" onclick="umPick('{{ r }}')">
+                  <label class="role-col-l">
+                    <input type="radio" name="role" value="{{ r }}" data-role="{{ r }}" onchange="umMarkCol()">
+                    <span>{{ r }}</span>
+                  </label>
+                </th>
+                {% endfor %}
+              </tr>
+            </thead>
+            <tbody>
+              {% for label, cells in matrix %}
+              <tr>
+                <th scope="row" class="perm">{{ label }}</th>
+                {% for r in roles %}
+                <td class="role-col" data-role="{{ r }}" onclick="umPick('{{ r }}')">
+                  {% if cells[r] %}<span class="ic-ok" title="{{ label }} — allowed">✓</span>
+                  {% else %}<span class="ic-no" title="{{ label }} — not available">—</span>{% endif %}
+                </td>
+                {% endfor %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <div class="um-role-sel" id="um-role-label" aria-live="polite">Selected Role: —</div>
+        <div class="banner error" id="um-role-error" hidden></div>
       </div>
-      <div class="banner error" id="um-domain-error" hidden></div>
-      <p class="note">Empty selection is rejected — removing the last chip never grants unrestricted access.</p>
+      <div class="um-domains-sec">
+        <label>Assigned domains / tables *</label>
+        <div class="chipsel" id="um-domains-chipsel"
+             data-options='[{"value": "__all__", "label": "All Domains (unrestricted)"}{% for d in domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
+          <div class="chipsel-box"></div>
+          <input type="hidden" name="domains" id="um-domains" value="">
+          <input type="text" class="chipsel-search" placeholder="Select a domain / table…" autocomplete="off"
+                 aria-label="Search domains and tables">
+          <div class="chipsel-drop" hidden></div>
+        </div>
+        <div class="banner error" id="um-domain-error" hidden></div>
+      </div>
+      <label>Status
+        <select name="status" id="um-status">
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
+      </label>
       <div class="modal-actions">
         <button type="button" class="btn" onclick="umTab('edit')">Cancel</button>
         <button class="primary" id="um-submit">Add user</button>
@@ -131,30 +160,26 @@
   </details>
 </div>
 <script>
-  // Role permission panel for the Add/Edit form: the selected role's purpose,
-  // responsibilities, restrictions, domain scope and approval basis — shown
-  // BEFORE the grant is confirmed (full matrix in the Role reference below).
-  var UM_ROLES = {{ roles|tojson }};
-  function umRoleNote() {
-    const host = document.getElementById('um-role-note');
-    const role = document.getElementById('um-role').value;
-    const s = UM_ROLES[role];
-    if (!s) { host.hidden = true; host.innerHTML = ''; return; }
-    host.hidden = false;
-    const li = function (items) {
-      return '<ul>' + items.map(function (r) { return '<li>' + r + '</li>'; }).join('') + '</ul>';
-    };
-    host.innerHTML =
-      '<div class="um-role-head"><strong>' + role + '</strong>' +
-      '<span class="badge ' + (s.self_select ? 'open' : 'pending') + '">' +
-      (s.self_select ? 'self-select at login' : 'grant required') + '</span></div>' +
-      '<p class="um-role-purpose">' + s.purpose + '</p>' +
-      '<div class="role-cols">' +
-      '<div><h5>Key responsibilities — allowed</h5>' + li(s.allowed) + '</div>' +
-      '<div><h5>Restricted</h5>' + li(s.restricted) + '</div>' +
-      '</div>' +
-      '<div class="um-role-foot"><span><strong>Domains:</strong> ' + s.scope + '</span>' +
-      '<span><strong>Approval:</strong> ' + s.approval + '</span></div>';
+  // Role matrix: the only role control in the Add/Edit form. Columns are
+  // roles (radio in the header), rows are permissions derived server-side
+  // from the live RBAC guards. Clicking anywhere in a column selects it;
+  // the selected role is submitted through the existing 'role' field.
+  function umSelRole() {
+    const r = document.querySelector('#um-form input[name="role"]:checked');
+    return r ? r.value : '';
+  }
+  function umPick(role) {
+    const r = document.querySelector('#um-form input[name="role"][value="' + role + '"]');
+    if (r) { r.checked = true; umMarkCol(); }
+  }
+  function umMarkCol() {
+    const sel = umSelRole();
+    document.querySelectorAll('#um-role-matrix .role-col').forEach(el => {
+      el.classList.toggle('sel', !!sel && el.dataset.role === sel);
+    });
+    document.getElementById('um-role-label').textContent =
+      sel ? 'Selected Role: ' + sel : 'Selected Role: —';
+    document.getElementById('um-role-error').hidden = true;
   }
   // Workspace (fragment) mode: DOMContentLoaded has already fired when this
   // script is re-executed by dqccRunScripts — initialize directly. dqccChipInit
@@ -162,17 +187,24 @@
   // the standalone page and the admin side panel: it wires the modal's domain
   // selector here, not only on the full page.
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () { umRoleNote(); dqccChipInit(document); });
+    document.addEventListener('DOMContentLoaded', function () { umMarkCol(); dqccChipInit(document); });
   } else {
-    umRoleNote();
+    umMarkCol();
     dqccChipInit(document);
   }
   // Views: the user list is the default; Add User / Edit User open the modal form
   function umTab(which) {
     document.getElementById('um-modal').hidden = which !== 'add';
   }
-  // An empty domain selection never grants unrestricted access — reject here too.
+  // A role must be picked explicitly (no default selection) and an empty
+  // domain selection never grants unrestricted access — reject both here too.
   function umValidate() {
+    if (!umSelRole()) {
+      const rerr = document.getElementById('um-role-error');
+      rerr.textContent = 'Select a role from the matrix.';
+      rerr.hidden = false;
+      return false;
+    }
     const err = document.getElementById('um-domain-error');
     const val = (document.getElementById('um-domains').value || '').trim();
     if (!val) {
@@ -189,10 +221,11 @@
     document.getElementById('um-form-title').textContent = 'Add user';
     document.getElementById('um-submit').textContent = 'Add user';
     document.getElementById('um-orig').value = '';
-    f.user_name.value = ''; f.email.value = ''; f.role.selectedIndex = 0; f.status.value = 'active';
+    f.user_name.value = ''; f.email.value = ''; f.status.value = 'active';
+    document.querySelectorAll('#um-form input[name="role"]').forEach(r => { r.checked = false; });
     dqccChipSet('um-domains-chipsel', '');
     document.getElementById('um-domain-error').hidden = true;
-    umRoleNote();
+    umMarkCol();
   }
   function umAdd() { umReset(); umTab('add'); document.getElementById('um-name').focus(); }
   function umEdit(btn) {
@@ -203,8 +236,8 @@
     document.getElementById('um-submit').textContent = 'Save changes';
     document.getElementById('um-orig').value = r.dataset.email;
     f.user_name.value = r.dataset.name === '—' ? '' : r.dataset.name;
-    f.email.value = r.dataset.email; f.role.value = r.dataset.role; f.status.value = r.dataset.status;
-    umRoleNote();
+    f.email.value = r.dataset.email; f.status.value = r.dataset.status;
+    umPick(r.dataset.role);
     dqccChipSet('um-domains-chipsel', r.dataset.domains);
     umTab('add');
     document.getElementById('um-name').focus();

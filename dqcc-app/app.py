@@ -125,6 +125,38 @@ ROLES = {
 
 AUTHOR_ROLES = ("Data Steward", "Data Engineer", "Platform Admin")  # may propose/weight-edit (not Data Ops)
 
+# ---------------- role permission matrix (Add User selector) ----------------
+# Display-only comparison grid for the Add User form. Every row is derived
+# from the live RBAC guards above — rank thresholds mirror the require_rank()
+# calls on the routes, author membership mirrors AUTHOR_ROLES — so the matrix
+# can never advertise a permission the backend does not enforce. The
+# enforcement itself is unchanged.
+PERMISSION_ROWS = (
+    ("View Dashboard", 1),             # dashboard GET: any signed-in role
+    ("View Data Quality Scores", 1),   # scores render on the same page
+    ("View Issues", 1),                # alerts / issues lists: read-only
+    ("Configure Monitors", "author"),  # require_author(): register + propose
+    ("Edit Monitors", "author"),      # require_author(): pending monitor edits
+    ("Run Quality Checks", 3),        # /run-all, per-table run, schedules
+    ("Deploy Monitors", 4),          # deploy / cancel / remove / deploy-edit
+    ("AI Diagnosis", 1),              # diagnose route: every role
+    ("Assign Issues", 2),            # issue state posts, can_assign
+    ("Manage Users", 5),             # /users* routes
+)
+
+
+def role_matrix():
+    """Rows for the Add User role matrix: (permission label, {role: allowed})
+    computed from ROLES ranks and AUTHOR_ROLES — nothing hand-authored."""
+    rows = []
+    for label, rule in PERMISSION_ROWS:
+        cells = {}
+        for name, spec in ROLES.items():
+            cells[name] = (name in AUTHOR_ROLES if rule == "author"
+                           else spec["rank"] >= rule)
+        rows.append((label, cells))
+    return rows
+
 # No-code monitor catalogue (mirrors the DQ rule catalogue, deliverable 04).
 METRICS = {
     "null_percent": "share of NULL values in a column (%)",
@@ -1588,7 +1620,7 @@ def users_page():
               "granted_by": r[4], "granted_at": r[5], "status": r[6],
               "updated_at": r[7]} for r in rows]
     return render_template("users.html", users=users, roles=ROLES, domains=all_domains(),
-                           fragment=bool(request.args.get("fragment")))
+                           matrix=role_matrix(), fragment=bool(request.args.get("fragment")))
 
 
 USER_STATUS = ("active", "inactive")
