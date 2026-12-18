@@ -55,10 +55,33 @@
   <div class="panel-head">
     <h2>Quality checks — latest run ({{ latest_run_at or 'no runs yet' }})</h2>
     {% if can_run %}
-    <form method="post" action="/run-all">
-      <button class="primary">Run All Checks</button>
+    <form method="post" action="/run-all" id="run-all-form">
+      <button class="primary" id="run-all-btn"><span class="spin sm" id="run-all-spin" hidden></span><span id="run-all-label">Run All Checks</span></button>
     </form>
     {% endif %}
+  </div>
+  <!-- Step 6: live execution status — every value comes from /run-status
+       (real backend execution state; progress is never simulated) -->
+  <div class="run-live" id="run-live" hidden aria-live="polite">
+    <div class="run-live-head">
+      <span class="spin" id="run-live-spin"></span>
+      <b id="run-live-title">Running checks…</b>
+      <span class="run-elapsed" id="run-elapsed"></span>
+    </div>
+    <div class="run-live-meta">
+      <span>Total eligible checks: <b id="run-total">—</b></span>
+      <span>Completed checks: <b id="run-done">—</b></span>
+      <span>Current table: <b id="run-table">—</b></span>
+    </div>
+    <div class="run-bar indeterminate" id="run-bar" role="progressbar" aria-label="Check execution progress">
+      <div class="run-bar-fill" id="run-bar-fill"></div>
+    </div>
+    <div class="run-live-note" id="run-note" hidden></div>
+    <div class="run-summary" id="run-summary" hidden>
+      <h3>Execution complete</h3>
+      <div class="run-chips" id="run-chips"></div>
+      <div class="run-after" id="run-after">Refreshing dashboard results, table scores and Active Alerts…</div>
+    </div>
   </div>
   <div class="donut-wrap">
     {% set dw = (donut['pass'] + donut['warning'])|round(1) %}
@@ -546,6 +569,179 @@
     const bk = document.getElementById('addtable-backdrop');
     if (bk) bk.addEventListener('click', e => { if (e.target === bk) closeAddTable(); });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAddTable(); });
+  })();
+
+  // ---------------- Run All Checks: live execution status (Step 6) ----------------
+  // Progress comes only from the backend (/run-status reflects the real
+  // execution registry — counters update as checks actually run). Nothing is
+  // simulated: when granular progress is unavailable the bar stays
+  // indeterminate and only real elapsed time is shown.
+  (function () {
+    const form = document.getElementById('run-all-form');
+    const box = document.getElementById('run-live');
+    if (!form || !box) return;
+    const btn = document.getElementById('run-all-btn'),
+          label = document.getElementById('run-all-label'),
+          bspin = document.getElementById('run-all-spin'),
+          title = document.getElementById('run-live-title'),
+          lspin = document.getElementById('run-live-spin'),
+          el = document.getElementById('run-elapsed'),
+          tot = document.getElementById('run-total'),
+          done = document.getElementById('run-done'),
+          cur = document.getElementById('run-table'),
+          bar = document.getElementById('run-bar'),
+          fill = document.getElementById('run-bar-fill'),
+          note = document.getElementById('run-note'),
+          summ = document.getElementById('run-summary'),
+          chips = document.getElementById('run-chips'),
+          after = document.getElementById('run-after');
+    let timer = null, poller = null, runId = '', busy = false, elapsed = 0;
+
+    function fmtT(s) {
+      s = Math.max(0, Math.round(s || 0));
+      const m = Math.floor(s / 60), r = s % 60;
+      return (m ? m + 'm ' : '') + r + 's';
+    }
+    function setNote(msg, cls) {
+      note.hidden = !msg; note.textContent = msg || '';
+      note.className = 'run-live-note' + (cls ? ' ' + cls : '');
+    }
+    function setBusy(b) {
+      busy = b; btn.disabled = b; bspin.hidden = !b;
+      label.textContent = b ? 'Running Checks…' : 'Run All Checks';
+    }
+    function tick() {
+      el.textContent = elapsed > 0 ? fmtT(elapsed) : '';
+      if (elapsed > 900)
+        setNote('This run is taking longer than usual — checks continue on the server; keep this page open.');
+    }
+    function stopAll() {
+      if (timer) clearInterval(timer); timer = null;
+      if (poller) clearTimeout(poller); poller = null;
+    }
+    function reloadRan(rid) {  // preserves filters: URL params + saved filter state
+      const u = new URL(window.location.href);
+      if (rid) u.searchParams.set('ran', rid);
+      window.location.href = u.pathname + '?' + u.searchParams.toString() + window.location.hash;
+    }
+    function paint(j) {
+      if (j.state === 'running') {
+        box.hidden = false; box.classList.remove('done', 'error');
+        summ.hidden = true; chips.innerHTML = '';
+        lspin.hidden = false; title.textContent = 'Running checks…';
+        if (typeof j.total === 'number' && j.total >= 0) tot.textContent = j.total;
+        done.textContent = (typeof j.completed === 'number' ? j.completed : '—') +
+                           (j.total ? ' of ' + j.total : '');
+        cur.textContent = j.current_table || '—';
+        if (typeof j.elapsed_s === 'number') elapsed = j.elapsed_s;
+        setNote('', ''); tick();
+        if (j.total > 0) {  // real granular progress: completed / total
+          bar.classList.remove('indeterminate');
+          fill.style.width = Math.min(100, Math.round(100 * (j.completed || 0) / j.total)) + '%';
+        } else {           // granular progress unavailable: indeterminate bar
+          bar.classList.add('indeterminate'); fill.style.width = '100%';
+        }
+        if (j.run_id) runId = j.run_id;
+      } else if (j.state === 'completed') {
+        box.hidden = false; box.classList.remove('error'); box.classList.add('done');
+        lspin.hidden = true; title.textContent = 'Execution complete';
+        bar.classList.remove('indeterminate'); fill.style.width = '100%';
+        el.textContent = j.duration_s ? fmtT(j.duration_s) : '';
+        const c = (j.stats && j.stats.counts) || {}, st = j.stats || {};
+        chips.innerHTML = [
+          ['Checks executed', st.executed != null ? st.executed : (j.completed || 0), ''],
+          ['Passed', c.pass || 0, 'ok'],
+          ['Warnings', c.warning || 0, 'warn'],
+          ['Failed', c.fail || 0, 'bad'],
+          ['Execution errors', c.execution_error || 0, 'bad'],
+          ['Updated DQ score', st.score != null ? st.score + '%' : '—', ''],
+          ['Total duration', j.duration_s ? fmtT(j.duration_s) : '—', '']
+        ].map(x => '<span class="run-chip' + (x[2] ? ' ' + x[2] : '') + '"><b>' + x[1] +
+                   '</b>' + x[0] + '</span>').join('');
+        summ.hidden = false;
+        setBusy(false);
+        if (j.error) setNote(j.error, 'err');
+        if (after) after.textContent = timer
+          ? 'Refreshing dashboard results, table scores and Active Alerts…'
+          : 'Dashboard results, table scores and Active Alerts are up to date.';
+        if (timer) {  // this page initiated the run: auto-refresh once
+          const rid = j.run_id || runId;
+          stopAll();
+          setTimeout(function () { reloadRan(rid); }, 1800);
+        } else {
+          stopAll();
+        }
+      } else if (j.state === 'error') {  // execution failure ≠ DQ rule failures
+        box.hidden = false; box.classList.remove('done'); box.classList.add('error');
+        lspin.hidden = true; title.textContent = 'Execution failed';
+        bar.classList.remove('indeterminate'); fill.style.width = '0%';
+        setNote('The run itself could not complete: ' + (j.error || 'unknown error') +
+                ' This is an execution problem, not a data quality failure — results from previous runs remain valid.', 'err');
+        setBusy(false); stopAll();
+      } else if (busy) {  // unknown: registry lost (app restart) or pre-restart run
+        lspin.hidden = true; title.textContent = 'Status unavailable';
+        setNote('Run status is no longer available — the app may have restarted. Refresh the page: the banner will confirm whether the run recorded.', 'err');
+        setBusy(false); stopAll();
+      }
+    }
+    async function poll() {
+      try {
+        const r = await fetch('/run-status' + (runId ? '?run_id=' + encodeURIComponent(runId) : ''),
+                              {headers: {'Accept': 'application/json'}});
+        if (r.status === 403) { setNote('You no longer have permission to view run status.', 'err'); setBusy(false); stopAll(); return; }
+        paint(await r.json());
+      } catch (e) {  // network interruption: run continues server-side; keep retrying
+        setNote('Connection to the server was interrupted — checks continue on the server. Retrying…', 'err');
+      }
+      if (busy) poller = setTimeout(poll, 2000);
+    }
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (busy) return;
+      box.hidden = false; box.classList.remove('done', 'error');
+      summ.hidden = true; chips.innerHTML = '';
+      lspin.hidden = false; title.textContent = 'Starting…';
+      bar.classList.add('indeterminate'); fill.style.width = '100%';
+      tot.textContent = '—'; done.textContent = '—'; cur.textContent = '—';
+      el.textContent = ''; elapsed = 0; setNote('', '');
+      setBusy(true);
+      fetch('/run-all', {method: 'POST',
+                         headers: {'X-Requested-With': 'fetch', 'Accept': 'application/json'}})
+        .then(async r => {
+          if (r.status === 202) {
+            const j = await r.json(); runId = j.run_id || '';
+            if (j.total != null) tot.textContent = j.total;
+          } else if (r.status === 409) {  // already running: attach to its status
+            const j = await r.json().catch(() => ({}));
+            setNote('A check run is already in progress — showing its live status.');
+            runId = j.run_id || '';
+          } else if (r.status === 403) {
+            setNote('You do not have permission to run checks.', 'err');
+            setBusy(false); box.hidden = true; return;
+          } else {
+            const j = await r.json().catch(() => ({}));
+            setNote('The run could not be started: ' + (j.error || ('HTTP ' + r.status)), 'err');
+            setBusy(false); box.hidden = true; return;
+          }
+          if (timer) clearInterval(timer);
+          timer = setInterval(function () { elapsed += 1; tick(); }, 1000);
+          poll();
+        })
+        .catch(() => {  // POST failed: nothing was started
+          setNote('Connection failed — the run was not started. Check your connection and try again.', 'err');
+          setBusy(false); box.hidden = true;
+        });
+    });
+    // After the post-completion auto-refresh (?ran=…), restore this run's summary
+    const ran = new URL(window.location.href).searchParams.get('ran');
+    if (ran) {
+      runId = ran;
+      fetch('/run-status?run_id=' + encodeURIComponent(ran),
+            {headers: {'Accept': 'application/json'}})
+        .then(r => r.ok ? r.json() : null)
+        .then(j => { if (j) paint(j); })
+        .catch(() => {});
+    }
   })();
 </script>
 {% endblock %}

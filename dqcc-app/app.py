@@ -7,6 +7,7 @@
 import json
 import os
 import re
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -1027,14 +1028,49 @@ def evaluate(m, observed):
     return "fail"
 
 
-def run_checks(tables=None):
-    """Execute deployed monitors (optionally for given tables) and persist results."""
-    run_id = uuid.uuid4().hex[:12]
-    executed_at = now_str()
+def _disabled_tables():
+    """Registered tables explicitly disabled (enabled = false). Step 6: only
+    enabled and deployed monitors participate in execution and scoring. A
+    registry lookup failure falls back to 'nothing disabled' — a broken
+    registry must not block check runs."""
+    try:
+        rows = fetch_registered_tables(include_disabled=True)
+    except Exception:
+        return set()
+    out = set()
+    for r in rows:
+        val = r.get("enabled")
+        if r.get("table_name") and (val is False or str(val).lower() == "false"):
+            out.add(r["table_name"])
+    return out
+
+
+def _eligible_monitors(tables=None):
+    """Deployed monitors on enabled registered tables — the execution and
+    scoring participant set (Step 6)."""
     mons = [m for m in fetch_monitors(status="deployed")
             if tables is None or m["table_name"] in tables]
+    bad = _disabled_tables()
+    if bad:
+        mons = [m for m in mons if m["table_name"] not in bad]
+    return mons
+
+
+def run_checks(tables=None, monitors=None, run_id=None, on_check=None):
+    """Execute deployed monitors (optionally for given tables) and persist results."""
+    run_id = run_id or uuid.uuid4().hex[:12]
+    executed_at = now_str()
+    if monitors is None:  # default path filters to deployed + enabled tables
+        mons = _eligible_monitors(tables)
+    else:  # pre-filtered list supplied (async Run All Checks path)
+        mons = [m for m in monitors if tables is None or m["table_name"] in tables]
     rows = []
-    for m in mons:
+    for i, m in enumerate(mons):
+        if on_check:  # real progress hook: fires as each check is about to run
+            try:
+                on_check(m, i, len(mons))
+            except Exception:
+                pass  # a progress hook must never fail the run
         observed, evidence, error = None, {}, ""
         try:
             observed, evidence, _sql = execute_metric(m)
@@ -1052,6 +1088,70 @@ def run_checks(tables=None):
     except Exception:
         pass  # a failed issue sync must never fail the run itself
     return run_id, len(rows)
+
+
+# ---------------- Run All Checks execution status (Step 6) ----------------
+# The dashboard run executes in a background thread so the POST returns
+# immediately; this registry carries REAL progress — counters are updated by
+# run_checks callbacks as checks actually execute. Nothing is simulated.
+# Single-process by design: an app restart loses the registry and the status
+# endpoint then reports state=unknown (the UI shows an indeterminate bar and
+# says so, rather than inventing progress).
+
+_RUN_STATE = {}
+_RUN_LOCK = threading.Lock()
+
+
+def _run_state():
+    with _RUN_LOCK:
+        return dict(_RUN_STATE)
+
+
+def _run_state_update(**kw):
+    with _RUN_LOCK:
+        _RUN_STATE.update(kw)
+
+
+def _wants_json():
+    return request.headers.get("X-Requested-With") == "fetch"
+
+
+def _run_stats(run_id):
+    """Result summary for a finished run, read back from the results table."""
+    counts = {"pass": 0, "warning": 0, "fail": 0, "execution_error": 0}
+    total, earned = 0, 0.0
+    try:
+        for status, cnt, wsum in q(
+                f"SELECT status, COUNT(*), COALESCE(SUM(weight), 0) FROM {RESULTS_TABLE} "
+                f"WHERE run_id = '{esc(run_id)}' GROUP BY status"):
+            counts[status] = counts.get(status, 0) + int(cnt or 0)
+            if status != "execution_error":  # same exclusion as compute_scores
+                total += int(wsum or 0)
+                earned += int(wsum or 0) * CREDIT.get(status, 0.0)
+    except Exception:
+        pass  # best-effort: the run itself is already recorded
+    return {"executed": sum(counts.values()), "counts": counts,
+            "score": round(earned / total * 100, 1) if total else None}
+
+
+def _execute_run_all(run_id, started_ts, mons):
+    """Thread body: run the checks, record real progress, then summarize."""
+    try:
+        def _prog(m, idx, total):
+            _run_state_update(completed=idx, current_table=m["table_name"], total=total)
+        _run_id, n = run_checks(monitors=mons, run_id=run_id, on_check=_prog)
+        stats = _run_stats(_run_id)
+        finished = time.time()
+        with _RUN_LOCK:
+            _RUN_STATE.update({"state": "completed", "completed": n, "current_table": None,
+                               "finished_ts": finished,
+                               "duration_s": round(finished - started_ts, 1),
+                               "stats": stats})
+    except Exception as exc:  # execution failure — distinct from rule failures
+        with _RUN_LOCK:
+            _RUN_STATE.update({"state": "error", "current_table": None,
+                               "finished_ts": time.time(),
+                               "error": str(exc)[:300]})
 
 
 # ---------------- routes ----------------
@@ -1801,7 +1901,11 @@ def dashboard():
     all_monitors = [m for m in fetch_monitors()
                     if _dom is None or m["table_name"] in _dom
                     or bool(_tdoms.get(m["table_name"]) and _tdoms[m["table_name"]] & _dom)]
-    deployed = [m for m in all_monitors if m["status"] == "deployed"]
+    # Step 6: only deployed monitors on enabled registered tables participate
+    # in scoring (the execution path applies the same filter).
+    _disabled = _disabled_tables()
+    deployed = [m for m in all_monitors
+                if m["status"] == "deployed" and m["table_name"] not in _disabled]
     results = latest_results()
     overall = compute_scores(deployed, results)
     # donut distribution of the latest run (PRD §11: pass/warning/fail/not-run)
@@ -1954,8 +2058,49 @@ def dashboard():
 @app.route("/run-all", methods=["POST"])
 def run_all():
     require_rank(3)  # DQCC_05 / URS matrix: Data Ops+ runs checks (steward cannot)
-    run_id, n = run_checks()
-    return redirect(f"/?ran={run_id}")
+    with _RUN_LOCK:
+        if _RUN_STATE.get("state") == "running":  # duplicate-run guard (Step 6)
+            _msg = "a check run is already in progress — wait for it to finish before starting another"
+            if _wants_json():
+                return jsonify({"error": _msg, "run_id": _RUN_STATE.get("run_id")}), 409
+            return redirect(f"/?error={quote(_msg)}")
+        mons = _eligible_monitors()
+        run_id = uuid.uuid4().hex[:12]
+        started_ts = time.time()
+        _RUN_STATE.clear()
+        _RUN_STATE.update({"state": "running", "run_id": run_id, "started_at": now_str(),
+                           "started_ts": started_ts, "total": len(mons),
+                           "completed": 0, "current_table": None})
+    threading.Thread(target=_execute_run_all, args=(run_id, started_ts, mons),
+                     daemon=True).start()
+    if _wants_json():
+        return jsonify({"run_id": run_id, "total": len(mons), "state": "running"}), 202
+    return redirect(f"/?ran={run_id}")  # no-JS fallback: run finishes in background
+
+
+@app.route("/run-status")
+def run_status():
+    """Live progress for the running/last Run All Checks execution. Every value
+    comes from the actual backend run; state=unknown means no run record exists
+    in this process (restart), so the UI shows an indeterminate bar with
+    elapsed time instead of invented progress."""
+    require_rank(3)
+    snap = _run_state()
+    rid = (request.args.get("run_id") or "").strip()
+    if not snap:
+        return jsonify({"state": "unknown", "run_id": rid})
+    if rid and snap.get("run_id") != rid:
+        return jsonify({"state": "unknown", "run_id": rid})
+    out = {"state": snap.get("state"), "run_id": snap.get("run_id"),
+           "started_at": snap.get("started_at"), "total": snap.get("total"),
+           "completed": snap.get("completed"), "current_table": snap.get("current_table"),
+           "error": snap.get("error")}
+    if snap.get("state") == "running":
+        out["elapsed_s"] = round(time.time() - (snap.get("started_ts") or time.time()), 1)
+    if snap.get("state") == "completed":
+        out["stats"] = snap.get("stats")
+        out["duration_s"] = snap.get("duration_s")
+    return jsonify(out)
 
 
 def _safe_back():
@@ -2296,6 +2441,9 @@ def _after_action(table, suffix):
 def run_table(table):
     require_rank(3)  # DQCC_05 / URS matrix: Data Ops+ runs checks
     _ident_or_404(table)
+    if _run_state().get("state") == "running":  # duplicate-execution guard (Step 6)
+        return _after_action(
+            table, f"?error={quote('a Run All Checks execution is in progress — try again when it completes')}")
     run_id, _n = run_checks(tables=[table])
     return _after_action(table, f"?ran={run_id}")
 
@@ -3428,4 +3576,4 @@ def diagnose(table, monitor_id):
 
 if __name__ == "__main__":
     port = int(os.environ.get("DATABRICKS_APP_PORT") or os.environ.get("FLASK_RUN_PORT") or 8000)
-    app.run(host="0.0.0.0", port=port, debug=False)
+    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)

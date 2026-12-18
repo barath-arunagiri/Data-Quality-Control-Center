@@ -500,3 +500,32 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
   .dqcombo { max-width: 100%; }
 }
 
+/* Step 6: Run All Checks live execution status */
+.spin { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(47,111,237,.25); border-top-color: var(--accent); animation: dqccspin .8s linear infinite; display: inline-block; vertical-align: -3px; }
+.spin.sm { width: 13px; height: 13px; vertical-align: -2px; }
+@keyframes dqccspin { to { transform: rotate(360deg); } }
+#run-all-btn { display: inline-flex; align-items: center; gap: 7px; }
+.run-live { margin: 0 0 16px; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; background: #f8fafc; display: grid; gap: 10px; }
+.run-live-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.run-live-head b { font-size: 15px; }
+.run-elapsed { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.run-live-meta { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13.5px; }
+.run-live-meta b { font-variant-numeric: tabular-nums; }
+.run-bar { height: 7px; border-radius: 999px; background: #e6eaf0; overflow: hidden; }
+.run-bar-fill { height: 100%; width: 0; border-radius: 999px; background: var(--accent); transition: width .6s ease; }
+.run-bar.indeterminate .run-bar-fill { width: 40%; animation: dqccslide 1.2s ease-in-out infinite; }
+@keyframes dqccslide { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
+.run-live.done .run-bar-fill { background: var(--green); }
+.run-live.error .run-bar-fill { background: var(--red); }
+.run-live-note { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.run-live-note.err { color: var(--red); }
+.run-summary h3 { margin: 2px 0 0; font-size: 14px; }
+.run-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.run-chip { border: 1px solid var(--line); background: #ffffff; border-radius: 999px; padding: 4px 12px; font-size: 12.5px; color: var(--muted); display: inline-flex; gap: 6px; align-items: baseline; }
+.run-chip b { font-size: 13.5px; color: var(--text); }
+.run-chip.ok b { color: var(--green); }
+.run-chip.warn b { color: #b25e09; }
+.run-chip.bad b { color: var(--red); }
+.run-after { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+@media (max-width: 640px) { .run-live-meta { gap: 10px; } .run-chip { padding: 3px 9px; } }
+
