@@ -4,6 +4,7 @@
 # Metric semantics mirror the validated DQCC_04_Rule_Execution_Engine
 # notebook (TC-05/TC-06/TC-07 PASS on 2026-12-02).
 
+import contextvars
 import json
 import os
 import re
@@ -276,11 +277,23 @@ def now_str():
 
 
 def cur_catalog():
-    """Active DQCC catalog chosen at login; falls back to the app default (DQCC_CATALOG)."""
-    cat = session.get("catalog")
+    """Active DQCC catalog chosen at login; falls back to the app default (DQCC_CATALOG).
+    Outside a request context (async Run All thread) the session is unavailable,
+    so the catalog captured at run start is used instead — see _RUN_CATALOG."""
+    try:
+        cat = session.get("catalog")
+    except RuntimeError:  # background thread: no request context
+        cat = _RUN_CATALOG.get()
     if cat and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(cat)):
         return str(cat)
     return CATALOG
+
+
+# Catalog for the async Run All thread: the session is request-scoped and
+# cannot be read from the thread, so run_all captures the caller's catalog
+# here (contextvar) before spawning; _execute_run_all sets it. Falls back to
+# the CATALOG default when absent.
+_RUN_CATALOG = contextvars.ContextVar("dqcc_run_catalog", default=None)
 
 
 _DQCC_CATALOGS_CACHE = {"at": 0.0, "cats": None}
@@ -1134,8 +1147,9 @@ def _run_stats(run_id):
             "score": round(earned / total * 100, 1) if total else None}
 
 
-def _execute_run_all(run_id, started_ts, mons):
+def _execute_run_all(run_id, started_ts, mons, catalog=None):
     """Thread body: run the checks, record real progress, then summarize."""
+    _RUN_CATALOG.set(catalog)  # cur_catalog() reads this outside request context
     try:
         def _prog(m, idx, total):
             _run_state_update(completed=idx, current_table=m["table_name"], total=total)
@@ -2071,7 +2085,7 @@ def run_all():
         _RUN_STATE.update({"state": "running", "run_id": run_id, "started_at": now_str(),
                            "started_ts": started_ts, "total": len(mons),
                            "completed": 0, "current_table": None})
-    threading.Thread(target=_execute_run_all, args=(run_id, started_ts, mons),
+    threading.Thread(target=_execute_run_all, args=(run_id, started_ts, mons, cur_catalog()),
                      daemon=True).start()
     if _wants_json():
         return jsonify({"run_id": run_id, "total": len(mons), "state": "running"}), 202
