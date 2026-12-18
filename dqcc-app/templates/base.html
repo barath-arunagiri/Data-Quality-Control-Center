@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DQCC — Data Quality Control Center</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=9">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=10">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -138,17 +138,17 @@
 {% if request.args.get('synced') %}<div class="banner ok">Cached catalog, registration and domain data refreshed.</div>{% endif %}
 {% block content %}{% endblock %}
 </main>
-<!-- Phase 1 overlays: Data Quality Diagnosis is a large centered modal
-     (replaces the former right-side drawer). Content loads asynchronously
-     via ?fragment=1; the open Table Inspector state survives redirects. -->
-<div class="modal-backdrop" id="diag-backdrop" hidden onclick="dqccDiagClose()">
-  <div class="modal modal-diag" id="diag-modal" role="dialog" aria-modal="true" aria-labelledby="diag-title"
-       onclick="event.stopPropagation()">
-    <div class="modal-head">
-      <h3 id="diag-title">Data Quality Diagnosis</h3>
-      <button type="button" class="modal-x" onclick="dqccDiagClose()" aria-label="Close Data Quality Diagnosis">×</button>
-    </div>
-    <div class="modal-body" id="diag-body"></div>
+<!-- Full-screen Data Quality Diagnosis view (replaces the former centered
+     modal and drawer). Content loads asynchronously via ?fragment=1 into the
+     scrollable body; the sticky header keeps the issue title and close
+     button visible. The open Table Inspector state survives redirects. -->
+<div class="diag-full" id="diag-backdrop" hidden>
+  <div class="diag-sheet" id="diag-modal" role="dialog" aria-modal="true" aria-labelledby="diag-title">
+    <header class="diag-head">
+      <h2 id="diag-title">Data Quality Diagnosis</h2>
+      <button type="button" class="modal-x diag-close" onclick="dqccDiagClose()" aria-label="Close Data Quality Diagnosis">×</button>
+    </header>
+    <div class="diag-body" id="diag-body"></div>
   </div>
 </div>
 <footer class="foot">
@@ -508,9 +508,10 @@
     if (row) row.classList.remove('insp-open');
     try { localStorage.removeItem('dqccOpenTable'); } catch (e) {}
   }
-  // Data Quality Diagnosis modal (Phase 1: large and centered — replaces the
-  // former right-side drawer). Evidence is re-queried live server-side; the
-  // view stays advisory and read-only. Background scrolling is locked while open.
+  // Data Quality Diagnosis — full-screen view (replaces the former centered
+  // modal and drawer). Evidence is re-queried live server-side; the view
+  // stays advisory and read-only. Background scrolling is locked while open;
+  // once loaded, the sticky header takes the issue title from the fragment.
   function dqccDiagOpen(table, mid) {
     var bd = document.getElementById('diag-backdrop');
     var mo = document.getElementById('diag-modal');
@@ -519,7 +520,10 @@
     document.getElementById('diag-title').textContent = 'Data Quality Diagnosis — ' + mid;
     var body = document.getElementById('diag-body');
     body.innerHTML = '<p class="note">Investigating — re-querying live evidence and running the AI diagnosis…</p>';
-    dqccLoad('/table/' + encodeURIComponent(table) + '/diagnose/' + encodeURIComponent(mid) + '?fragment=1', body)
+    dqccLoad('/table/' + encodeURIComponent(table) + '/diagnose/' + encodeURIComponent(mid) + '?fragment=1', body, function () {
+      var t = body.querySelector('[data-diag-title]');
+      if (t) document.getElementById('diag-title').textContent = t.getAttribute('data-diag-title') || t.textContent;
+    })
       .catch(function () { body.innerHTML = '<p class="empty">Diagnosis could not be loaded.</p>'; });
   }
   function dqccDiagClose() {

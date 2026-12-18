@@ -41,6 +41,13 @@ STATUS_CLASSES = {"pass": "pass", "warning": "warn", "fail": "fail", "execution_
 DIAG_CLASSIFICATIONS = ("DATA_QUALITY_ISSUE", "NORMAL_DATA_BEHAVIOUR",
                         "INCORRECT_MONITOR_CONFIGURATION", "REQUIRES_REVIEW")
 DIAG_DEDUP_ASSESSMENTS = ("REQUIRED", "NOT_REQUIRED", "REQUIRES_VERIFICATION", "NOT_APPLICABLE")
+# Plain-English display labels for the full-screen diagnosis view (display
+# only — the underlying values, validation and safety logic are unchanged).
+STATUS_LABELS = {"pass": "Passed", "warning": "Warning", "fail": "Failed", "execution_error": "Execution error"}
+CLASS_LABELS = {"DATA_QUALITY_ISSUE": "Data quality issue", "NORMAL_DATA_BEHAVIOUR": "Normal data behaviour",
+                "INCORRECT_MONITOR_CONFIGURATION": "Incorrect monitor configuration", "REQUIRES_REVIEW": "Requires review"}
+VERDICT_LABELS = {"REQUIRED": "Required", "NOT_REQUIRED": "Not required", "REQUIRES_VERIFICATION": "Verification required",
+                  "NOT_APPLICABLE": "Not applicable"}
 DEDUP_METRICS = ("duplicate_count", "uniqueness", "duplicate_percent")
 
 # In-app login roles (DQCC_05 sections 1, 2 and 6) — aligned with the URS
@@ -1338,6 +1345,11 @@ def fmt_observed(metric, value):
 
 
 app.jinja_env.globals["fmt_obs"] = fmt_observed
+
+# Plain-English display labels for the full-screen diagnosis view.
+app.jinja_env.globals["status_label"] = lambda s: STATUS_LABELS.get(str(s or "").lower(), s or "")
+app.jinja_env.globals["class_label"] = lambda c: CLASS_LABELS.get(str(c or "").strip().upper(), c or "")
+app.jinja_env.globals["verdict_label"] = lambda v: VERDICT_LABELS.get(str(v or "").strip().upper(), v or "")
 
 
 def fmt_pct(v):
@@ -3368,6 +3380,15 @@ def diagnose(table, monitor_id):
     except Exception as exc:
         ev_blocks, ev_warns, dup_facts = [f"evidence collection error: {exc}"], [], None
     history = diagnosis_history(monitor_id)
+    # Recent ownership comments for the diagnosis view (read-only; the audit
+    # trail itself is untouched — every transition stays in issue_history).
+    try:
+        comments = [{"at": c[0], "frm": c[1], "to": c[2], "actor": c[3], "note": c[4]}
+                    for c in q(f"SELECT changed_at, from_status, to_status, actor, note "
+                               f"FROM {issue_history_table()} WHERE monitor_id = '{esc(monitor_id)}' "
+                               f"ORDER BY changed_at DESC LIMIT 5")]
+    except Exception:
+        comments = []
     alerts = diagnosis_table_alerts(m["table_name"], monitor_id)
     prompt = build_diagnosis_prompt(m, r, ctx, history, ev_blocks, alerts)
     parsed, raw = run_diagnosis(prompt)
@@ -3381,7 +3402,7 @@ def diagnose(table, monitor_id):
                            model=AI_MODEL, metric_desc=METRICS.get(m["metric"], ""),
                            dedup_relevant=m["metric"] in DEDUP_METRICS, safety=safety,
                            dup=dup_facts, history=history, issue=fetch_issues().get(monitor_id),
-                           fragment=frag)
+                           comments=comments, fragment=frag)
 
 
 if __name__ == "__main__":

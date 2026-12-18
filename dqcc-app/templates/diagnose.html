@@ -1,18 +1,18 @@
 {% extends "_bare.html" if fragment else "base.html" %}
 {% block content %}
-<section class="panel advisory">
-  <h2>Data Quality Diagnosis — advisory only</h2>
+<section class="panel advisory diag-view">
+  {# Full-screen diagnosis view: verified facts live in the Issue Summary and
+     the collapsible Technical Evidence; AI-generated findings are labelled
+     unverified. The view is advisory and read-only throughout. #}
+  <div class="diag-grid">
 
-  {# 1 — Issue title and health status #}
-  <div class="diag-sec">
-    <h3>{{ metric_label(m.metric) }}{% if m.column_name %} on {{ m.column_name }}{% endif %}</h3>
+  {# 1 — Issue Summary (verified facts: title, table, check status, numbers) #}
+  <div class="diag-sec diag-span-2">
+    <h2 class="diag-sec-h">Issue Summary</h2>
+    <h1 class="diag-issue-title" data-diag-title="{{ metric_label(m.metric) }}{% if m.column_name %} on {{ m.column_name }}{% endif %} — {{ m.table_name }}">{{ metric_label(m.metric) }}{% if m.column_name %} on {{ m.column_name }}{% endif %}</h1>
     <p class="diag-plain">Table <strong>{{ m.table_name }}</strong> ·
-      <span class="badge {{ klasses[r.status] }}">{{ r.status }}</span>
-      {% if d %}· AI classification: <strong>{{ d.classification }}</strong>{% endif %}</p>
-  </div>
-
-  {# 2 — Compact numerical evidence summary #}
-  <div class="diag-sec">
+      <span class="badge {{ klasses[r.status] }}">{{ status_label(r.status) }}</span>
+      {% if d %}· AI classification: <strong>{{ class_label(d.classification) }}</strong> <span class="diag-tag">AI-suggested</span>{% endif %}</p>
     <div class="diag-stats">
       <div class="diag-stat"><span>Observed</span><strong>{{ fmt_obs(m.metric, r.observed_value) }}</strong></div>
       <div class="diag-stat"><span>Limit</span><strong>{{ fmt_obs(m.metric, m.threshold) }}</strong></div>
@@ -23,61 +23,75 @@
   </div>
 
   {% if d %}
-  {# 3 — What happened (max two sentences, enforced by the JSON contract) #}
+  {# 2 — What Happened (AI summary; max two sentences, enforced by the JSON contract) #}
   <div class="diag-sec">
-    <h3>What happened</h3>
+    <h2 class="diag-sec-h">What Happened</h2>
     <p class="diag-plain">{{ d.issue_summary }}</p>
   </div>
 
-  {# 4 — Possible cause (unverified by definition) #}
-  {% if d.possible_root_causes %}
+  {# 3 — Business Impact (AI, one sentence) #}
   <div class="diag-sec">
-    <h3>Possible cause (unverified)</h3>
+    <h2 class="diag-sec-h">Business Impact</h2>
+    {% if d.business_impact %}<p class="diag-plain">{{ d.business_impact }}</p>
+    {% else %}<p class="empty">No business impact statement available.</p>{% endif %}
+  </div>
+
+  {# 4 — Possible Root Cause (AI-generated — kept separate from verified facts) #}
+  <div class="diag-sec">
+    <h2 class="diag-sec-h">Possible Root Cause</h2>
+    {% if d.possible_root_causes %}
+    <p class="note">AI-suggested and unverified — confirm against the evidence before acting.</p>
     <ul class="diag-list">{% for b in d.possible_root_causes %}<li>{{ b }}</li>{% endfor %}</ul>
+    {% else %}<p class="empty">No possible causes suggested.</p>{% endif %}
   </div>
-  {% endif %}
 
-  {# 5 — Business impact (one sentence) #}
-  {% if d.business_impact %}
+  {# 5 — Remediation Safety: deterministic verdict governs; the AI cannot override #}
   <div class="diag-sec">
-    <h3>Business impact</h3>
-    <p class="diag-plain">{{ d.business_impact }}</p>
-  </div>
-  {% endif %}
-
-  {# 6 — Remediation safety: deterministic verdict + one concise explanation #}
-  {% if dedup_relevant %}
-  <div class="diag-sec">
-    <h3>Remediation safety</h3>
-    <p class="diag-plain"><span class="badge {{ safety.klass }}">{{ safety.final }}</span>
+    <h2 class="diag-sec-h">Remediation Safety</h2>
+    {% if dedup_relevant %}
+    <p class="diag-plain"><span class="badge {{ safety.klass }}">{{ verdict_label(safety.final) }}</span>
       {% if d.remediation_governed %}{{ d.remediation_note }}
       {% else %}Deduplication is not recommended yet — the deterministic verdict above rules the AI advice.{% endif %}</p>
+    {% else %}
+    <p class="diag-plain">No duplicate-removal risk for this check type — standard remediation applies.</p>
+    {% endif %}
   </div>
-  {% endif %}
 
-  {# 7 — Recommended next steps (max three, consolidated, safety steps lead) #}
-  <div class="diag-sec">
-    <h3>Recommended next steps</h3>
+  {# 6 — Recommended Actions (max three, consolidated, safety steps lead; grounded
+     in the verified numbers above so they reference the actual evidence) #}
+  <div class="diag-sec diag-span-2">
+    <h2 class="diag-sec-h">Recommended Actions</h2>
+    <p class="note">Based on verified evidence: observed {{ fmt_obs(m.metric, r.observed_value) }} against a limit of {{ fmt_obs(m.metric, m.threshold) }}{% if m.column_name %} on column {{ m.column_name }}{% endif %}{% if dup and dup.total_groups %} · {{ dup.total_groups }} duplicate key group(s) affected{% endif %}.</p>
     {% if d.recommended_actions %}
-    <ul class="diag-list">{% for b in d.recommended_actions %}<li>{{ b }}</li>{% endfor %}</ul>
+    <ol class="diag-list diag-steps">{% for b in d.recommended_actions %}<li>{{ b }}</li>{% endfor %}</ol>
     {% else %}<p class="empty">No recommended actions available.</p>{% endif %}
   </div>
 
-  {# 8 — Assigned To and Issue Status #}
+  {# 7 — Issue Ownership and Comments (read-only; changes happen in the issues list) #}
   {% if issue %}
-  <div class="diag-sec">
-    <h3>Issue ownership</h3>
+  <div class="diag-sec diag-span-2">
+    <h2 class="diag-sec-h">Issue Ownership and Comments</h2>
     <p class="diag-plain"><strong>Assigned to:</strong> {{ issue.assigned_to or '— (unassigned)' }} ·
       <strong>Status:</strong> {{ issue.status }}{% if issue.reopened_count %} · reopened {{ issue.reopened_count }}×{% endif %}</p>
     <p class="note">Ownership changes happen in the Active Issues list (Data Ops+); every transition is audited in dqcc_config.issue_history.</p>
+    {% if comments %}
+    <ul class="diag-comments">
+      {% for c in comments %}
+      <li><strong>{{ c.actor or 'system' }}</strong> · {{ c.at }} — {{ c.note }} <span class="note">({% if c.frm %}{{ c.frm }} → {% endif %}{{ c.to }})</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">No recorded comments yet.</p>{% endif %}
   </div>
   {% endif %}
 
-  {# Technical details — collapsed by default, for engineers #}
+  {# 8 — Collapsible Technical Evidence — collapsed by default, for engineers.
+     Verified evidence and the raw run-time record live here; the AI's
+     withheld actions and the deterministic safety assessment stay visible. #}
+  <div class="diag-sec diag-span-2 diag-ev-sec">
   <details class="sqlitem diag-ev">
-    <summary>Technical details</summary>
+    <summary>Technical Evidence</summary>
     <p class="diag-plain"><strong>Rule engine result:</strong> observed {{ fmt_obs(m.metric, r.observed_value) }} vs limit {{ fmt_obs(m.metric, m.threshold) }} →
-      <span class="badge {{ klasses[r.status] }}">{{ r.status }}</span>{% if metric_desc %} · This check measures: {{ metric_desc }}{% endif %}</p>
+      <span class="badge {{ klasses[r.status] }}">{{ status_label(r.status) }}</span>{% if metric_desc %} · This check measures: {{ metric_desc }}{% endif %}</p>
     <p class="diag-plain"><strong>Monitor:</strong> {{ m.monitor_id }} · metric {{ m.metric }} on {{ m.column_name or 'table level' }} · severity {{ m.severity }} · model {{ model }} via ai_query().</p>
     {% if d.supporting_evidence %}
     <details class="sqlitem diag-ev"><summary>Verified evidence (AI-selected facts)</summary>
@@ -88,7 +102,7 @@
       <pre>{{ r.evidence }}</pre>
     </details>
     {% if dedup_relevant %}
-    <details class="sqlitem diag-ev"><summary>Deduplication safety assessment — <span class="badge {{ safety.klass }}">{{ safety.final }}</span> (deterministic; the AI cannot override it)</summary>
+    <details class="sqlitem diag-ev"><summary>Deduplication safety assessment — <span class="badge {{ safety.klass }}">{{ verdict_label(safety.final) }}</span> (deterministic; the AI cannot override it)</summary>
       {% if safety.ai and safety.ai != safety.final %}<p class="note">AI suggested {{ safety.ai }}; overridden by the safety layer.</p>{% endif %}
       {% if safety.classification_override %}<p class="note">Deterministic classification override: {{ safety.classification_override }}.</p>{% endif %}
       <p class="diag-plain">{{ safety.evidence }}</p>
@@ -118,11 +132,14 @@
       {% else %}<p class="empty">No recorded history yet.</p>{% endif %}
     </details>
   </details>
+  </div>
   {% else %}
   <p class="note">The model did not return a valid structured diagnosis — raw output below.</p>
   <details class="sqlitem diag-ev"><summary>Model raw output</summary><pre class="diagnosis">{{ raw }}</pre></details>
   <details class="sqlitem diag-ev"><summary>Verified evidence recorded at run time</summary><pre>{{ r.evidence }}</pre></details>
   {% endif %}
+
+  </div><!-- /diag-grid -->
 
   <div class="actions">
     {% if fragment %}<button class="btn" type="button" onclick="dqccDiagClose()">Close</button>
