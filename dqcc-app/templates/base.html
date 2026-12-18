@@ -362,28 +362,17 @@
           var b = document.createElement('button');
           b.type = 'button';
           b.className = 'dqcombo-opt' + (o.value === hidden.value ? ' selm' : '');
-          if (o.name || o.email) {  // rich user row: avatar + name + email + role badge
-            b.className += ' dqcombo-user';
-            var av = document.createElement('span');
-            av.className = 'dqcombo-av';
-            av.textContent = initials(o.name || o.email);
+          if (o.name && o.email && o.name !== o.email) {  // name + email row (no avatar, no role badge)
             var info = document.createElement('span');
             info.className = 'dqcombo-uinfo';
             var nm = document.createElement('span');
             nm.className = 'dqcombo-uname';
-            nm.textContent = o.name || o.email;
+            nm.textContent = o.name;
             info.appendChild(nm);
             var em = document.createElement('span');
             em.className = 'dqcombo-uemail';
             em.textContent = o.email;
             info.appendChild(em);
-            if (o.role) {
-              var rb = document.createElement('span');
-              rb.className = 'dqcombo-urole';
-              rb.textContent = o.role;
-              info.appendChild(rb);
-            }
-            b.appendChild(av);
             b.appendChild(info);
           } else {
             b.textContent = o.label;

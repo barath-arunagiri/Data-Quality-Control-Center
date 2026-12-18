@@ -1776,7 +1776,7 @@ def eligible_assignees(table):
             out.append({"email": email,
                         "name": name or email,
                         "role": role,
-                        "label": (f"{name} ({role})" if name else f"{email} ({role})")})
+                        "label": name or email})
     return out
 
 
