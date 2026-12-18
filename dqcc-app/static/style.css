@@ -539,3 +539,20 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
 .run-after { font-size: var(--fs-sm); color: var(--muted); margin-top: 8px; }
 @media (max-width: 640px) { .run-live-meta { gap: 10px; } .run-chip { padding: 3px 9px; } }
 
+/* Step 7 — scheduled execution visibility (compact schedule card) */
+.sched-card { border: 1px solid var(--line); border-radius: 10px; background: #f8fafc;
+              padding: 12px 14px; margin-top: 12px; max-width: 720px; }
+.sched-head { display: flex; align-items: center; gap: 8px; }
+.sched-head b { font-size: var(--fs-base); }
+.sched-icon { width: 16px; height: 16px; color: var(--accent); flex: none; }
+.sched-meta { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 8px 0 0; }
+.sched-meta > div { display: flex; align-items: baseline; gap: 6px; }
+.sched-meta dt { font-size: var(--fs-sm); color: var(--muted); }
+.sched-meta dd { margin: 0; font-size: var(--fs-md); color: var(--text);
+                 font-variant-numeric: tabular-nums; }
+.sched-meta dd.sched-ok { color: var(--green); font-weight: 600; }
+.sched-meta dd.sched-paused { color: var(--amber); font-weight: 600; }
+.sched-card .note { margin: 8px 0 0; }
+@media (max-width: 640px) { .sched-card { padding: 10px 12px; }
+                            .sched-meta { gap: 6px 14px; } }
+

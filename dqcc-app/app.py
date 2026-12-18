@@ -14,6 +14,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
+try:
+    from zoneinfo import ZoneInfo  # tz-aware schedule computation (Step 7)
+except ImportError:  # tz database unavailable — reported as unavailable, never assumed
+    ZoneInfo = None
+
 from flask import Flask, redirect, render_template, request, session, abort, jsonify
 
 from databricks.sdk import WorkspaceClient
@@ -415,6 +420,163 @@ def fetch_monitors(status=None, table=None, include_removed=False):
 
 def fetch_settings():
     return {r[0]: r[1] for r in q(f"SELECT table_name, schedule FROM {cur_catalog()}.dqcc_config.table_settings")}
+
+
+# ---------------- scheduled execution visibility (Step 7) ----------------
+# The scheduled cycle runs OUTSIDE the app: the Lakeflow Job
+# SCHEDULED_JOB_NAME triggers the dqcc_sdp pipeline, which executes every
+# DEPLOYED monitor on registered, enabled tables and writes
+# dqcc_results.scheduled_monitor_results. The per-table schedule stored in
+# table_settings is reference metadata — it does NOT gate the pipeline.
+# Every displayed value comes from a real source (table_settings, the
+# read-only Jobs API, scheduled_monitor_results); nothing is assumed or
+# hardcoded, and missing data reports as unavailable.
+
+SCHEDULED_JOB_NAME = "dqcc_daily_quality_cycle"
+_SCHEDULED_JOB_CACHE = {"at": 0.0, "info": None}
+_SCHEDULED_JOB_TTL = 300.0  # seconds — the Job schedule rarely changes
+SCHEDULE_LABELS = {"on-demand": "On-Demand", "hourly": "Hourly", "4h": "Every 4 hours",
+                   "12h": "Every 12 hours", "daily": "Daily"}
+
+
+def _scheduled_job_info():
+    """Actual schedule of the scheduled-cycle Job, read via the Jobs API
+    (5-minute cache). Read-only: no Job is created, modified, paused or
+    triggered here. Returns {'cron', 'tz', 'paused'} or None when the job
+    or its schedule cannot be read."""
+    if time.time() - _SCHEDULED_JOB_CACHE["at"] < _SCHEDULED_JOB_TTL:
+        return _SCHEDULED_JOB_CACHE["info"]
+    info = None
+    try:
+        r = w.api_client.do("GET", "/api/2.1/jobs/list",
+                            query={"name": SCHEDULED_JOB_NAME, "limit": 1})
+        jobs = (r or {}).get("jobs") or []
+        sched = ((jobs[0].get("settings") or {}).get("schedule") or {}) if jobs else {}
+        if sched.get("quartz_cron_expression") and sched.get("timezone_id"):
+            info = {"cron": sched["quartz_cron_expression"],
+                    "tz": sched["timezone_id"],
+                    "paused": str(sched.get("pause_status") or "").upper() == "PAUSED"}
+    except Exception:
+        info = None  # unavailable — callers report it, never assume
+    _SCHEDULED_JOB_CACHE.update({"at": time.time(), "info": info})
+    return info
+
+
+def _cron_time(cron):
+    """(kind, hour, minute) actually configured in a quartz cron
+    (fields: sec min hour dom mon dow). Supports the fixed-time daily and
+    fixed-minute hourly shapes only; anything else returns None so the UI
+    shows 'Schedule unavailable' instead of a guess."""
+    f = [c.strip() for c in str(cron or "").split()]
+    if len(f) != 6:
+        return None
+    sec, minute, hour, dom, mon, dow = f
+    if sec not in ("0", "00") or dom not in ("*", "?") or mon != "*" or dow not in ("*", "?"):
+        return None
+    try:
+        if "*" not in hour and "*" not in minute:
+            h, m = int(hour), int(minute)
+            if h < 24 and m < 60:
+                return ("daily", h, m)
+        if "*" in hour and "*" not in minute and int(minute) < 60:
+            return ("hourly", None, int(minute))
+    except ValueError:
+        return None
+    return None
+
+
+def _fmt_clock(h, m):
+    """06:00-style 12-hour clock time (e.g. 6, 0 -> '06:00 AM')."""
+    return f"{h % 12 or 12:02d}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def _next_run(kind, hh, mm, tz_name):
+    """Next scheduled occurrence computed in the Job's own time zone from
+    its real cron — never a hardcoded time. None when not computable."""
+    if ZoneInfo is None:
+        return None
+    try:
+        now = datetime.now(ZoneInfo(tz_name))
+        if kind == "hourly":
+            nxt = now.replace(minute=mm, second=0, microsecond=0)
+            if nxt <= now:
+                nxt += timedelta(hours=1)
+        else:
+            nxt = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if nxt <= now:
+                nxt += timedelta(days=1)
+        return nxt
+    except Exception:
+        return None
+
+
+def _cycle_fields(job):
+    """Actual scheduled-cycle display fields from the Job's real cron, or
+    None when the Job itself is unavailable. headline is absent when the
+    cron shape is not supported (time fields then report unavailable)."""
+    if not job:
+        return None
+    fields = {"summary": "Schedule unavailable", "time": "", "tz": "",
+              "next_run": "", "status": "Paused" if job["paused"] else "Active"}
+    ct = _cron_time(job["cron"])
+    if not ct:
+        return fields
+    kind, hh, mm = ct
+    abbr = ""
+    if ZoneInfo is not None:
+        try:
+            abbr = datetime.now(ZoneInfo(job["tz"])).strftime("%Z")
+        except Exception:
+            abbr = ""
+    zone = abbr or job["tz"]
+    t = _fmt_clock(hh, mm) if kind == "daily" else f":{mm:02d} past each hour"
+    headline = (f"Daily at {_fmt_clock(hh, mm)} {zone}" if kind == "daily"
+                else f"Hourly at :{mm:02d} {zone}")
+    nxt = _next_run(kind, hh, mm, job["tz"])
+    next_disp = (f"{nxt.strftime('%a %d %b %Y')}, {_fmt_clock(nxt.hour, nxt.minute)} {zone}"
+                 if nxt else "")
+    fields.update({"summary": headline, "time": t,
+                   "tz": f"{abbr} ({job['tz']})" if abbr else job["tz"],
+                   "next_run": next_disp, "headline": headline})
+    return fields
+
+
+def schedule_info(table, has_deployed=False):
+    """Scheduling display info for one table (Step 7). Sources: frequency
+    from table_settings; execution time, time zone and Active/Paused status
+    from the scheduled-cycle Job (read-only Jobs API, cached); last
+    execution from scheduled_monitor_results. Never raises; missing data
+    reports as unavailable rather than assumed."""
+    stored = (fetch_settings().get(table) or "on-demand")
+    out = {"frequency": SCHEDULE_LABELS.get(stored, stored or "On-Demand"),
+           "manual": stored == "on-demand", "available": False, "summary": "",
+           "time": "", "tz": "", "next_run": "", "status": "",
+           "last_run": "", "cadence_note": ""}
+    try:
+        rows = q(f"SELECT MAX(executed_at) FROM {cur_catalog()}.dqcc_results.scheduled_monitor_results "
+                 f"WHERE table_name = '{esc(table)}'")
+        if rows and rows[0] and rows[0][0]:
+            out["last_run"] = str(rows[0][0])
+    except Exception:
+        pass
+    cyc = _cycle_fields(_scheduled_job_info())
+    if out["manual"]:
+        out["summary"] = "Manual execution only"
+        if has_deployed:
+            head = (cyc or {}).get("headline") or "schedule unavailable"
+            out["cadence_note"] = ("deployed monitors still execute in the scheduled cycle — "
+                                   + head.lower())
+    elif cyc:
+        out.update({k: cyc[k] for k in ("summary", "time", "tz", "next_run", "status")})
+        out["available"] = bool(cyc.get("headline"))
+        if cyc.get("headline") and stored in ("hourly", "4h", "12h"):
+            out["cadence_note"] = ("stored schedule says " + SCHEDULE_LABELS[stored] +
+                                   ", but the scheduled cycle actually runs "
+                                   + cyc["headline"].lower() +
+                                   " — the stored schedule is reference metadata")
+    else:
+        out["summary"] = "Schedule unavailable"
+    return out
 
 
 # ---------------- workspace discovery & table registration (PRD §6–§7) -----
@@ -2437,7 +2599,8 @@ def table_page(table):
                            results=results, columns=columns, column_types=column_types,
                            settings=fetch_settings(),
                            stats=stats, metrics=METRICS, severities=SEVERITIES,
-                           schedules=SCHEDULES, fragment=bool(request.args.get("fragment")))
+                           schedules=SCHEDULES, sched_info=schedule_info(table, has_deployed=bool(deployed)),
+                           fragment=bool(request.args.get("fragment")))
 
 
 def _after_action(table, suffix):
