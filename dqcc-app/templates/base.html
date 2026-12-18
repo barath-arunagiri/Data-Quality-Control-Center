@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DQCC — Data Quality Control Center</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=10">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=11">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -362,21 +362,7 @@
           var b = document.createElement('button');
           b.type = 'button';
           b.className = 'dqcombo-opt' + (o.value === hidden.value ? ' selm' : '');
-          if (o.name && o.email && o.name !== o.email) {  // name + email row (no avatar, no role badge)
-            var info = document.createElement('span');
-            info.className = 'dqcombo-uinfo';
-            var nm = document.createElement('span');
-            nm.className = 'dqcombo-uname';
-            nm.textContent = o.name;
-            info.appendChild(nm);
-            var em = document.createElement('span');
-            em.className = 'dqcombo-uemail';
-            em.textContent = o.email;
-            info.appendChild(em);
-            b.appendChild(info);
-          } else {
-            b.textContent = o.label;
-          }
+          b.textContent = o.label;
           b.onclick = function () { pick(o.value); };
           list.appendChild(b);
           shown += 1;
