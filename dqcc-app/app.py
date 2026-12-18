@@ -1083,7 +1083,8 @@ def _header_info():
 def inject_globals():
     role = session.get("role")
     ctx = {"catalog": cur_catalog(), "schema": SCHEMA, "klasses": STATUS_CLASSES,
-           "current_user": session.get("user"), "current_role": role,
+           "current_user": session.get("user"), "current_user_name": session.get("user_name") or session.get("user"),
+           "current_role": role,
            "is_admin": role_rank(role) >= 5,
            "can_author": role in AUTHOR_ROLES,
            "can_run": role_rank(role) >= 3,
@@ -1589,6 +1590,7 @@ def login():
                          f"(admins manage grants under Users).")
             else:
                 session["user"] = email
+                session["user_name"] = username  # authenticated display name (profile dropdown)
                 session["role"] = chosen
                 session["catalog"] = catalog
                 # assigned domains from the grant scope ANY role that logs in
@@ -1655,12 +1657,10 @@ def add_user():
         q(f"INSERT INTO {APP_USERS_TABLE} (email, user_name, role, granted_by, granted_at, status, domain, updated_at) "
           f"VALUES ('{esc(email)}', '{esc(name)}', '{esc(role)}', '{esc(session.get('user') or 'admin')}', "
           f"'{now}', '{esc(status)}', '{esc(domain)}', '{now}')")
-        if request.form.get("from") == "workspace":
-            return redirect(f"/?users=1&umsg={quote('User added: ' + email)}")
+        # Phase 1: User Management is a dedicated page (Settings icon) —
+        # both the page form and any legacy workspace post land back on it.
         return redirect(f"/users?added={quote(email)}")
     except Exception as exc:
-        if request.form.get("from") == "workspace":
-            return redirect(f"/?users=1&uerr={quote(str(exc)[:300])}")
         return redirect(f"/users?error={quote(str(exc)[:300])}")
 
 
@@ -1702,12 +1702,8 @@ def edit_user():
           f"status = '{esc(status)}', domain = '{esc(domain)}', updated_at = '{now}' "
           f"WHERE lower(email) = '{esc(orig)}'")
         _INACTIVE_CACHE["at"] = 0.0
-        if request.form.get("from") == "workspace":
-            return redirect(f"/?users=1&umsg={quote('User updated: ' + email)}")
         return redirect(f"/users?updated={quote(email)}")
     except Exception as exc:
-        if request.form.get("from") == "workspace":
-            return redirect(f"/?users=1&uerr={quote(str(exc)[:300])}")
         return redirect(f"/users?error={quote(str(exc)[:300])}")
 
 
@@ -1728,12 +1724,8 @@ def set_user_status():
         q(f"UPDATE {APP_USERS_TABLE} SET status = '{esc(status)}', updated_at = '{now}' "
           f"WHERE lower(email) = '{esc(email)}'")
         _INACTIVE_CACHE["at"] = 0.0  # lockout check sees the change immediately
-        if request.form.get("from") == "workspace":
-            return redirect(f"/?users=1&umsg={quote(f'{email}: {status}')}")
         return redirect(f"/users?status={quote(f'{email}: {status}')}")
     except Exception as exc:
-        if request.form.get("from") == "workspace":
-            return redirect(f"/?users=1&uerr={quote(str(exc)[:300])}")
         return redirect(f"/users?error={quote(str(exc)[:300])}")
 
 
@@ -2052,8 +2044,15 @@ def issues_page():
     sev_order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
     st_order = {s: n for n, s in enumerate(ISSUE_STATUSES)}
     rows.sort(key=lambda x: (sev_order.get(x["severity"], 9), st_order.get(x["status"], 9)))
+    assignees_map = {}
+    try:  # eligible active users per table for the searchable Assigned To selector
+        for t in tables_seen:
+            assignees_map[t] = eligible_assignees(t)
+    except Exception:
+        pass
     return render_template("issues.html", rows=rows, issue_statuses=ISSUE_STATUSES,
                            tables_seen=sorted(tables_seen), assignees_seen=sorted(assignees_seen),
+                           assignees_map=assignees_map,
                            f_table=f_table, f_sev=f_sev, f_status=f_status, f_assignee=f_assignee,
                            msg=request.args.get("msg"), error=request.args.get("error"))
 

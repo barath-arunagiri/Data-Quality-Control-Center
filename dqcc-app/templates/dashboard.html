@@ -6,8 +6,6 @@
 {% if request.args.get('registered') %}<div class="banner ok">Registered {{ request.args.get('registered') }} — it now appears under Monitored objects.</div>{% endif %}
 {% if request.args.get('msg') %}<div class="banner ok">{{ request.args.get('msg') }}</div>{% endif %}
 {% if request.args.get('state') %}<div class="banner ok">Issue state updated: {{ request.args.get('state') }}</div>{% endif %}
-{% if request.args.get('umsg') %}<div class="banner ok">User Management — {{ request.args.get('umsg') }}</div>{% endif %}
-{% if request.args.get('uerr') %}<div class="banner error">{{ request.args.get('uerr') }}</div>{% endif %}
 {% if request.args.get('added') %}<div class="banner ok">Monitor {{ request.args.get('added') }} added as PENDING — expand the table to review, then Deploy.</div>{% endif %}
 {% if request.args.get('deployed') %}<div class="banner ok">Monitor {{ request.args.get('deployed') }} deployed — it is scored from the next run.</div>{% endif %}
 {% if request.args.get('cancelled') %}<div class="banner ok">Pending monitor {{ request.args.get('cancelled') }} cancelled and deleted.</div>{% endif %}
@@ -58,7 +56,7 @@
     <h2>Quality checks — latest run ({{ latest_run_at or 'no runs yet' }})</h2>
     {% if can_run %}
     <form method="post" action="/run-all">
-      <button class="primary">Run all checks</button>
+      <button class="primary">Run All Checks</button>
     </form>
     {% endif %}
   </div>
@@ -82,7 +80,7 @@
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Issues Requiring Attention</h2>
+    <h2>Active Alerts</h2>
     <span class="note" id="alert-count"></span>
   </div>
   {% if alerts %}
@@ -128,7 +126,7 @@
     {% for a in alerts %}
       <tr class="alert-item" data-priority="{{ a.priority }}" data-table="{{ a.table }}" data-state="{{ a.state }}" data-severity="{{ a.severity }}" data-assignee="{{ a.assigned_to or '' }}">
         <td data-label="Severity"><span class="badge {{ a.severity }}">{{ 'Critical' if a.severity == 'CRITICAL' else ('Warning' if a.severity == 'WARNING' else 'Info') }}</span><div class="note">{{ a.priority }} priority</div></td>
-        <td data-label="Issue Summary" class="finding-cell">{{ a.summary }}<div class="note">{{ metric_label(a.metric) }}{% if a.column %} · {{ a.column }}{% endif %}</div></td>
+        <td data-label="Issue Summary" class="finding-cell">{{ a.summary }}<div class="note">{{ metric_label(a.metric) }}{% if a.column %} · {{ a.column }}{% endif %} · observed {{ a.observed_disp }} vs limit {{ a.threshold_disp }} · {{ a.monitor_id }} · detected {{ a.detected_ago or '—' }}</div></td>
         <td data-label="Table"><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
         <td data-label="Issue Status">
           {% if can_run %}
@@ -143,35 +141,31 @@
         </td>
         <td data-label="Assigned To">
           {% if can_assign %}
+          {# Searchable Assigned To selector (Phase 1): only eligible active
+             users; the current assignee stays selectable even if no longer
+             eligible, so an existing assignment is never silently dropped. #}
+          {% set ns = namespace(opts=[{"value": "", "label": "Unassigned"}]) %}
+          {% if a.assigned_to %}{% set ns.opts = ns.opts + [{"value": a.assigned_to, "label": a.assigned_to ~ " (current)"}] %}{% endif %}
+          {% for u in assignees.get(a.table, []) if u.email != a.assigned_to %}
+          {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label}] %}
+          {% endfor %}
           <form method="post" action="/issues/{{ a.monitor_id }}/state">
             <input type="hidden" name="status" value="{{ a.state }}">
-            <select name="assigned_to" onchange="this.form.submit()"
-                    title="Assign this issue to an eligible active user (Data Steward+ within authorized domains) — the assignment is recorded in issue history"
-                    aria-label="Assigned To">
-              <option value="">Unassigned</option>
-              {% if a.assigned_to %}<option value="{{ a.assigned_to }}" selected>{{ a.assigned_to }}</option>{% endif %}
-              {% for u in assignees.get(a.table, []) if u.email != a.assigned_to %}
-              <option value="{{ u.email }}">{{ u.label }}</option>
-              {% endfor %}
-            </select>
+            <div class="dqcombo" data-autosubmit="1" data-placeholder="Unassigned"
+                 title="Assign this issue to an eligible active user (Data Steward+ within authorized domains) — the assignment is recorded in issue history"
+                 data-options="{{ ns.opts|tojson|e }}">
+              <input type="hidden" name="assigned_to" value="{{ a.assigned_to or '' }}">
+              <button type="button" class="dqcombo-btn" aria-label="Assigned To">Unassigned</button>
+              <div class="dqcombo-drop" hidden>
+                <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search eligible users">
+                <div class="dqcombo-list"></div>
+              </div>
+            </div>
           </form>
           {% else %}{{ a.assigned_to or '—' }}{% endif %}
         </td>
         <td data-label="Actions" class="action-col">
           <button class="btn" type="button" onclick="dqccDiagOpen('{{ a.table }}', '{{ a.monitor_id }}')">Diagnose Issue</button>
-          <button class="btn" type="button" onclick="toggleDetails('alert-det-{{ a.monitor_id }}', this)">View Details</button>
-        </td>
-      </tr>
-      <tr class="alert-item detail-row" id="alert-det-{{ a.monitor_id }}" data-priority="{{ a.priority }}" data-table="{{ a.table }}" data-state="{{ a.state }}" data-severity="{{ a.severity }}" data-assignee="{{ a.assigned_to or '' }}" hidden>
-        <td colspan="6">
-          <div class="detail-grid">
-            <div><span class="dg-label">Threshold (acceptable limit)</span> {{ a.threshold_disp }}</div>
-            <div><span class="dg-label">Observed value (latest run)</span> {{ a.observed_disp }}</div>
-            <div><span class="dg-label">Metric identifier</span> {{ a.metric }} — {{ metric_label(a.metric) }}</div>
-            <div><span class="dg-label">Monitor ID</span> {{ a.monitor_id }}</div>
-            <div><span class="dg-label">Detected</span> {{ a.detected_at or '—' }}{% if a.detected_ago %} ({{ a.detected_ago }}){% endif %}</div>
-            <div><span class="dg-label">Assigned To</span> {{ a.assigned_to or '—' }}</div>
-          </div>
         </td>
       </tr>
     {% endfor %}
@@ -186,8 +180,8 @@
   <div class="panel-head">
     <h2>Monitored Tables {% if current_role == 'Data Steward' %}<span class="badge pending">your domain only</span>{% endif %}</h2>
     <div class="row-actions">
-      <button class="btn" type="button" onclick="document.querySelectorAll('#mon-objects details').forEach(d => d.open = true)">Expand all</button>
-      <button class="btn" type="button" onclick="document.querySelectorAll('#mon-objects details').forEach(d => d.open = false)">Collapse all</button>
+      <button class="btn" type="button" onclick="document.querySelectorAll('#mon-objects details').forEach(d => d.open = true)">Expand All</button>
+      <button class="btn" type="button" onclick="document.querySelectorAll('#mon-objects details').forEach(d => d.open = false)">Collapse All</button>
       {% if can_author %}<button class="primary" type="button" onclick="openAddTable()">Add Table</button>{% endif %}
     </div>
   </div>
@@ -195,7 +189,7 @@
   <div class="tree" id="mon-objects">
     {% for cat in tree %}
     <details class="tree-cat" open>
-      <summary class="tree-node">📁 {{ cat.name }}
+      <summary class="tree-node"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ cat.name }}
         <span class="note">{{ cat.stats.tables }} table{{ 's' if cat.stats.tables != 1 }}</span>
         {% if cat.stats.score is not none %}{% set ch = health(cat.stats.score) %}<span class="pill {{ ch[1] }}">{{ fmt_pct(cat.stats.score) }}</span>{% else %}<span class="pill err">Not yet scored</span>{% endif %}
         <span class="note">{{ cat.stats.fails }} failing check{{ 's' if cat.stats.fails != 1 }}</span>
@@ -203,7 +197,7 @@
       </summary>
       {% for sch in cat.schemas %}
       <details class="tree-schema" open>
-        <summary class="tree-node indent">📁 {{ sch.name }}
+        <summary class="tree-node indent"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ sch.name }}
           <span class="note">{{ sch.stats.tables }} table{{ 's' if sch.stats.tables != 1 }}</span>
           {% if sch.stats.score is not none %}{% set sh2 = health(sch.stats.score) %}<span class="pill {{ sh2[1] }}">{{ fmt_pct(sch.stats.score) }}</span>{% else %}<span class="note">not yet scored</span>{% endif %}
         </summary>
@@ -212,7 +206,7 @@
              onclick="dqccInspect('{{ r.table_name }}')"
              onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); dqccInspect('{{ r.table_name }}'); }"
              title="Click to expand the Table Inspector in the workspace">
-          <span>🗄 {{ r.table_name }}</span>
+          <span><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M8 1C4.4 1 1.5 1.9 1.5 3v10c0 1.1 2.9 2 6.5 2s6.5-.9 6.5-2V3c0-1.1-2.9-2-6.5-2zm0 1.5c3 0 5 .7 5 1s-2 1-5 1-5-.7-5-1 2-1 5-1zM3 5.6c1.2.5 3 .8 5 .8s3.8-.3 5-.8V8c0 .3-2 1-5 1s-5-.7-5-1V5.6zm0 4c1.2.5 3 .8 5 .8s3.8-.3 5-.8v2.4c0 .3-2 1-5 1s-5-.7-5-1V9.6z"/></svg> {{ r.table_name }}</span>
           {% if r.domain %}<span class="note">domain: {{ r.domain }}{% if r.owner %} · owner: {{ r.owner }}{% endif %}{% if r.load_type %} · {{ r.load_type }} load{% endif %}</span>{% endif %}
           {% set th = health(per_table[r.table_name].score) %}
           <span><span class="pill {{ th[1] }}">{{ th[0] }}</span> · {{ fmt_pct(per_table[r.table_name].score) }}</span>
@@ -275,12 +269,28 @@
       </ol>
       <div id="at-error" class="banner error" hidden></div>
       <div class="at-grid">
-        <label class="modal-field">Catalog
-          <select id="at-catalog" disabled><option value="">Loading…</option></select>
-        </label>
-        <label class="modal-field">Schema
-          <select id="at-schema" disabled><option value="">Pick a catalog first</option></select>
-        </label>
+        <div class="modal-field">Catalog
+          <div class="dqcombo" id="at-catalog-combo" data-onpick="atSchemas" data-placeholder="Select a catalog…"
+               data-options="{{ [{'value': '', 'label': 'Loading…'}]|tojson|e }}">
+            <input type="hidden" id="at-catalog" value="">
+            <button type="button" class="dqcombo-btn" disabled aria-label="Catalog">Loading…</button>
+            <div class="dqcombo-drop" hidden>
+              <input type="text" class="dqcombo-search" placeholder="Search catalogs…" autocomplete="off" aria-label="Search catalogs">
+              <div class="dqcombo-list"></div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-field">Schema
+          <div class="dqcombo" id="at-schema-combo" data-onpick="atTables" data-placeholder="Pick a catalog first"
+               data-options="{{ [{'value': '', 'label': 'Pick a catalog first'}]|tojson|e }}">
+            <input type="hidden" id="at-schema" value="">
+            <button type="button" class="dqcombo-btn" disabled aria-label="Schema">Pick a catalog first</button>
+            <div class="dqcombo-drop" hidden>
+              <input type="text" class="dqcombo-search" placeholder="Search schemas…" autocomplete="off" aria-label="Search schemas">
+              <div class="dqcombo-list"></div>
+            </div>
+          </div>
+        </div>
       </div>
       <label class="modal-field">Tables (multi-select; already-registered tables are marked)
         <input type="text" id="at-search" class="tree-search" placeholder="Filter tables…" disabled>
@@ -339,15 +349,10 @@
 
 {% block scripts %}
 <script>
-  // Issues list: per-issue detail toggle + client-side filters. Filtering is
-  // display-only — severity semantics, status permissions and backend
-  // validation are untouched.
-  function toggleDetails(id, btn) {
-    const row = document.getElementById(id);
-    if (!row) return;
-    row.hidden = !row.hidden;
-    if (btn) btn.textContent = row.hidden ? 'View Details' : 'Hide Details';
-  }
+  // Issues list: client-side filters only (Phase 1 removed the View Details
+  // toggle — the detail facts now live inline in the Issue Summary cell and
+  // in the Data Quality Diagnosis). Filtering is display-only — severity
+  // semantics, status permissions and backend validation are untouched.
   (function () {
     const table = document.getElementById('alerts-table');
     if (!table) return;
@@ -407,10 +412,21 @@
   // schema → tables) and explicit registration. Registration is a config
   // write only — it never creates monitors or runs checks.
   function openAddTable() {
-    document.getElementById('addtable-backdrop').hidden = false;
+    dqccModalOpen('addtable-backdrop');
     atCatalogs();
   }
-  function closeAddTable() { document.getElementById('addtable-backdrop').hidden = true; }
+  // Cancel / overlay / Escape all pass through here — unsaved entries are guarded.
+  function closeAddTable() {
+    const bk = document.getElementById('addtable-backdrop');
+    if (!bk || bk.hidden) return;
+    const els = bk.querySelectorAll('input:not([type=hidden]):not(.dqcombo-search), select');
+    const dirty = Array.from(els).some(function (el) {
+      if (el.tagName === 'SELECT') return Array.from(el.options).some(o => o.selected !== o.defaultSelected);
+      return (el.value || '') !== (el.defaultValue || '');
+    });
+    if (dirty && !confirm('Discard unsaved changes?')) return;
+    dqccModalClose('addtable-backdrop');
+  }
   function atErr(msg) {
     const e = document.getElementById('at-error');
     if (e) { e.hidden = !msg; e.textContent = msg || ''; }
@@ -421,31 +437,38 @@
     if (j && j.error) throw new Error(j.error);
     return j;
   }
+  // Add Table searchable catalog/schema combos (Phase 1): options load
+  // dynamically; each pick drives the next cascade level via data-onpick.
+  function atCombo(id, opts, enabled) {
+    const cb = document.getElementById(id);
+    if (!cb || !cb.__setOptions) return;
+    cb.querySelector('.dqcombo-btn').disabled = !enabled;
+    cb.__setOptions(opts, false);
+  }
+  function atResetDownstream() {
+    atCombo('at-schema-combo', [{value: '', label: 'Pick a catalog first'}], false);
+    const ts = document.getElementById('at-tables');
+    ts.innerHTML = '<option value="">Pick a schema first</option>'; ts.disabled = true;
+    const se = document.getElementById('at-search'); if (se) se.disabled = true;
+  }
   async function atCatalogs() {
-    const sel = document.getElementById('at-catalog');
-    sel.innerHTML = '<option value="">Loading…</option>'; sel.disabled = true;
+    atCombo('at-catalog-combo', [{value: '', label: 'Loading…'}], false);
+    atResetDownstream();
     try {
       const j = await atJson('/api/catalogs');
-      sel.innerHTML = '<option value="">Select a catalog…</option>' +
-        j.catalogs.map(c => '<option value="' + c + '">' + c + '</option>').join('');
-      sel.disabled = false;
-      const ss = document.getElementById('at-schema');
-      ss.innerHTML = '<option value="">Pick a catalog first</option>'; ss.disabled = true;
-      const ts = document.getElementById('at-tables');
-      ts.innerHTML = '<option value="">Pick a schema first</option>'; ts.disabled = true;
+      atCombo('at-catalog-combo', [{value: '', label: 'Select a catalog…'}].concat(
+        (j.catalogs || []).map(c => ({value: c, label: c}))), true);
     } catch (e) { atErr('Discovery failed: ' + e.message); }
   }
   async function atSchemas() {
-    const csel = document.getElementById('at-catalog');
-    const sel = document.getElementById('at-schema');
-    sel.innerHTML = '<option value="">Loading…</option>'; sel.disabled = true;
+    const cval = document.getElementById('at-catalog').value;
+    atCombo('at-schema-combo', [{value: '', label: 'Loading…'}], false);
     const ts = document.getElementById('at-tables');
     ts.innerHTML = '<option value="">Pick a schema first</option>'; ts.disabled = true;
     try {
-      const j = await atJson('/api/schemas?catalog=' + encodeURIComponent(csel.value));
-      sel.innerHTML = '<option value="">Select a schema…</option>' +
-        j.schemas.map(s => '<option value="' + s + '">' + s + '</option>').join('');
-      sel.disabled = false;
+      const j = await atJson('/api/schemas?catalog=' + encodeURIComponent(cval));
+      atCombo('at-schema-combo', [{value: '', label: 'Select a schema…'}].concat(
+        (j.schemas || []).map(s => ({value: s, label: s}))), true);
     } catch (e) { atErr('Schema discovery failed: ' + e.message); }
   }
   let AT_TABLES = [], AT_REG = [];
@@ -478,6 +501,9 @@
     const picked = Array.from(sel.selectedOptions).filter(o => !o.disabled).map(o => o.value);
     const domain = document.getElementById('at-domain').value.trim();
     const load = document.getElementById('at-load').value;
+    if (!document.getElementById('at-catalog').value || !document.getElementById('at-schema').value) {
+      atErr('Select a catalog and a schema first.'); return;
+    }
     if (!picked.length) { atErr('Select at least one table to register.'); return; }
     if (!domain) { atErr('Business domain is required.'); return; }
     if (!load) { atErr('Select the load type — it is never assumed automatically.'); return; }
@@ -501,10 +527,7 @@
     f.submit();
   }
   (function () {
-    const c = document.getElementById('at-catalog'), s = document.getElementById('at-schema'),
-          se = document.getElementById('at-search');
-    if (c) c.addEventListener('change', atSchemas);
-    if (s) s.addEventListener('change', atTables);
+    const se = document.getElementById('at-search');
     if (se) se.addEventListener('input', atPaintTables);
     const bk = document.getElementById('addtable-backdrop');
     if (bk) bk.addEventListener('click', e => { if (e.target === bk) closeAddTable(); });

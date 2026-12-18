@@ -3,7 +3,10 @@
 <div class="panel">
   <div class="panel-head">
     <h1>User Management</h1>
-    <span class="note">Stored in {{ catalog }}.dqcc_config.app_users · Platform Admin only</span>
+    <div class="row-actions">
+      {% if not fragment %}<a class="btn" href="/" title="Back to the Dashboard">← Dashboard</a>{% endif %}
+      <span class="note">Stored in {{ catalog }}.dqcc_config.app_users · Platform Admin only</span>
+    </div>
   </div>
   {% if request.args.get('added') %}<div class="banner ok">User added: {{ request.args.get('added') }}</div>{% endif %}
   {% if request.args.get('updated') %}<div class="banner ok">User updated: {{ request.args.get('updated') }}</div>{% endif %}
@@ -194,11 +197,34 @@
     umMarkCol();
     dqccChipInit(document);
   }
-  // Views: the user list is the default; Add User / Edit User open the modal form
+  // Views: the user list is the default; Add User / Edit User open the modal form.
+  // Phase 1: closing guards unsaved changes; background scroll is locked via
+  // the shared helpers when available (standalone page always has them).
   function umTab(which) {
+    const modal = document.getElementById('um-modal');
     const open = which === 'add';
-    document.getElementById('um-modal').hidden = !open;
-    document.body.style.overflow = open ? 'hidden' : '';  // lock background scroll while open
+    if (!open && !modal.hidden) {
+      const f = document.getElementById('um-form');
+      if (typeof dqccFormDirty === 'function' && dqccFormDirty(f) &&
+          !confirm('Discard unsaved changes?')) return;
+    }
+    modal.hidden = !open;
+    if (typeof dqccModalLock === 'function') {
+      if (open) dqccModalLock(); else dqccModalUnlock();
+    } else {
+      document.body.style.overflow = open ? 'hidden' : '';
+    }
+  }
+  // Pre-fill sets the dirty baseline — only real edits prompt on close.
+  function umBaseline() {
+    const f = document.getElementById('um-form');
+    if (!f) return;
+    Array.from(f.elements).forEach(function (el) {
+      if (!el.name) return;
+      try { el.defaultValue = el.value; } catch (er) {}
+      if (el.tagName === 'SELECT') Array.from(el.options).forEach(o => { o.defaultSelected = o.selected; });
+      if (el.type === 'radio' || el.type === 'checkbox') el.defaultChecked = el.checked;
+    });
   }
   // Escape closes the modal and releases the scroll lock; the workspace-level
   // Escape handler closes the side panel itself. Guarded so panel reloads
@@ -243,7 +269,7 @@
     document.getElementById('um-domain-error').hidden = true;
     umMarkCol();
   }
-  function umAdd() { umReset(); umTab('add'); document.getElementById('um-name').focus(); }
+  function umAdd() { umReset(); umTab('add'); umBaseline(); document.getElementById('um-name').focus(); }
   function umEdit(btn) {
     const r = btn.closest('tr'); const f = document.getElementById('um-form');
     umReset();
@@ -256,6 +282,7 @@
     umPick(r.dataset.role);
     dqccChipSet('um-domains-chipsel', r.dataset.domains);
     umTab('add');
+    umBaseline();
     document.getElementById('um-name').focus();
   }
   function umFilter() {

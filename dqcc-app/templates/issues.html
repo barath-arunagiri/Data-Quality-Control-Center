@@ -5,7 +5,7 @@
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Active Issues</h2>
+    <h2>Active Alerts</h2>
     <span class="note">Persistent issue lifecycle: Open → Assigned → In Progress → Pending Revalidation → Resolved.
       Resolution is revalidation-gated — the check must pass again first; resolved issues reopen automatically
       when the check fails again; execution errors never create issues.</span>
@@ -62,9 +62,26 @@
             <select name="status" title="Set issue status (Data Ops+) — Resolved requires the check to pass first">
               {% for s in issue_statuses %}<option value="{{ s }}" {% if s == r.status %}selected{% endif %}>{{ s }}</option>{% endfor %}
             </select>
-            <input type="text" name="assigned_to" placeholder="Assign to…" value="{{ r.assigned_to }}" maxlength="120">
+            {# Searchable reassignment selector (Phase 1): eligible active users
+               for this table's domain; the current assignee stays selectable
+               so an existing assignment is never silently dropped. #}
+            {% set ns = namespace(opts=[{"value": "", "label": "Unassigned"}]) %}
+            {% if r.assigned_to %}{% set ns.opts = ns.opts + [{"value": r.assigned_to, "label": r.assigned_to ~ " (current)"}] %}{% endif %}
+            {% for u in assignees_map.get(r.table, []) if u.email != r.assigned_to %}
+            {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label}] %}
+            {% endfor %}
+            <div class="dqcombo" data-placeholder="Unassigned"
+                 title="Assign this issue to an eligible active user (Data Steward+ within authorized domains) — the assignment is recorded in issue history"
+                 data-options="{{ ns.opts|tojson|e }}">
+              <input type="hidden" name="assigned_to" value="{{ r.assigned_to or '' }}">
+              <button type="button" class="dqcombo-btn" aria-label="Assigned To">{{ r.assigned_to or 'Unassigned' }}</button>
+              <div class="dqcombo-drop" hidden>
+                <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search eligible users">
+                <div class="dqcombo-list"></div>
+              </div>
+            </div>
             <input type="text" name="note" placeholder="Note (optional)" maxlength="200">
-            <button class="btn" type="submit">Apply</button>
+            <button class="btn" type="submit">Save Changes</button>
           </form>
           {% else %}
           <div class="note">lifecycle is managed by Data Ops+</div>
@@ -83,6 +100,7 @@
 {% block head %}
 <style>
   .issue-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  .issue-form .dqcombo { min-width: 170px; }
   .issue-form input[type=text] { width: 130px; }
 </style>
 {% endblock %}

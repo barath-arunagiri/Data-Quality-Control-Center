@@ -117,9 +117,7 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .logout { display: inline-block; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); color: var(--red); text-decoration: none; font-size: 12px; background: #ffffff; white-space: nowrap; }
 .logout:hover { border-color: var(--red); }
 .grant-form { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
-.role-ref-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 14px; }
-.role-ref-card { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; background: #ffffff; }
-.diag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 16px; }
+.row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }.diag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; margin-top: 16px; }
 .diag-card h2 { font-size: 15px; margin: 0 0 8px; }
 .diag-plain { font-size: 15px; line-height: 1.55; margin: 0; }
 .diag-list { margin: 0; padding-left: 20px; font-size: 14px; line-height: 1.6; }
@@ -421,4 +419,63 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
 .diag-stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; background: #ffffff; min-width: 96px; }
 .diag-stat span { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .diag-stat strong { font-size: 17px; }
+
+/* ============ Phase 1 (2026-12-18): header, modals, searchable combos ============
+   Blue-and-white DataPattern theme retained. New pieces: profile icon
+   dropdown + admin-only Settings gear in the header, the large centered
+   Data Quality Diagnosis modal (replaces the right-side drawer), and the
+   searchable single-select combo (.dqcombo*) used by Assigned To and the
+   Add Table catalog/schema cascade. */
+
+/* Header: Settings gear (Platform Admin only) */
+.gear-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); text-decoration: none; font-size: 13px; background: #ffffff; white-space: nowrap; }
+.gear-btn:hover { border-color: var(--accent); color: var(--accent); }
+.gear-label { font-weight: 600; }
+
+/* Header: profile icon + account dropdown */
+.prof-wrap { position: relative; }
+.prof-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px 3px 3px; border-radius: 999px; border: 1px solid var(--line); background: #f8fafc; cursor: pointer; }
+.prof-btn:hover { border-color: var(--accent); }
+.prof-avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; flex-shrink: 0; }
+.prof-caret { color: var(--muted); }
+.prof-drop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 90; width: 300px; max-width: 88vw; background: #ffffff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 26px rgba(31,39,51,.18); padding: 14px; font-size: 12.5px; text-align: left; }
+.prof-id { display: grid; gap: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.prof-name { font-weight: 700; font-size: 14px; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.prof-email { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.prof-role { margin: 0 0 10px; }
+.prof-role summary { cursor: pointer; font-weight: 600; color: var(--accent); font-size: 12.5px; }
+.prof-role[open] summary { margin-bottom: 6px; }
+.prof-signout { display: block; text-align: center; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--red); text-decoration: none; font-size: 12.5px; font-weight: 600; background: #ffffff; }
+.prof-signout:hover { border-color: var(--red); }
+
+/* Data Quality Diagnosis: large centered modal (full-screen feel on phones) */
+.modal.modal-diag { max-width: 980px; max-height: min(92vh, calc(100dvh - 40px)); }
+#diag-backdrop { z-index: 80; }
+.modal.modal-diag .modal-body { padding: 16px 20px; }
+
+/* Searchable single-select combo */
+.dqcombo { position: relative; display: inline-block; min-width: 150px; max-width: 260px; vertical-align: middle; }
+.dqcombo-btn { display: block; width: 100%; text-align: left; font-size: 12.5px; padding: 4px 22px 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; }
+.dqcombo-btn::after { content: '▾'; position: absolute; right: 7px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 11px; }
+.dqcombo-btn.placeholder { color: var(--muted); }
+.dqcombo-btn:hover:not(:disabled) { border-color: var(--accent); }
+.dqcombo-drop { position: absolute; z-index: 80; top: calc(100% + 4px); left: 0; min-width: 220px; width: max-content; max-width: 320px; background: #ffffff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 20px rgba(31,39,51,.14); max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; }
+.dqcombo-search { width: 100%; margin: 0; border: none; border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; padding: 8px 10px; outline: none; font-size: 13px; box-sizing: border-box; }
+.dqcombo-opt { text-align: left; background: #ffffff; border: none; border-bottom: 1px solid var(--line); padding: 7px 12px; font-size: 13px; cursor: pointer; border-radius: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dqcombo-opt:last-child { border-bottom: none; }
+.dqcombo-opt:hover, .dqcombo-opt.kb { background: rgba(47,111,237,.08); }
+.dqcombo-opt.selm { background: rgba(47,111,237,.06); color: var(--accent); font-weight: 600; }
+.dqcombo-empty { color: var(--muted); font-size: 12px; padding: 8px 12px; }
+
+/* Active Alerts table: compact assignee combos */
+.alerts-table .dqcombo { min-width: 150px; max-width: 200px; }
+
+@media (max-width: 760px) {
+  .alerts-table td .dqcombo { max-width: 100%; }
+  .gear-label { display: none; }  /* icon-only Settings on phones */
+}
+@media (max-width: 640px) {
+  .modal.modal-diag { max-width: 100%; max-height: calc(100dvh - 24px); }
+  .dqcombo { max-width: 100%; }
+}
 

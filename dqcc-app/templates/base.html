@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>DQCC — Data Quality Control Center</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=6">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=7">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -37,7 +37,7 @@
       <button type="button" class="btn navdom-trigger" id="navdom-trigger" onclick="dqccDomToggle()"
               aria-expanded="false" aria-controls="navdom-panel"
               title="Filter monitored tables, checks, alerts, issues and trends by domain{% if not nav_all %} — selected: {{ nav_sel|join(', ') }}{% endif %}">
-        🏷 Domains: {{ 'All' if nav_all else nav_sel|length ~ ' selected' }} ▾
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.4c.4 0 .78.16 1.06.44l7.1 7.1a1.5 1.5 0 0 1 0 2.12l-3.5 3.5a1.5 1.5 0 0 1-2.12 0l-7.1-7.1A1.5 1.5 0 0 1 1 6.9V2.5zm2.75.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5z"/></svg> Domains: {{ 'All' if nav_all else nav_sel|length ~ ' selected' }} ▾
       </button>
       <div class="navdom-panel" id="navdom-panel" hidden>
         <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
@@ -56,44 +56,57 @@
       </div>
     </div>
     {% endif %}
-    {# unified single-page workspace: no separate page tabs — dashboard, issues
-       and user management all live on the dashboard (#) #}
+    {# unified single-page workspace: no separate page tabs — the dashboard
+       is home; Platform Admin reaches User Management via the Settings icon #}
     <div class="topbar-right">
-      {% if is_admin %}
-      <button class="btn" type="button" id="um-open-btn" onclick="dqccUsersPanel(true)"
-              title="User Management (Platform Admin only)">Users</button>
-      {% endif %}
       {% if current_user %}
-      <div class="user-block">
-        <div class="userchip">
-          <span class="avatar">{{ current_user[0]|upper }}</span>
-          <span class="user-name">{{ current_user }}</span>
-          <span class="role-badge role-badge-btn" role="button" tabindex="0"
-                onclick="dqccRoleInfo(event)" onkeydown="if(event.key==='Enter')dqccRoleInfo(event)"
-                title="Click to see what this role can do">{{ current_role }}</span>
-        </div>
-        <a class="logout" href="/logout">Sign out</a>
-        {% if role_spec %}
-        <div class="role-pop" id="role-pop" hidden>
-          <h4>My access</h4>
-          <div class="access-meta">
-            <div><span>Signed in as</span><strong>{{ current_user }}</strong></div>
-            <div><span>Application role</span><strong>{{ current_role }}</strong></div>
-            <div><span>Authorized domains</span><strong>{{ user_domains_label }}</strong></div>
-            <div><span>Access basis</span>{{ role_spec.approval }}</div>
+      {# Settings (Phase 1): Platform Admin only — direct link to the existing
+         dedicated User Management page; authorization stays enforced server-side. #}
+      {% if is_admin %}
+      <a class="gear-btn" href="/users" title="Settings — User Management (Platform Admin)"
+         aria-label="Settings — open User Management">
+        <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true" fill="currentColor"><path d="M10 6.5A3.5 3.5 0 1 0 10 13.5 3.5 3.5 0 0 0 10 6.5zm0 5.5A2 2 0 1 1 10 8a2 2 0 0 1 0 4z"/><path d="M8.9 1.5h2.2l.3 1.9c.5.15 1 .35 1.45.65l1.6-.95 1.55 1.55-.95 1.6c.3.45.5.95.65 1.45l1.9.3v2.2l-1.9.3c-.15.5-.35 1-.65 1.45l.95 1.6-1.55 1.55-1.6-.95c-.45.3-.95.5-1.45.65l-.3 1.9H8.9l-.3-1.9a5.9 5.9 0 0 1-1.45-.65l-1.6.95-1.55-1.55.95-1.6a5.9 5.9 0 0 1-.65-1.45l-1.9-.3v-2.2l1.9-.3c.15-.5.35-1 .65-1.45l-.95-1.6 1.55-1.55 1.6.95c.45-.3.95-.5 1.45-.65l.3-1.9z"/></svg>
+        <span class="gear-label">Settings</span>
+      </a>
+      {% endif %}
+      {# Profile icon (Phase 1): consolidated account dropdown — name, email,
+         role, role details and Sign Out. All values come from the
+         authenticated session; nothing is hardcoded. #}
+      <div class="prof-wrap">
+        <button type="button" class="prof-btn" id="prof-btn" onclick="dqccProfToggle(event)"
+                aria-expanded="false" aria-controls="prof-drop"
+                title="Account — signed in as {{ current_user }}">
+          <span class="prof-avatar">{{ (current_user_name or '?')[0]|upper }}</span>
+          <svg class="prof-caret" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="currentColor"><path d="M4 6l4 4 4-4z"/></svg>
+        </button>
+        <div class="prof-drop" id="prof-drop" hidden>
+          <div class="prof-id">
+            <span class="prof-name">{{ current_user_name or current_user }}</span>
+            <span class="prof-email">{{ current_user }}</span>
+            <span class="role-badge">{{ current_role }}</span>
           </div>
-          <p class="um-role-purpose">{{ role_spec.purpose }}</p>
-          <div class="role-cols">
-            <div><h5>Allowed</h5>
-              <ul>{% for c in role_spec.allowed %}<li>{{ c }}</li>{% endfor %}</ul>
+          {% if role_spec %}
+          <details class="prof-role">
+            <summary>What can this role do?</summary>
+            <div class="access-meta">
+              <div><span>Signed in as</span><strong>{{ current_user }}</strong></div>
+              <div><span>Authorized domains</span><strong>{{ user_domains_label }}</strong></div>
+              <div><span>Access basis</span>{{ role_spec.approval }}</div>
             </div>
-            <div><h5>Not allowed</h5>
-              <ul>{% for c in role_spec.restricted %}<li>{{ c }}</li>{% endfor %}</ul>
+            <p class="um-role-purpose">{{ role_spec.purpose }}</p>
+            <div class="role-cols">
+              <div><h5>Allowed</h5>
+                <ul>{% for c in role_spec.allowed %}<li>{{ c }}</li>{% endfor %}</ul>
+              </div>
+              <div><h5>Not allowed</h5>
+                <ul>{% for c in role_spec.restricted %}<li>{{ c }}</li>{% endfor %}</ul>
+              </div>
             </div>
-          </div>
-          <span class="note">Enforced by the backend on every action — roles cannot be self-elevated.</span>
+            <span class="note">Enforced by the backend on every action — roles cannot be self-elevated.</span>
+          </details>
+          {% endif %}
+          <a class="prof-signout" href="/logout">Sign Out</a>
         </div>
-        {% endif %}
       </div>
       {% endif %}
     </div>
@@ -117,7 +130,7 @@
     <ul class="welcome-resp">
       {% for r in role_spec.allowed %}<li>{{ r }}</li>{% endfor %}
     </ul>
-    <span class="note">Click your role badge in the top-right corner any time to see this again.</span>
+    <span class="note">Open your profile icon in the top-right corner any time to see this again.</span>
   </div>
   <a class="banner-x" href="{{ request.path }}" aria-label="Dismiss welcome banner">&times;</a>
 </div>
@@ -125,29 +138,19 @@
 {% if request.args.get('synced') %}<div class="banner ok">Cached catalog, registration and domain data refreshed.</div>{% endif %}
 {% block content %}{% endblock %}
 </main>
-<!-- Unified workspace overlays: AI Diagnosis drawer (right side, responsive) and
-     the admin-only User Management side panel. Content loads asynchronously via
-     ?fragment=1; state survives POST redirects by reopening from ?table= / ?users=1. -->
-<div class="modal-backdrop" id="diag-backdrop" hidden onclick="dqccDiagClose()"></div>
-<aside class="dqcc-drawer" id="diag-drawer" role="dialog" aria-modal="true" aria-label="AI Diagnosis" hidden>
-  <div class="modal-head">
-    <h3 id="diag-title">AI Diagnosis</h3>
-    <button type="button" class="modal-x" onclick="dqccDiagClose()" aria-label="Close diagnosis drawer">×</button>
-  </div>
-  <div class="dqcc-drawer-body" id="diag-body"></div>
-</aside>
-<div class="modal-backdrop" id="um-panel-backdrop" hidden onclick="dqccUsersPanel(false)"></div>
-<aside class="dqcc-drawer dqcc-panel" id="um-panel" role="dialog" aria-modal="true" aria-label="User Management" hidden>
-  <div class="modal-head">
-    <h3>User Management</h3>
-    <div class="modal-head-right">
-      <button type="button" class="primary" id="um-add-btn"
-              onclick="if (typeof umAdd === 'function') umAdd()">+ Add User</button>
-      <button type="button" class="modal-x" onclick="dqccUsersPanel(false)" aria-label="Close user management">×</button>
+<!-- Phase 1 overlays: Data Quality Diagnosis is a large centered modal
+     (replaces the former right-side drawer). Content loads asynchronously
+     via ?fragment=1; the open Table Inspector state survives redirects. -->
+<div class="modal-backdrop" id="diag-backdrop" hidden onclick="dqccDiagClose()">
+  <div class="modal modal-diag" id="diag-modal" role="dialog" aria-modal="true" aria-labelledby="diag-title"
+       onclick="event.stopPropagation()">
+    <div class="modal-head">
+      <h3 id="diag-title">Data Quality Diagnosis</h3>
+      <button type="button" class="modal-x" onclick="dqccDiagClose()" aria-label="Close Data Quality Diagnosis">×</button>
     </div>
+    <div class="modal-body" id="diag-body"></div>
   </div>
-  <div class="dqcc-drawer-body" id="um-panel-body"></div>
-</aside>
+</div>
 <footer class="foot">
   AI output is suggestion-only; no data or configuration changes without explicit human confirmation.
   Alerts are derived from check results; roles are enforced at login.
@@ -266,7 +269,146 @@
     hidden.value = value || '';
     if (cs.__sync) cs.__sync();
   }
-  // ---------- unified workspace: async fragments, inspector, drawer, panel ----------
+  // ---------- Phase 1 shared UI helpers ----------
+  // Modal helpers: lock background scroll while any modal is open, and guard
+  // against accidental loss of unsaved changes when closing a modal form.
+  var dqccLockCount = 0;
+  function dqccModalLock() { dqccLockCount += 1; document.body.style.overflow = 'hidden'; }
+  function dqccModalUnlock() { dqccLockCount = Math.max(0, dqccLockCount - 1); if (dqccLockCount === 0) document.body.style.overflow = ''; }
+  function dqccFormDirty(form) {
+    if (!form) return false;
+    return Array.from(form.elements || []).some(function (el) {
+      if (!el.name || el.disabled) return false;
+      if (el.type === 'checkbox' || el.type === 'radio') return el.checked !== el.defaultChecked;
+      if (el.tagName === 'SELECT') {
+        return Array.from(el.options).some(function (o) { return o.selected !== o.defaultSelected; });
+      }
+      var dv = el.defaultValue !== undefined ? el.defaultValue : '';
+      return (el.value || '') !== (dv || '');
+    });
+  }
+  function dqccModalOpen(id) {
+    var b = document.getElementById(id);
+    if (b) b.hidden = false;
+    dqccModalLock();
+  }
+  function dqccModalClose(id, form) {
+    if (dqccFormDirty(form) && !confirm('Discard unsaved changes?')) return false;
+    var b = document.getElementById(id);
+    if (b) b.hidden = true;
+    dqccModalUnlock();
+    return true;
+  }
+
+  // Profile dropdown (Phase 1): consolidated account menu.
+  function dqccProfToggle(e) {
+    if (e) e.stopPropagation();
+    var d = document.getElementById('prof-drop');
+    var b = document.getElementById('prof-btn');
+    if (!d) return;
+    d.hidden = !d.hidden;
+    if (b) b.setAttribute('aria-expanded', String(!d.hidden));
+  }
+  function dqccProfClose() {
+    var d = document.getElementById('prof-drop');
+    var b = document.getElementById('prof-btn');
+    if (d && !d.hidden) { d.hidden = true; if (b) b.setAttribute('aria-expanded', 'false'); }
+  }
+  document.addEventListener('click', function (e) {
+    var d = document.getElementById('prof-drop');
+    if (d && !d.hidden && !e.target.closest('.prof-wrap')) dqccProfClose();
+  });
+
+  // Searchable single-select combo (Phase 1): options from data-options JSON
+  // [{value,label}]; the value lives in a hidden input. Case-insensitive
+  // search, arrow-key navigation, Enter picks, Escape closes, "No matching
+  // results" state; a change auto-submits the surrounding form when
+  // data-autosubmit is set (e.g. the Active Alerts Assigned To control).
+  function dqccComboInit(root) {
+    (root || document).querySelectorAll('.dqcombo').forEach(function (cb) {
+      if (cb.__init) return;
+      cb.__init = true;
+      var hidden = cb.querySelector('input[type=hidden]');
+      var btn = cb.querySelector('.dqcombo-btn');
+      var search = cb.querySelector('.dqcombo-search');
+      var drop = cb.querySelector('.dqcombo-drop');
+      var list = cb.querySelector('.dqcombo-list');
+      var opts = JSON.parse(cb.dataset.options || '[]');
+      var kb = -1;
+      function labelOf(v) { for (var i = 0; i < opts.length; i++) if (opts[i].value === v) return opts[i].label; return ''; }
+      function paintBtn() {
+        var l = labelOf(hidden.value);
+        btn.textContent = l || (hidden.value ? hidden.value : (cb.dataset.placeholder || 'Select…'));
+        btn.classList.toggle('placeholder', !l && !hidden.value);
+      }
+      function paint() {
+        var q = (search.value || '').trim().toLowerCase();
+        list.innerHTML = ''; kb = -1;
+        var shown = 0;
+        opts.forEach(function (o) {
+          if (q && o.label.toLowerCase().indexOf(q) === -1 && o.value.toLowerCase().indexOf(q) === -1) return;
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'dqcombo-opt' + (o.value === hidden.value ? ' selm' : '');
+          b.textContent = o.label;
+          b.onclick = function () { pick(o.value); };
+          list.appendChild(b);
+          shown += 1;
+        });
+        if (!shown) {
+          var sp = document.createElement('span');
+          sp.className = 'dqcombo-empty';
+          sp.textContent = q ? 'No matching results' : 'No options available';
+          list.appendChild(sp);
+        }
+      }
+      function pick(v) {
+        var changed = hidden.value !== v;
+        hidden.value = v;
+        search.value = '';
+        close();
+        paintBtn();
+        if (changed && cb.dataset.onpick && typeof window[cb.dataset.onpick] === 'function') {
+          try { window[cb.dataset.onpick](v); } catch (er) {}
+        }
+        if (changed && cb.dataset.autosubmit) {
+          var f = cb.closest('form');
+          if (f) f.submit();
+        }
+      }
+      function open() { drop.hidden = false; search.value = ''; paint(); setTimeout(function () { search.focus(); }, 0); }
+      function close() { drop.hidden = true; kb = -1; }
+      btn.addEventListener('click', function () { drop.hidden ? open() : close(); });
+      search.addEventListener('input', paint);
+      search.addEventListener('keydown', function (e) {
+        var its = Array.from(list.querySelectorAll('.dqcombo-opt'));
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (!its.length) return;
+          kb = e.key === 'ArrowDown' ? (kb + 1) % its.length : (kb <= 0 ? its.length - 1 : kb - 1);
+          its.forEach(function (el, i) { el.classList.toggle('kb', i === kb); });
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          if (kb >= 0 && its[kb]) its[kb].click();
+        } else if (e.key === 'Escape') {
+          e.stopPropagation();
+          close();
+        }
+      });
+      document.addEventListener('click', function (e) { if (!cb.contains(e.target)) close(); });
+      // dynamic option population (Add Table catalog → schema cascade)
+      cb.__setOptions = function (newOpts, keepValue) {
+        var prev = keepValue ? hidden.value : '';
+        opts = newOpts || [];
+        if (!opts.some(function (o) { return o.value === prev; })) hidden.value = '';
+        paintBtn();
+      };
+      cb.__setValue = function (v) { hidden.value = v; paintBtn(); };
+      paintBtn();
+    });
+  }
+
+  // ---------- unified workspace: async fragments, inspector, modal ----------
   // Injected fragments carry <script> tags that innerHTML will NOT execute —
   // re-create each element so the inspector's form logic runs after injection.
   function dqccRunScripts(root) {
@@ -325,34 +467,25 @@
     if (row) row.classList.remove('insp-open');
     try { localStorage.removeItem('dqccOpenTable'); } catch (e) {}
   }
-  // AI Diagnosis drawer: replaces the standalone diagnosis page. Evidence is
-  // re-queried live server-side; the drawer stays advisory and read-only.
+  // Data Quality Diagnosis modal (Phase 1: large and centered — replaces the
+  // former right-side drawer). Evidence is re-queried live server-side; the
+  // view stays advisory and read-only. Background scrolling is locked while open.
   function dqccDiagOpen(table, mid) {
-    document.getElementById('diag-backdrop').hidden = false;
-    const dw = document.getElementById('diag-drawer');
-    dw.hidden = false;
-    document.getElementById('diag-title').textContent = 'AI Diagnosis — ' + mid;
-    const body = document.getElementById('diag-body');
+    var bd = document.getElementById('diag-backdrop');
+    var mo = document.getElementById('diag-modal');
+    if (bd && bd.hidden) { bd.hidden = false; dqccModalLock(); }
+    if (mo) mo.hidden = false;
+    document.getElementById('diag-title').textContent = 'Data Quality Diagnosis — ' + mid;
+    var body = document.getElementById('diag-body');
     body.innerHTML = '<p class="note">Investigating — re-querying live evidence and running the AI diagnosis…</p>';
     dqccLoad('/table/' + encodeURIComponent(table) + '/diagnose/' + encodeURIComponent(mid) + '?fragment=1', body)
       .catch(function () { body.innerHTML = '<p class="empty">Diagnosis could not be loaded.</p>'; });
   }
   function dqccDiagClose() {
-    document.getElementById('diag-backdrop').hidden = true;
-    document.getElementById('diag-drawer').hidden = true;
-  }
-  // Admin-only User Management side panel (loads the users fragment).
-  function dqccUsersPanel(open) {
-    const bd = document.getElementById('um-panel-backdrop');
-    const pn = document.getElementById('um-panel');
-    const body = document.getElementById('um-panel-body');
-    if (!bd || !pn) return;
-    if (!open || !pn.hidden) { bd.hidden = true; pn.hidden = true; return; }
-    bd.hidden = false; pn.hidden = false;
-    if (pn.__loaded) return;
-    body.innerHTML = '<p class="note">Loading User Management…</p>';
-    dqccLoad('/users?fragment=1', body).then(function () { pn.__loaded = true; })
-      .catch(function () { body.innerHTML = '<p class="empty">User Management could not be loaded.</p>'; });
+    var bd = document.getElementById('diag-backdrop');
+    var mo = document.getElementById('diag-modal');
+    if (bd && !bd.hidden) { bd.hidden = true; dqccModalUnlock(); }
+    if (mo) mo.hidden = true;
   }
   // Compact domain dropdown (main header): search box with inline chips and
   // the option list are shown only while the panel is open. Closes on outside
@@ -380,29 +513,18 @@
   });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
-      dqccDomClose(); dqccDiagClose(); dqccUsersPanel(false);
-      const rp = document.getElementById('role-pop');
-      if (rp) rp.hidden = true;
+      dqccDomClose(); dqccDiagClose(); dqccProfClose();
     }
   });
-  // Role badge popover — shows the signed-in user their own responsibilities
-  function dqccRoleInfo(e) {
-    if (e) e.stopPropagation();
-    const pop = document.getElementById('role-pop');
-    if (pop) pop.hidden = !pop.hidden;
-  }
-  document.addEventListener('click', function (e) {
-    const pop = document.getElementById('role-pop');
-    if (pop && !pop.hidden && !pop.contains(e.target)) pop.hidden = true;
-  });
+  // (Phase 1) role responsibilities now live inside the profile dropdown.
   // Restore workspace state after a POST redirect or reload: re-expand the
-  // inspector (?table=) and reopen User Management (?users=1).
+  // inspector (?table=).
   document.addEventListener('DOMContentLoaded', function () {
     dqccChipInit(document);
-    const p = new URLSearchParams(location.search);
-    const want = p.get('table');
+    dqccComboInit(document);
+    var p = new URLSearchParams(location.search);
+    var want = p.get('table');
     if (want && document.getElementById('insp-' + want)) dqccInspect(want);
-    if (p.get('users') === '1' && document.getElementById('um-panel')) dqccUsersPanel(true);
   });
 </script>
 {% block scripts %}{% endblock %}

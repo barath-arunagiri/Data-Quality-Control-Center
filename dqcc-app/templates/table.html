@@ -22,7 +22,7 @@
       {% if can_author %}<button class="primary" type="button" onclick="openAddModal()">Add Monitor</button>{% endif %}
       {% if can_run %}
       <form method="post" action="/table/{{ table }}/run">
-        <button class="primary">Run all checks</button>
+        <button class="primary">Run All Checks</button>
       </form>
       {% endif %}
     </div>
@@ -145,7 +145,7 @@
 <div class="modal-backdrop" id="add-backdrop" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addm-title">
     <div class="modal-head">
-      <h3 id="addm-title">Add a quality check — no code needed</h3>
+      <h3 id="addm-title">Add Monitor — no code needed</h3>
       <button type="button" class="modal-x" onclick="closeAddModal()" aria-label="Close">×</button>
     </div>
     <form method="post" action="/table/{{ table }}/add-monitor" class="addform modal-body">
@@ -243,7 +243,7 @@
 <div class="modal-backdrop" id="edit-backdrop" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="em-title">
     <div class="modal-head">
-      <h3 id="em-title">Edit monitor</h3>
+      <h3 id="em-title">Edit Monitor</h3>
       <button type="button" class="modal-x" onclick="closeEditModal()" aria-label="Close">×</button>
     </div>
     <form method="post" id="em-form">
@@ -425,16 +425,32 @@
       thr.value = d.thr; wt.value = d.wt; sev.value = d.sev;
       note.textContent = 'Changes are saved as a pending configuration — the monitor keeps running with its current values until an engineer deploys them.';
     }
-    document.getElementById('edit-backdrop').hidden = false;
+    emBaseline();  // pre-fill sets the dirty baseline — only real edits prompt
+    dqccModalOpen('edit-backdrop');
   }
-  function closeEditModal() { document.getElementById('edit-backdrop').hidden = true; }
-  function openAddModal() { document.getElementById('add-backdrop').hidden = false; }
-  function closeAddModal() { document.getElementById('add-backdrop').hidden = true; }
+  // Phase 1: modal close paths (Cancel / × / overlay / Escape) guard unsaved
+  // changes; background scrolling is locked while a modal is open.
+  function emBaseline() {
+    const f = document.getElementById('em-form');
+    if (!f) return;
+    Array.from(f.elements).forEach(function (el) {
+      if (!el.name) return;
+      try { el.defaultValue = el.value; } catch (er) {}
+      if (el.tagName === 'SELECT') Array.from(el.options).forEach(o => { o.defaultSelected = o.selected; });
+      if (el.type === 'radio' || el.type === 'checkbox') el.defaultChecked = el.checked;
+    });
+  }
+  function closeEditModal() { dqccModalClose('edit-backdrop', document.getElementById('em-form')); }
+  function openAddModal() { dqccModalOpen('add-backdrop'); }
+  function closeAddModal() { dqccModalClose('add-backdrop', document.querySelector('#add-backdrop form')); }
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { closeEditModal(); closeAddModal(); }
   });
   document.getElementById('edit-backdrop').addEventListener('click', e => {
     if (e.target === e.currentTarget) closeEditModal();
+  });
+  document.getElementById('add-backdrop').addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeAddModal();
   });
 </script>
 {% endblock %}
