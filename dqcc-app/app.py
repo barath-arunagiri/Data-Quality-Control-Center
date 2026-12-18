@@ -1774,9 +1774,9 @@ def eligible_assignees(table):
         toks = None if g == "all" else {t.strip() for t in str(grant or "").split(",") if t.strip()}
         if toks is None or not doms or (toks & doms):
             out.append({"email": email,
-                        "name": name or email,
+                        "name": email,
                         "role": role,
-                        "label": name or email})
+                        "label": email})
     return out
 
 
