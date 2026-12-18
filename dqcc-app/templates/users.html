@@ -13,17 +13,17 @@
   <div class="modal-backdrop" id="um-modal" hidden>
     <div class="modal um-wide" role="dialog" aria-modal="true" aria-labelledby="um-form-title">
       <div class="modal-head">
-        <h3 id="um-form-title">Add user</h3>
+        <h3 id="um-form-title">Add User</h3>
         <button type="button" class="modal-x" onclick="umTab('edit')" aria-label="Close">×</button>
       </div>
       <form method="post" action="/users/add" id="um-form" class="um-form modal-body" onsubmit="return umValidate()">
       <input type="hidden" name="orig_email" value="" id="um-orig">
       <div class="um-grid um-grid-2">
-        <label>User name *<input name="user_name" id="um-name" required placeholder="Jane Doe"></label>
-        <label>Email address *<input name="email" id="um-email" type="email" required placeholder="user@company.com"></label>
+        <label>User Name *<input name="user_name" id="um-name" required placeholder="Jane Doe"></label>
+        <label>Email Address *<input name="email" id="um-email" type="email" required placeholder="user@company.com"></label>
       </div>
       <div class="um-matrix-sec">
-        <label>Role *</label>
+        <label>Select a Role *</label>
         <div class="role-matrix-wrap">
           <table class="role-matrix" id="um-role-matrix">
             <thead>
@@ -57,27 +57,29 @@
         <div class="um-role-sel" id="um-role-label" aria-live="polite">Selected Role: —</div>
         <div class="banner error" id="um-role-error" hidden></div>
       </div>
-      <div class="um-domains-sec">
-        <label>Assigned domains / tables *</label>
-        <div class="chipsel" id="um-domains-chipsel"
-             data-options='[{"value": "__all__", "label": "All Domains (unrestricted)"}{% for d in domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
-          <div class="chipsel-box"></div>
-          <input type="hidden" name="domains" id="um-domains" value="">
-          <input type="text" class="chipsel-search" placeholder="Select a domain / table…" autocomplete="off"
-                 aria-label="Search domains and tables">
-          <div class="chipsel-drop" hidden></div>
+      <div class="um-row-2">
+        <div class="um-domains-sec">
+          <label>Assigned Domains / Tables *</label>
+          <div class="chipsel" id="um-domains-chipsel"
+               data-options='[{"value": "__all__", "label": "All Domains (unrestricted)"}{% for d in domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
+            <div class="chipsel-box"></div>
+            <input type="hidden" name="domains" id="um-domains" value="">
+            <input type="text" class="chipsel-search" placeholder="Select a domain / table…" autocomplete="off"
+                   aria-label="Search domains and tables">
+            <div class="chipsel-drop" hidden></div>
+          </div>
+          <div class="banner error" id="um-domain-error" hidden></div>
         </div>
-        <div class="banner error" id="um-domain-error" hidden></div>
+        <label class="um-status-sec">Status
+          <select name="status" id="um-status">
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+          </select>
+        </label>
       </div>
-      <label>Status
-        <select name="status" id="um-status">
-          <option value="active">Active</option>
-          <option value="inactive">Inactive</option>
-        </select>
-      </label>
       <div class="modal-actions">
         <button type="button" class="btn" onclick="umTab('edit')">Cancel</button>
-        <button class="primary" id="um-submit">Add user</button>
+        <button class="primary" id="um-submit">Add User</button>
       </div>
     </form>
     </div>
@@ -194,7 +196,21 @@
   }
   // Views: the user list is the default; Add User / Edit User open the modal form
   function umTab(which) {
-    document.getElementById('um-modal').hidden = which !== 'add';
+    const open = which === 'add';
+    document.getElementById('um-modal').hidden = !open;
+    document.body.style.overflow = open ? 'hidden' : '';  // lock background scroll while open
+  }
+  // Escape closes the modal and releases the scroll lock; the workspace-level
+  // Escape handler closes the side panel itself. Guarded so panel reloads
+  // (which re-run this script) never stack duplicate listeners.
+  if (!window.__umModalEsc) {
+    window.__umModalEsc = true;
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        const m = document.getElementById('um-modal');
+        if (m && !m.hidden) umTab('edit');
+      }
+    });
   }
   // A role must be picked explicitly (no default selection) and an empty
   // domain selection never grants unrestricted access — reject both here too.
@@ -218,8 +234,8 @@
   function umReset() {
     const f = document.getElementById('um-form');
     f.action = '/users/add';
-    document.getElementById('um-form-title').textContent = 'Add user';
-    document.getElementById('um-submit').textContent = 'Add user';
+    document.getElementById('um-form-title').textContent = 'Add User';
+    document.getElementById('um-submit').textContent = 'Add User';
     document.getElementById('um-orig').value = '';
     f.user_name.value = ''; f.email.value = ''; f.status.value = 'active';
     document.querySelectorAll('#um-form input[name="role"]').forEach(r => { r.checked = false; });
@@ -232,8 +248,8 @@
     const r = btn.closest('tr'); const f = document.getElementById('um-form');
     umReset();
     f.action = '/users/edit';
-    document.getElementById('um-form-title').textContent = 'Edit user — ' + r.dataset.email;
-    document.getElementById('um-submit').textContent = 'Save changes';
+    document.getElementById('um-form-title').textContent = 'Edit User — ' + r.dataset.email;
+    document.getElementById('um-submit').textContent = 'Save Changes';
     document.getElementById('um-orig').value = r.dataset.email;
     f.user_name.value = r.dataset.name === '—' ? '' : r.dataset.name;
     f.email.value = r.dataset.email; f.status.value = r.dataset.status;

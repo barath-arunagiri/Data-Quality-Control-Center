@@ -309,22 +309,34 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
   .diag-sec { padding: 10px 12px; }
 }
 
-/* ---------------- Add User role selection matrix (2026-12-18) ----------------
+/* ---------------- Add User role selection matrix (2026-12-18; refined 2026-12-18) ----------------
    Interactive comparison grid: columns are roles (radio in the header), rows
    are the permissions the backend RBAC actually enforces. Blue selection
-   theme, green checks, muted dashes; horizontal scroll on small screens. */
-.modal.um-wide { max-width: 780px; }
-.um-grid-2 { grid-template-columns: 1fr 1fr; }
-.um-matrix-sec, .um-domains-sec { display: grid; gap: 8px; }
+   theme, green checks, muted dashes; horizontal scroll on small screens.
+   Layout refinements: the modal is a true viewport overlay (fixed, centered,
+   independent of the User Management panel — no transformed ancestor),
+   max 900px × min(90vh, 100dvh - 40px) with internal scrolling, equal
+   20px overlay spacing, equal-width name/email inputs, domains+status in
+   one row, background scroll locked while open. */
+.modal.um-wide { max-width: 900px; max-height: min(90vh, calc(100dvh - 40px)); }
+#um-modal.modal-backdrop { z-index: 70; background: rgba(31,39,51,.4); padding: 20px; }
+.um-form.modal-body { padding: 16px; }
+.um-grid-2 { grid-template-columns: 1fr 1fr; gap: 16px; }
+.um-grid-2 label { display: grid; gap: 4px; }
+.um-grid-2 label input { width: 100%; margin-left: 0; }
+.um-matrix-sec, .um-domains-sec { display: grid; gap: 10px; }
 .um-matrix-sec > label, .um-domains-sec > label { font-weight: 600; margin: 0; }
+.um-row-2 { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.um-status-sec { display: grid; gap: 4px; font-weight: 600; margin: 0; }
+.um-status-sec select { width: 100%; margin-left: 0; }
 .role-matrix-wrap { border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; background: #ffffff; }
-.role-matrix { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
-.role-matrix th, .role-matrix td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: center; }
+.role-matrix { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.role-matrix th, .role-matrix td { border-bottom: 1px solid var(--line); padding: 8px 12px; text-align: center; }
 .role-matrix tbody tr:last-child th, .role-matrix tbody tr:last-child td { border-bottom: none; }
-.role-matrix thead th { border-bottom: 2px solid var(--line); background: #f8fafc; vertical-align: top; }
+.role-matrix thead th { border-bottom: 2px solid var(--line); background: #f8fafc; vertical-align: top; padding: 10px 12px; }
 .role-matrix .perm, .role-matrix .perm-head { text-align: left; font-weight: 600; color: var(--text); white-space: nowrap; position: sticky; left: 0; background: #ffffff; z-index: 5; }
 .role-matrix thead .perm-head { background: #f8fafc; }
-.role-col-l { display: grid; justify-items: center; gap: 4px; cursor: pointer; font-weight: 700; color: var(--text); font-size: 12px; }
+.role-col-l { display: grid; justify-items: center; gap: 5px; cursor: pointer; font-weight: 700; color: var(--text); font-size: 12.5px; }
 .role-matrix input[type="radio"] { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; margin: 0; }
 .role-matrix .role-col { cursor: pointer; transition: background .12s ease; }
 .role-matrix .role-col:hover { background: rgba(47,111,237,.06); }
@@ -335,7 +347,10 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
 .um-role-sel { font-size: 13px; font-weight: 600; color: var(--accent); }
 @media (max-width: 640px) {
   .um-grid-2 { grid-template-columns: 1fr; }
+  .um-row-2 { grid-template-columns: 1fr; }
   .role-matrix { min-width: 560px; }
+  .modal.um-wide { max-width: 100%; max-height: calc(100dvh - 24px); }
+  #um-modal.modal-backdrop { padding: 12px; }
 }
 
 /* ---------------- Issues Requiring Attention (dashboard alerts, 2026-12-15) --- */
