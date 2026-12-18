@@ -285,6 +285,10 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 h2 .pill { vertical-align: middle; margin-left: 8px; }
 .finding-cell { max-width: 420px; }
 .finding-cell .note, .qc-cell .note { margin-top: 2px; }
+/* Active Alerts readability: roomier rows, clearer summary lines (desktop) */
+.alerts-table td { padding: 10px 12px; vertical-align: top; }
+.alerts-table .finding-cell { line-height: 1.5; }
+.alerts-table .finding-cell .note { margin-top: 4px; font-size: 12px; line-height: 1.5; }
 .qc-cell .note { font-size: 11px; }
 tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); padding: 12px 14px; }
 .detail-grid { display: grid; gap: 6px; margin-bottom: 10px; }

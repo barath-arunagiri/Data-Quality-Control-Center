@@ -139,7 +139,7 @@
     {% for a in alerts %}
       <tr class="alert-item" data-priority="{{ a.priority }}" data-table="{{ a.table }}" data-state="{{ a.state }}" data-severity="{{ a.severity }}" data-assignee="{{ a.assigned_to or '' }}">
         <td data-label="Severity"><span class="badge {{ a.severity }}">{{ 'Critical' if a.severity == 'CRITICAL' else ('Warning' if a.severity == 'WARNING' else 'Info') }}</span><div class="note">{{ a.priority }} priority</div></td>
-        <td data-label="Issue Summary" class="finding-cell">{{ a.summary }}<div class="note">{{ metric_label(a.metric) }}{% if a.column %} · {{ a.column }}{% endif %} · observed {{ a.observed_disp }} vs limit {{ a.threshold_disp }} · {{ a.monitor_id }} · detected {{ a.detected_ago or '—' }}</div></td>
+        <td data-label="Issue Summary" class="finding-cell">{{ a.summary }}<div class="note">{{ metric_label(a.metric) }}{% if a.column %} · {{ a.column }}{% endif %} · detected {{ a.detected_ago or '—' }}</div></td>
         <td data-label="Table"><a href="/table/{{ a.table }}">{{ a.table }}</a></td>
         <td data-label="Issue Status">
           {% if can_run %}

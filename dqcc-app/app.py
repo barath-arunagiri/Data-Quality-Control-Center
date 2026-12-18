@@ -1330,6 +1330,18 @@ def require_author():
 PERCENT_METRICS = {"null_percent", "duplicate_percent", "row_count_deviation"}
 
 
+def _fmt_percent_value(v):
+    """Percent display: one decimal place — but small non-zero values must
+    not round to '0.0%', so precision widens until the value is visible
+    (0.04 stays '0.04%'); anything below 0.0001% shows an honest floor.
+    Display only; scoring uses raw numbers."""
+    if v and abs(v) < 0.05:
+        sign = "-" if v < 0 else ""
+        s = f"{abs(v):.4f}".rstrip("0").rstrip(".")
+        return (sign + s + "%") if s and s != "0" else "<0.0001%"
+    return f"{v:.1f}%"
+
+
 def fmt_observed(metric, value):
     """Human display for an observed or threshold value: percent metrics get a
     rounded % suffix; counts and day/hour metrics stay plain numbers."""
@@ -1340,7 +1352,7 @@ def fmt_observed(metric, value):
     except (TypeError, ValueError):
         return str(value)
     if metric in PERCENT_METRICS:
-        return f"{v:.1f}%"
+        return _fmt_percent_value(v)
     return f"{v:g}"
 
 
@@ -1353,11 +1365,12 @@ app.jinja_env.globals["verdict_label"] = lambda v: VERDICT_LABELS.get(str(v or "
 
 
 def fmt_pct(v):
-    """Score display: exactly one decimal place, e.g. 85.4%."""
+    """Score display: one decimal place, e.g. 85.4%; small non-zero values
+    keep enough precision to stay visible (0.04%, not 0.0%)."""
     if v is None:
         return "—"
     try:
-        return f"{float(v):.1f}%"
+        return _fmt_percent_value(float(v))
     except (TypeError, ValueError):
         return str(v)
 
@@ -2105,6 +2118,14 @@ def set_issue_state(monitor_id):
         if request.form.get("from") == "workspace":
             return redirect(f"/?error={quote('cannot resolve: the check has not passed since the failure (revalidation required)')}")
         return redirect(f"/issues?error={quote('cannot resolve: the check has not passed since the failure (revalidation required)')}")
+    # Accountability guard: a transition to Assigned requires someone to own
+    # it — either a newly chosen assignee (validated below) or the assignee
+    # already on record. Existing rows are never rewritten by this guard.
+    if status == "Assigned" and not assigned_to and not (issue.get("assigned_to") or ""):
+        _msg = "an Assigned issue must have a valid assignee — choose one in the Assigned To field"
+        if request.form.get("from") == "workspace":
+            return redirect(f"/?error={quote(_msg)}")
+        return redirect(f"/issues?error={quote(_msg)}")
     # Assignment accountability: an assignee must be a real, active account
     # whose domain grant covers the table. A no-change post (same assignee as
     # stored) passes untouched; history is still recorded by _issue_history.
