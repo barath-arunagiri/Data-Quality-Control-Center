@@ -1921,6 +1921,119 @@ def issue_summary(m, r=None):
 app.jinja_env.globals["summary"] = issue_summary
 
 
+def plain_result(m, r=None):
+    """Business-friendly two-sentence reading of the recorded validation
+    result, for the diagnosis Issue Summary: first what the latest run found
+    (phrased from the actual observed value), then the rule that should hold.
+    Covers every metric in METRICS with plain wording - no threshold jargon;
+    the raw numbers stay in the collapsible technical section. Display-only:
+    the rule engine, stored values and scoring are untouched."""
+    metric, col = m["metric"], m.get("column_name") or ""
+    p = m.get("params") or {}
+    thr = m.get("threshold")
+    hc = human_col(col) or "value"
+    tbl = m.get("table_name") or "the table"
+    st = (r or {}).get("status")
+    obs = (r or {}).get("observed_value")
+    try:
+        f = float(obs)
+        n = int(f) if f.is_integer() else f
+    except (TypeError, ValueError):
+        n = obs
+    s = "" if n == 1 else "s"
+    # second sentence: the rule that should hold, in business language
+    if metric in ("duplicate_count", "uniqueness", "duplicate_percent"):
+        rule = f"Each {hc} should be unique."
+    elif metric in ("null_percent", "null_count", "blank_count"):
+        rule = f"Every {hc} value should be filled in."
+    elif metric == "format_validity":
+        rule = f"Every {hc} should match the expected format."
+    elif metric == "range_validity":
+        rule = f"Every {hc} should be within the allowed range."
+    elif metric == "domain_validity":
+        rule = f"Every {hc} should be on the allowed list."
+    elif metric == "negative_count":
+        rule = f"{hc} values should not be negative."
+    elif metric == "distinct_count":
+        rule = f"At least {fmt_observed(metric, thr)} distinct {hc} values are expected."
+    elif metric == "referential_integrity":
+        ref = p.get("ref_table") or "the referenced table"
+        rule = f"Every {hc} should exist in {ref}."
+    elif metric == "consistency":
+        rule = "Each total should equal the sum of its parts."
+    elif metric == "freshness":
+        rule = f"Data should be no more than {fmt_observed(metric, thr)} day{'' if (thr or 0) == 1 else 's'} old."
+    elif metric == "last_updated_time":
+        rule = f"It should be updated at least every {fmt_observed(metric, thr)} hour{'' if (thr or 0) == 1 else 's'}."
+    elif metric == "freshness_delay":
+        rule = f"Ingestion should lag business time by no more than {fmt_observed(metric, thr)} hour{'' if (thr or 0) == 1 else 's'}."
+    elif metric == "row_count":
+        lo, hi = p.get("min_rows"), p.get("max_rows")
+        if lo is None and hi is None:
+            rule = "The row count should stay within the expected bounds."
+        elif hi is None:
+            rule = f"It should hold at least {lo} rows."
+        else:
+            rule = f"It should hold between {lo} and {hi} rows."
+    elif metric == "row_count_deviation":
+        rule = f"It should stay within {fmt_observed(metric, thr)} of the expected row count."
+    elif metric == "schema_check":
+        rule = "Columns and types should match the expected schema."
+    else:
+        rule = f"Expected at most {fmt_observed(metric, thr)} {metric_label(metric)}."
+    # first sentence: what the latest run actually found
+    if st == "pass":
+        found = "No issues detected in the latest run"
+    elif st == "execution_error":
+        found = "This check could not run"
+    elif obs is None:
+        found = f"{metric_label(metric)}: check has not run yet"
+    elif metric in ("duplicate_count", "uniqueness"):
+        found = (f"1 {hc} appears more than once" if n == 1
+                 else f"{n} {hc}s appear more than once")
+    elif metric == "duplicate_percent":
+        found = f"{fmt_observed(metric, obs)} of {hc} values are duplicates"
+    elif metric == "null_percent":
+        found = f"{fmt_observed(metric, obs)} of {hc} values are missing"
+    elif metric == "null_count":
+        found = f"{n} {hc} value{s} are missing"
+    elif metric == "blank_count":
+        found = f"{n} {hc} value{s} are blank"
+    elif metric == "format_validity":
+        found = f"{n} {hc} value{s} do{'es' if n == 1 else ''} not match the expected format"
+    elif metric == "range_validity":
+        found = f"{n} {hc} value{s} fall{'s' if n == 1 else ''} outside the allowed range"
+    elif metric == "domain_validity":
+        found = f"{n} {hc} value{s} are not on the allowed list"
+    elif metric == "negative_count":
+        found = f"{n} {hc} value{s} are negative"
+    elif metric == "distinct_count":
+        found = f"Only {n} distinct {hc} value{s} are present"
+    elif metric == "referential_integrity":
+        ref = p.get("ref_table") or "the referenced table"
+        found = f"{n} {hc} value{s} have no match in {ref}"
+    elif metric == "consistency":
+        found = f"{n} row{s} have a total that does not equal the sum of its parts"
+    elif metric == "freshness":
+        found = f"The newest record in {tbl} is {n} day{s} old"
+    elif metric == "last_updated_time":
+        found = f"{tbl} was last updated {n} hour{s} ago"
+    elif metric == "freshness_delay":
+        found = f"{tbl} data lands up to {n} hour{s} behind business time"
+    elif metric == "row_count":
+        found = f"{tbl} currently holds {n} rows"
+    elif metric == "row_count_deviation":
+        found = f"The {tbl} row count is {fmt_observed(metric, obs)} off expectations"
+    elif metric == "schema_check":
+        found = f"{n} schema change{s} detected in {tbl}"
+    else:
+        found = f"{metric_label(metric)}: {fmt_observed(metric, obs)} observed"
+    return f"{found}. {rule}"
+
+
+app.jinja_env.globals["plain_result"] = plain_result
+
+
 def allowed_domain():
     """Set of table names the session may see, or None for every table.
     Two layers: (1) assigned domains from the grant in app_users ('all' or a

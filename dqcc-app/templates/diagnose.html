@@ -1,8 +1,9 @@
 {% extends "_bare.html" if fragment else "base.html" %}
 {% block content %}
 <section class="panel advisory diag-view">
-  {# Full-screen diagnosis view: verified facts live in the Issue Summary and
-     the collapsible Technical Evidence; AI-generated findings are labelled
+  {# Full-screen diagnosis view: the Issue Summary carries a plain-English
+     reading of the actual validation result; technical numbers live in the
+     collapsible View technical details; AI-generated findings are labelled
      unverified. The view is advisory and read-only throughout. #}
   <div class="diag-grid">
 
@@ -11,15 +12,11 @@
     <h2 class="diag-sec-h">Issue Summary</h2>
     <h1 class="diag-issue-title" data-diag-title="{{ metric_label(m.metric) }}{% if m.column_name %} on {{ m.column_name }}{% endif %} — {{ m.table_name }}">{{ metric_label(m.metric) }}{% if m.column_name %} on {{ m.column_name }}{% endif %}</h1>
     <p class="diag-plain">Table <strong>{{ m.table_name }}</strong> ·
-      <span class="badge {{ klasses[r.status] }}">{{ status_label(r.status) }}</span>
-      {% if d %}· AI classification: <strong>{{ class_label(d.classification) }}</strong> <span class="diag-tag">AI-suggested</span>{% endif %}</p>
-    <div class="diag-stats">
-      <div class="diag-stat"><span>Observed</span><strong>{{ fmt_obs(m.metric, r.observed_value) }}</strong></div>
-      <div class="diag-stat"><span>Limit</span><strong>{{ fmt_obs(m.metric, m.threshold) }}</strong></div>
-      {% if dup and dup.total_groups %}
-      <div class="diag-stat"><span>Duplicate key groups</span><strong>{{ dup.total_groups }}</strong></div>
-      {% endif %}
-    </div>
+      <span class="badge {{ klasses[r.status] }}">{{ status_label(r.status) }}</span></p>
+    {# Plain-English reading of the recorded validation result - dynamic for
+       every metric type; the raw observed/limit numbers live in View
+       technical details. #}
+    <p class="diag-plain">{{ plain_result(m, r) }}</p>
   </div>
 
   {% if d %}
@@ -61,7 +58,7 @@
      in the verified numbers above so they reference the actual evidence) #}
   <div class="diag-sec diag-span-2">
     <h2 class="diag-sec-h">Recommended Actions</h2>
-    <p class="note">Based on verified evidence: observed {{ fmt_obs(m.metric, r.observed_value) }} against a limit of {{ fmt_obs(m.metric, m.threshold) }}{% if m.column_name %} on column {{ m.column_name }}{% endif %}{% if dup and dup.total_groups %} · {{ dup.total_groups }} duplicate key group(s) affected{% endif %}.</p>
+    <p class="note">Steps are grounded in the verified evidence for this run - see View technical details for the numbers.</p>
     {% if d.recommended_actions %}
     <ol class="diag-list diag-steps">{% for b in d.recommended_actions %}<li>{{ b }}</li>{% endfor %}</ol>
     {% else %}<p class="empty">No recommended actions available.</p>{% endif %}
@@ -84,14 +81,19 @@
   </div>
   {% endif %}
 
-  {# 8 — Collapsible Technical Evidence — collapsed by default, for engineers.
-     Verified evidence and the raw run-time record live here; the AI's
-     withheld actions and the deterministic safety assessment stay visible. #}
+  {# 8 - View technical details - collapsed by default, for engineers.
+     The raw observed/limit numbers, duplicate key groups, monitor details,
+     verified evidence and the run-time record live here; the AI's withheld
+     actions and the deterministic safety assessment stay visible. #}
   <div class="diag-sec diag-span-2 diag-ev-sec">
   <details class="sqlitem diag-ev">
-    <summary>Technical Evidence</summary>
+    <summary>View technical details</summary>
     <p class="diag-plain"><strong>Rule engine result:</strong> observed {{ fmt_obs(m.metric, r.observed_value) }} vs limit {{ fmt_obs(m.metric, m.threshold) }} →
       <span class="badge {{ klasses[r.status] }}">{{ status_label(r.status) }}</span>{% if metric_desc %} · This check measures: {{ metric_desc }}{% endif %}</p>
+    {% if dup and dup.total_groups %}
+    <p class="diag-plain"><strong>Duplicate key groups:</strong> {{ dup.total_groups }} · {{ dup.groups_examined }} examined · {{ dup.fully_identical }} fully identical</p>
+    {% endif %}
+    {% if d %}<p class="diag-plain"><strong>AI classification:</strong> {{ class_label(d.classification) }} <span class="note">(AI-suggested)</span></p>{% endif %}
     <p class="diag-plain"><strong>Monitor:</strong> {{ m.monitor_id }} · metric {{ m.metric }} on {{ m.column_name or 'table level' }} · severity {{ m.severity }} · model {{ model }} via ai_query().</p>
     {% if d.supporting_evidence %}
     <details class="sqlitem diag-ev"><summary>Verified evidence (AI-selected facts)</summary>
@@ -135,6 +137,13 @@
   </div>
   {% else %}
   <p class="note">The model did not return a valid structured diagnosis — raw output below.</p>
+  <details class="sqlitem diag-ev"><summary>View technical details</summary>
+    <p class="diag-plain"><strong>Rule engine result:</strong> observed {{ fmt_obs(m.metric, r.observed_value) }} vs limit {{ fmt_obs(m.metric, m.threshold) }} →
+      <span class="badge {{ klasses[r.status] }}">{{ status_label(r.status) }}</span>{% if metric_desc %} · This check measures: {{ metric_desc }}{% endif %}</p>
+    {% if dup and dup.total_groups %}
+    <p class="diag-plain"><strong>Duplicate key groups:</strong> {{ dup.total_groups }} · {{ dup.groups_examined }} examined · {{ dup.fully_identical }} fully identical</p>
+    {% endif %}
+  </details>
   <details class="sqlitem diag-ev"><summary>Model raw output</summary><pre class="diagnosis">{{ raw }}</pre></details>
   <details class="sqlitem diag-ev"><summary>Verified evidence recorded at run time</summary><pre>{{ r.evidence }}</pre></details>
   {% endif %}
