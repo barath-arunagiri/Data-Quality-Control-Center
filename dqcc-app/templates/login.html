@@ -4,22 +4,15 @@
   <div class="panel login-panel">
     <h1>Sign in to DQCC</h1>
     <div class="identity-card">
-      <div class="identity-avatar">{{ username[0]|upper if username else "?" }}</div>
+      <div class="identity-avatar">{{ email[0]|upper if email else "?" }}</div>
       <div>
-        <div class="identity-name">{{ username }}</div>
+        {% if granted %}<div class="identity-name">{{ granted }}</div>{% endif %}
         <div class="identity-email">{{ email }}</div>
       </div>
     </div>
     {% if not granted %}
     <div class="grant-note">No access grant on file. Choose a self-select role below; Data Ops, Data Engineer and Platform Admin are granted by a Platform Admin.</div>
     {% endif %}
-    <div class="catalog-select">
-      <label>DQCC catalog (environment)
-        <select name="catalog">
-          {% for c in catalogs %}<option value="{{ c }}" {% if c == default_catalog %}selected{% endif %}>{{ c }}</option>{% endfor %}
-        </select>
-      </label>
-    </div>
     {% if error %}<div class="banner error">{{ error }}</div>{% endif %}
     {% if granted %}
     <form method="post" class="role-form">
