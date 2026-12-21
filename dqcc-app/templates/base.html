@@ -156,10 +156,12 @@
     <div class="diag-body" id="diag-body"></div>
   </div>
 </div>
+{% if current_user %}
 <footer class="foot">
   AI output is suggestion-only; no data or configuration changes without explicit human confirmation.
   Alerts are derived from check results; roles are enforced at login.
 </footer>
+{% endif %}
 <script>
   // DQCC shared UI helpers (wireframe fits: live filter + copy-to-clipboard)
   function dqccFilter(input, selector) {
