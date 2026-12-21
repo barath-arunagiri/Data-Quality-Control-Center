@@ -529,6 +529,7 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
 .run-chip.warn b { color: #b25e09; }
 .run-chip.bad b { color: var(--red); }
 .run-after { font-size: var(--fs-sm); color: var(--muted); margin-top: 8px; }
+.run-stamp { font-size: var(--fs-sm); color: var(--green); margin-top: 8px; }
 @media (max-width: 640px) { .run-live-meta { gap: 10px; } .run-chip { padding: 3px 9px; } }
 
 /* Step 7 — scheduled execution visibility (compact schedule card) */

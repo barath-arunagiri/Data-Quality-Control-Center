@@ -1435,6 +1435,7 @@ def _execute_run_all(run_id, started_ts, mons, catalog=None):
         with _RUN_LOCK:
             _RUN_STATE.update({"state": "completed", "completed": n, "current_table": None,
                                "finished_ts": finished,
+                               "finished_at": datetime.fromtimestamp(finished, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                                "duration_s": round(finished - started_ts, 1),
                                "stats": stats})
     except Exception as exc:  # execution failure — distinct from rule failures
@@ -2510,6 +2511,7 @@ def run_status():
     if snap.get("state") == "completed":
         out["stats"] = snap.get("stats")
         out["duration_s"] = snap.get("duration_s")
+        out["finished_at"] = snap.get("finished_at")  # real completion time, when recorded
     return jsonify(out)
 
 

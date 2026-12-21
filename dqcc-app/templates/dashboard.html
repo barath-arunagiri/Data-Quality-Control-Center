@@ -80,6 +80,7 @@
     <div class="run-summary" id="run-summary" hidden>
       <h3>Execution complete</h3>
       <div class="run-chips" id="run-chips"></div>
+      <div class="run-stamp" id="run-stamp" hidden></div>
       <div class="run-after" id="run-after">Refreshing dashboard results, table scores and Active Alerts…</div>
     </div>
   </div>
@@ -594,6 +595,7 @@
           note = document.getElementById('run-note'),
           summ = document.getElementById('run-summary'),
           chips = document.getElementById('run-chips'),
+          stamp = document.getElementById('run-stamp'),
           after = document.getElementById('run-after');
     let timer = null, poller = null, runId = '', busy = false, elapsed = 0;
 
@@ -660,6 +662,14 @@
                    '</b>' + x[0] + '</span>').join('');
         summ.hidden = false;
         setBusy(false);
+        const ft = j.finished_at ? new Date(j.finished_at) : null;  // real backend timestamp
+        if (stamp) {
+          if (ft && !isNaN(ft)) {
+            stamp.hidden = false;
+            stamp.textContent = 'Checks completed successfully at ' +
+              ft.toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'medium'});
+          } else { stamp.hidden = true; }  // no timestamp recorded — none invented
+        }
         if (j.error) setNote(j.error, 'err');
         if (after) after.textContent = timer
           ? 'Refreshing dashboard results, table scores and Active Alerts…'
@@ -704,6 +714,7 @@
       bar.classList.add('indeterminate'); fill.style.width = '100%';
       tot.textContent = '—'; done.textContent = '—'; cur.textContent = '—';
       el.textContent = ''; elapsed = 0; setNote('', '');
+      if (stamp) stamp.hidden = true;
       setBusy(true);
       fetch('/run-all', {method: 'POST',
                          headers: {'X-Requested-With': 'fetch', 'Accept': 'application/json'}})
