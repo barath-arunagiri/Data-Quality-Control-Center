@@ -254,7 +254,22 @@ def q(sql):
     if state != "SUCCEEDED":
         msg = ((r.get("status") or {}).get("error") or {}).get("message") or state
         raise RuntimeError(f"statement {state}: {msg}")
-    return (r.get("result") or {}).get("data_array") or []
+    out = (r.get("result") or {}).get("data_array") or []
+    _maybe_invalidate(sql)
+    return out
+
+
+# Write detection for cache invalidation: any successful DDL/DML statement
+# drops the metadata caches (see _meta_cache_invalidate) so the next request
+# reads fresh configuration.
+_WRITE_PREFIXES = ("ALTER ", "INSERT ", "MERGE ", "UPDATE ", "DELETE ",
+                   "CREATE ", "DROP ", "TRUNCATE ")
+
+
+def _maybe_invalidate(sql):
+    head = str(sql or "").lstrip().upper()
+    if head.startswith(_WRITE_PREFIXES):
+        _meta_cache_invalidate()
 
 
 def _ident_or_404(name):
@@ -302,6 +317,48 @@ _RUN_CATALOG = contextvars.ContextVar("dqcc_run_catalog", default=None)
 
 
 _DQCC_CATALOGS_CACHE = {"at": 0.0, "cats": None}
+
+
+# ---------------- metadata caches (response-time optimization) ----------------
+# Frequently re-read configuration (registered tables, schedules, monitors,
+# active users) is cached per catalog for 30s. Every successful write through
+# q() drops all of them (see _maybe_invalidate), so in-app edits are visible
+# on the next request; the TTL only bounds out-of-app changes such as the
+# scheduled Lakeflow cycle. User access isolation is unchanged — role and
+# domain filtering is applied by the callers after the shared cache read,
+# per request.
+
+_META_TTL = 30.0
+_REG_TABLES_CACHE = {"at": 0.0, "rows": None, "cat": None}
+_SETTINGS_CACHE = {"at": 0.0, "rows": None, "cat": None}
+_MONITORS_CACHE = {"at": 0.0, "rows": None, "cat": None}
+_ACTIVE_USERS_CACHE = {"at": 0.0, "rows": None, "cat": None}
+
+
+def _meta_cache_invalidate():
+    """Drop every metadata cache (called after any successful write)."""
+    for c in (_REG_TABLES_CACHE, _SETTINGS_CACHE, _MONITORS_CACHE, _ACTIVE_USERS_CACHE):
+        c.update({"at": 0.0, "rows": None, "cat": None})
+    try:
+        _REG_LOC_CACHE.update({"at": 0.0, "map": None})
+        _ALL_DOMAINS_CACHE.update({"at": 0.0, "v": None})
+    except NameError:  # module still initialising
+        pass
+
+
+def _active_users():
+    """Active app_users rows (email, user_name, role, domain), cached 30s per
+    catalog (app_users writes invalidate). Domain eligibility is decided by
+    the caller per request, never by this shared cache."""
+    cat = cur_catalog()
+    now = time.time()
+    if _ACTIVE_USERS_CACHE["rows"] is None or _ACTIVE_USERS_CACHE["cat"] != cat \
+            or now - _ACTIVE_USERS_CACHE["at"] > _META_TTL:
+        _ACTIVE_USERS_CACHE.update({
+            "at": now, "cat": cat,
+            "rows": q(f"SELECT email, COALESCE(user_name, ''), role, COALESCE(domain, 'all') "
+                      f"FROM {APP_USERS_TABLE} WHERE status = 'active' ORDER BY email")})
+    return _ACTIVE_USERS_CACHE["rows"]
 
 
 def dqcc_catalogs():
@@ -390,36 +447,53 @@ def _log_monitor_edit(m, action, new_threshold, new_weight, new_severity, actor,
 
 
 def fetch_monitors(status=None, table=None, include_removed=False):
+    """Monitors with pending-edit columns. The full monitor list is cached 30s
+    per catalog (writes invalidate); status/table/removed filtering happens
+    in Python so every caller shares one cached read. Returns fresh dicts, so
+    callers can never mutate the cache."""
     ensure_monitor_edit_support()  # pending-edit columns must exist for the SELECT
-    cols = MONITOR_COLS + PENDING_EDIT_COLS
-    sql = f"SELECT {', '.join(cols)} FROM {cur_catalog()}.dqcc_config.monitors"
-    conds = []
-    if status:
-        conds.append(f"status = '{esc(status)}'")
-    elif not include_removed:  # removed monitors stay stored for audit but never surface
-        conds.append("status != 'removed'")
-    if table:
-        conds.append(f"table_name = '{esc(table)}'")
-    if conds:
-        sql += " WHERE " + " AND ".join(conds)
-    sql += " ORDER BY table_name, monitor_id"
+    cat = cur_catalog()
+    now = time.time()
+    if _MONITORS_CACHE["rows"] is None or _MONITORS_CACHE["cat"] != cat \
+            or now - _MONITORS_CACHE["at"] > _META_TTL:
+        cols = MONITOR_COLS + PENDING_EDIT_COLS
+        allrows = []
+        for row in q(f"SELECT {', '.join(cols)} FROM {cat}.dqcc_config.monitors "
+                     f"ORDER BY table_name, monitor_id"):
+            d = dict(zip(cols, row))
+            try:
+                d["params"] = json.loads(d.get("params") or "{}")
+            except ValueError:
+                d["params"] = {}
+            d["threshold"] = float(d["threshold"]) if d["threshold"] is not None else 0.0
+            d["weight"] = int(d["weight"]) if d["weight"] is not None else 0
+            d["pending_threshold"] = float(d["pending_threshold"]) if d["pending_threshold"] is not None else None
+            d["pending_weight"] = int(d["pending_weight"]) if d["pending_weight"] is not None else None
+            allrows.append(d)
+        _MONITORS_CACHE.update({"at": now, "cat": cat, "rows": allrows})
     out = []
-    for row in q(sql):
-        d = dict(zip(cols, row))
-        try:
-            d["params"] = json.loads(d.get("params") or "{}")
-        except ValueError:
-            d["params"] = {}
-        d["threshold"] = float(d["threshold"]) if d["threshold"] is not None else 0.0
-        d["weight"] = int(d["weight"]) if d["weight"] is not None else 0
-        d["pending_threshold"] = float(d["pending_threshold"]) if d["pending_threshold"] is not None else None
-        d["pending_weight"] = int(d["pending_weight"]) if d["pending_weight"] is not None else None
-        out.append(d)
+    for d in _MONITORS_CACHE["rows"]:
+        if status:
+            if d["status"] != status:
+                continue
+        elif not include_removed and d["status"] == "removed":
+            continue
+        if table and d["table_name"] != table:
+            continue
+        out.append(dict(d))
     return out
 
 
 def fetch_settings():
-    return {r[0]: r[1] for r in q(f"SELECT table_name, schedule FROM {cur_catalog()}.dqcc_config.table_settings")}
+    """table_name -> schedule, cached 30s per catalog (writes invalidate)."""
+    cat = cur_catalog()
+    now = time.time()
+    if _SETTINGS_CACHE["rows"] is None or _SETTINGS_CACHE["cat"] != cat \
+            or now - _SETTINGS_CACHE["at"] > _META_TTL:
+        _SETTINGS_CACHE.update({
+            "at": now, "cat": cat,
+            "rows": q(f"SELECT table_name, schedule FROM {cat}.dqcc_config.table_settings")})
+    return {r[0]: r[1] for r in _SETTINGS_CACHE["rows"]}
 
 
 # ---------------- scheduled execution visibility (Step 7) ----------------
@@ -694,15 +768,24 @@ SETTINGS_VIEW_COLS = ("table_name", "schedule", "catalog_name", "schema_name", "
 
 def fetch_registered_tables(include_disabled=True):
     """Registered tables with their business context. Registration (not monitor
-    presence) is the source of truth for the monitored-objects hierarchy."""
+    presence) is the source of truth for the monitored-objects hierarchy.
+    Cached 30s per catalog (writes invalidate); the include_disabled filter
+    is applied in Python so both views share one cached read."""
     ensure_table_settings_extended()
-    conds = "" if include_disabled else " WHERE COALESCE(enabled, true)"
-    out = []
-    for row in q(f"SELECT {', '.join(SETTINGS_VIEW_COLS)} FROM "
-                 f"{cur_catalog()}.dqcc_config.table_settings{conds}"):
-        d = dict(zip(SETTINGS_VIEW_COLS, row))
-        d["fqtn"] = f"{d.get('catalog_name') or cur_catalog()}.{d.get('schema_name') or SCHEMA}.{d['table_name']}"
-        out.append(d)
+    cat = cur_catalog()
+    now = time.time()
+    if _REG_TABLES_CACHE["rows"] is None or _REG_TABLES_CACHE["cat"] != cat \
+            or now - _REG_TABLES_CACHE["at"] > _META_TTL:
+        allrows = []
+        for row in q(f"SELECT {', '.join(SETTINGS_VIEW_COLS)} FROM "
+                     f"{cat}.dqcc_config.table_settings"):
+            d = dict(zip(SETTINGS_VIEW_COLS, row))
+            d["fqtn"] = f"{d.get('catalog_name') or cat}.{d.get('schema_name') or SCHEMA}.{d['table_name']}"
+            allrows.append(d)
+        _REG_TABLES_CACHE.update({"at": now, "cat": cat, "rows": allrows})
+    out = [dict(r) for r in _REG_TABLES_CACHE["rows"]
+           if include_disabled or not (r.get("enabled") is False
+                                        or str(r.get("enabled")).lower() == "false")]
     return out
 
 
@@ -773,9 +856,16 @@ def alert_states_table():
     return f"{cur_catalog()}.dqcc_config.alert_states"
 
 
+_ALERT_STATES_ENSURED = set()
+
+
 def ensure_alert_states():
+    cat = cur_catalog()
+    if cat in _ALERT_STATES_ENSURED:
+        return
     q(f"CREATE TABLE IF NOT EXISTS {alert_states_table()} "
       f"(monitor_id STRING, state STRING, updated_by STRING, updated_at STRING)")
+    _ALERT_STATES_ENSURED.add(cat)
 
 
 def fetch_alert_states():
@@ -805,13 +895,23 @@ def issue_history_table():
     return f"{cur_catalog()}.dqcc_config.issue_history"
 
 
+_ISSUE_SUPPORT_ENSURED = set()
+
+
 def ensure_issue_support():
+    """Idempotent DDL, guarded once-per-process per catalog — the two CREATE
+    TABLE IF NOT EXISTS round trips previously ran on every issues/dashboard
+    request."""
+    cat = cur_catalog()
+    if cat in _ISSUE_SUPPORT_ENSURED:
+        return
     q(f"CREATE TABLE IF NOT EXISTS {issues_table()} (monitor_id STRING, table_name STRING, "
       f"metric STRING, column_name STRING, severity STRING, summary STRING, status STRING, "
       f"assigned_to STRING, detected_at STRING, last_fail_at STRING, last_pass_at STRING, "
       f"resolved_at STRING, reopened_count INT, updated_at STRING, updated_by STRING)")
     q(f"CREATE TABLE IF NOT EXISTS {issue_history_table()} (monitor_id STRING, changed_at STRING, "
       f"from_status STRING, to_status STRING, actor STRING, note STRING, run_id STRING)")
+    _ISSUE_SUPPORT_ENSURED.add(cat)
 
 
 def _issue_severity(m, status):
@@ -925,19 +1025,33 @@ def sync_issues(force=False):
     _ISSUE_SYNC_STATE["ts"] = hi.get("last")
 
 
-def _latest_result_status(mid):
-    """Latest status for one monitor across BOTH result tables (revalidation gate)."""
+def _latest_result_statuses(mids):
+    """Latest status per monitor across BOTH result tables, in 2 total queries
+    (batched IN list) instead of 2 per issue — fixes the issues-page N+1."""
+    mids = [m for m in dict.fromkeys(mids) if m]
+    out = {}
+    if not mids:
+        return out
     rt = f"{cur_catalog()}.dqcc_results"
-    best, best_at = None, ""
+    inlist = ", ".join(f"'{esc(m)}'" for m in mids)
     for table in ("monitor_results", "scheduled_monitor_results"):
         try:
-            rows = q(f"SELECT status, executed_at FROM {rt}.{table} WHERE monitor_id = '{esc(mid)}' "
-                     f"ORDER BY executed_at DESC LIMIT 1")
+            rows = q(f"SELECT monitor_id, status, executed_at FROM {rt}.{table} "
+                     f"WHERE monitor_id IN ({inlist})")
         except Exception:
             continue
-        if rows and str(rows[0][1] or "") > best_at:
-            best, best_at = rows[0][0], str(rows[0][1] or "")
-    return best
+        for mid, status, executed_at in rows:
+            at = str(executed_at or "")
+            cur = out.get(mid)
+            if cur is None or at > cur[1]:
+                out[mid] = (status, at)
+    return {mid: st for mid, (st, _) in out.items()}
+
+
+def _latest_result_status(mid):
+    """Latest status for one monitor across BOTH result tables (revalidation
+    gate) — thin wrapper over the batched lookup."""
+    return _latest_result_statuses([mid]).get(mid)
 
 
 def latest_results():
@@ -1490,9 +1604,16 @@ def fetch_grant(email):
     return (rows[0][0], rows[0][1]) if rows and rows[0] else (None, None)
 
 
+_APP_USERS_COLS_ENSURED = set()
+
+
 def ensure_app_users_columns():
     """Add user_name / updated_at to app_users if an older deployment lacks them
-    (reuse the existing user-management table — no new backend table)."""
+    (reuse the existing user-management table — no new backend table).
+    Once-per-process per catalog: the two information_schema probes previously
+    ran on every request that touched users or assignees."""
+    if CATALOG in _APP_USERS_COLS_ENSURED:
+        return
     try:
         for col, typ in (("user_name", "STRING"), ("updated_at", "STRING")):
             have = q(f"SELECT 1 FROM `{CATALOG}`.information_schema.columns "
@@ -1500,6 +1621,7 @@ def ensure_app_users_columns():
                      f"AND column_name = '{col}' LIMIT 1")
             if not have:
                 q(f"ALTER TABLE {APP_USERS_TABLE} ADD COLUMN {col} {typ}")
+        _APP_USERS_COLS_ENSURED.add(CATALOG)
     except Exception:
         pass
 
@@ -2040,8 +2162,7 @@ def eligible_assignees(table):
     try:
         ensure_app_users_columns()
         doms = table_domain_map().get(table) or set()
-        rows = q(f"SELECT email, COALESCE(user_name, ''), role, COALESCE(domain, 'all') "
-                 f"FROM {APP_USERS_TABLE} WHERE status = 'active' ORDER BY email")
+        rows = _active_users()
     except Exception:
         return []
     out = []
@@ -2354,9 +2475,11 @@ def issues_page():
     f_status = (request.args.get("status") or "").strip()
     f_assignee = (request.args.get("assignee") or "").strip()
     mons = {m["monitor_id"]: m for m in fetch_monitors()}
+    all_issues = sorted(fetch_issues().values(), key=lambda x: str(x["detected_at"] or ""), reverse=True)
+    passing_map = _latest_result_statuses([i["monitor_id"] for i in all_issues])
     rows = []
     tables_seen, assignees_seen = set(), set()
-    for i in sorted(fetch_issues().values(), key=lambda x: str(x["detected_at"] or ""), reverse=True):
+    for i in all_issues:
         if dom is not None and i["table_name"] not in dom \
                 and not (dom_map.get(i["table_name"]) or set()) & dom:
             continue
@@ -2388,7 +2511,7 @@ def issues_page():
                     "detected_at": i["detected_at"], "last_fail_at": i["last_fail_at"],
                     "reopened_count": i["reopened_count"],
                     "priority": ("High" if w >= 15 else "Medium" if w >= 8 else "Low"),
-                    "passing_now": _latest_result_status(i["monitor_id"]) == "pass"})
+                    "passing_now": passing_map.get(i["monitor_id"]) == "pass"})
     sev_order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
     st_order = {s: n for n, s in enumerate(ISSUE_STATUSES)}
     rows.sort(key=lambda x: (sev_order.get(x["severity"], 9), st_order.get(x["status"], 9)))
