@@ -257,7 +257,6 @@
       {% if can_author %}<button class="primary" type="button" onclick="openAddTable()">Add Table</button>{% endif %}
     </div>
   </div>
-  <input class="tree-search" type="text" placeholder="Filter tables by name…" oninput="dqccFilter(this, '.tree-row')">
   <div class="insp-picker">
     <label for="insp-pick">Table inspector</label>
     <select id="insp-pick" onchange="if (this.value) dqccInspect(this.value);">
