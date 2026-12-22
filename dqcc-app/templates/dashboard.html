@@ -258,6 +258,19 @@
     </div>
   </div>
   <input class="tree-search" type="text" placeholder="Filter tables by name…" oninput="dqccFilter(this, '.tree-row')">
+  <div class="insp-picker">
+    <label for="insp-pick">Table inspector</label>
+    <select id="insp-pick" onchange="if (this.value) { dqccInspect(this.value); this.selectedIndex = 0; }">
+      <option value="">Select a table…</option>
+      {% for cat in tree %}{% for sch in cat.schemas %}
+      <optgroup label="{{ cat.name }}.{{ sch.name }}">
+        {% for r in sch.rows %}
+        <option value="{{ r.table_name }}">{{ cat.name }}.{{ sch.name }}.{{ r.table_name }}</option>
+        {% endfor %}
+      </optgroup>
+      {% endfor %}{% endfor %}
+    </select>
+  </div>
   <div class="tree" id="mon-objects">
     {% for cat in tree %}
     <details class="tree-cat" open>
@@ -390,6 +403,9 @@
   .tree-cat > summary, .tree-schema > summary { cursor: pointer; user-select: none; }
   .tree-schema { margin-left: 18px; }
   .tree-cat .pill, .tree-schema .pill { margin-left: 6px; }
+  .insp-picker { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+  .insp-picker label { margin: 0; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .insp-picker select { margin-left: 0; font-family: monospace; font-size: 13px; min-width: 280px; }
   .at-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   #at-tables { width: 100%; min-height: 140px; }
   .steps { margin: 6px 0 10px; }
