@@ -260,7 +260,7 @@
   <input class="tree-search" type="text" placeholder="Filter tables by name…" oninput="dqccFilter(this, '.tree-row')">
   <div class="insp-picker">
     <label for="insp-pick">Table inspector</label>
-    <select id="insp-pick" onchange="if (this.value) { dqccInspect(this.value); this.selectedIndex = 0; }">
+    <select id="insp-pick" onchange="if (this.value) dqccInspect(this.value);">
       <option value="">Select a table…</option>
       {% for cat in tree %}{% for sch in cat.schemas %}
       <optgroup label="{{ cat.name }}.{{ sch.name }}">

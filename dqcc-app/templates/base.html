@@ -478,6 +478,8 @@
     slot.hidden = false;
     const row = document.getElementById('treerow-' + table);
     if (row) { row.classList.add('insp-open'); row.scrollIntoView({block: 'nearest', behavior: 'smooth'}); }
+    const pick = document.getElementById('insp-pick');   // keep the Monitored Tables selector in sync
+    if (pick) pick.value = table;
     slot.innerHTML = '<p class="note">Loading Table Inspector…</p>';
     dqccLoad('/table/' + encodeURIComponent(table) + '?fragment=1', slot)
       .catch(function () { slot.innerHTML = '<p class="empty">The inspector could not be loaded.</p>'; });
@@ -488,6 +490,8 @@
     const row = document.getElementById('treerow-' + table);
     if (slot) { slot.hidden = true; slot.innerHTML = ''; }
     if (row) row.classList.remove('insp-open');
+    const pick = document.getElementById('insp-pick');
+    if (pick && pick.value === table) pick.value = '';
     try { localStorage.removeItem('dqccOpenTable'); } catch (e) {}
   }
   // Data Quality Diagnosis — full-screen view (replaces the former centered
