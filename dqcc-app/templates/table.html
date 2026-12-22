@@ -358,7 +358,12 @@
   }
   function syncParams() {
     document.querySelectorAll('.param-field').forEach(el => {
-      el.style.display = el.dataset.for === sel.value ? 'block' : 'none';
+      const active = el.dataset.for === sel.value;
+      el.style.display = active ? 'block' : 'none';
+      // disabled inputs are exempt from constraint validation and are not
+      // submitted — a hidden `required` field (Expected rows) otherwise
+      // blocks the form submit with an unfocusable, invisible error
+      el.querySelectorAll('input, select').forEach(i => { i.disabled = !active; });
     });
   }
   function refreshFormHints() {
