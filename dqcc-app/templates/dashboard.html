@@ -126,7 +126,7 @@
           {% set x = (36 + loop.index0 * 476 / (chart|length - 1)) | round(1) %}
           {% set y = (8 + (1 - (c.score - ymin) / (ymax - ymin)) * 112) | round(1) %}
           <circle cx="{{ x }}" cy="{{ y }}" r="3" fill="#2f6fed"><title>{{ c.day }} — {{ fmt_pct(c.score) }}</title></circle>
-          {% if loop.index0 % 2 == 0 or loop.last %}<text x="{{ x }}" y="136" text-anchor="middle">{{ c.day[5:] }}</text>{% endif %}
+          {% if loop.index0 % 2 == 0 or loop.last %}<text x="{{ x }}" y="136" text-anchor="{% if loop.first %}start{% elif loop.last %}end{% else %}middle{% endif %}">{{ c.day[5:] }}</text>{% endif %}
         {% endfor %}
       </svg>
     </div>
@@ -400,10 +400,10 @@
   .donut-hole b { font-size: var(--fs-xl); }
   .donut-hole span { font-size: var(--fs-2xs); color: #667085; }
   .donut-legend { display: grid; gap: 8px; }
-  .trend-side { flex: 1 1 320px; min-width: 280px; }
+  .trend-side { flex: 1 1 320px; min-width: 280px; text-align: center; }
   .trend-side-head { font-weight: 600; font-size: 14px; margin: 0 0 6px; }
   .trend-side-head span { color: #667085; font-weight: 400; font-size: 12px; }
-  .trend-side svg { width: 100%; max-width: 640px; height: auto; display: block; }
+  .trend-side svg { width: 100%; max-width: 780px; height: auto; display: block; margin: 0 auto; }
   .trend-side text { font-size: 10px; fill: #667085; }
   .trend-side .tgrid { stroke: #e8ebf0; stroke-width: 1; }
   @media (max-width: 720px) { .trend-side { flex-basis: 100%; } }
