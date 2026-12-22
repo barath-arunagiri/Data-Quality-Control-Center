@@ -189,24 +189,26 @@
       <span class="note">Hold Ctrl / Cmd to pick several columns — one pending check is created per column. Table-level checks ignore this list.</span>
     </label>
     <p class="note" id="suggest-hint"></p>
-    <label>How much is acceptable? (limit)
-      <input name="threshold" id="thr" type="number" step="any" value="0" required>
-    </label>
-    <p class="note" id="thr-hint"></p>
-    <label>How important is this check to the business?
-      <select name="weight">
-        <option value="5">Low (5)</option>
-        <option value="10" selected>Medium (10)</option>
-        <option value="20">High (20)</option>
-        <option value="custom">Custom (1–50)…</option>
-      </select>
-    </label>
-    <label>Custom weight <input name="custom_weight" type="number" min="1" max="50" placeholder="overrides preset"></label>
-    <label>Severity
-      <select name="severity">
-        {% for s in severities %}<option value="{{ s }}" {% if s == 'high' %}selected{% endif %}>{{ s }}</option>{% endfor %}
-      </select>
-    </label>
+    <div class="addcols">
+      <label>How much is acceptable? (limit)
+        <input name="threshold" id="thr" type="number" step="any" value="0" required>
+      </label>
+      <label>How important is this check to the business?
+        <select name="weight">
+          <option value="5">Low (5)</option>
+          <option value="10" selected>Medium (10)</option>
+          <option value="20">High (20)</option>
+          <option value="custom">Custom (1–50)…</option>
+        </select>
+      </label>
+      <label>Custom weight <input name="custom_weight" type="number" min="1" max="50" placeholder="overrides preset"></label>
+      <label>Severity
+        <select name="severity">
+          {% for s in severities %}<option value="{{ s }}" {% if s == 'high' %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </label>
+      <p class="note" id="thr-hint"></p>
+    </div>
 
     <div class="param-field" data-for="format_validity"><label>Regex <input name="regex" placeholder="^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"></label></div>
     <div class="param-field" data-for="range_validity"><label>Min <input name="min" type="number" step="any"></label> <label>Max <input name="max" type="number" step="any"></label></div>
@@ -361,7 +363,7 @@
   }
   function syncParams() {
     document.querySelectorAll('.param-field').forEach(el => {
-      el.style.display = el.dataset.for === sel.value ? '' : 'none';
+      el.style.display = el.dataset.for === sel.value ? 'block' : 'none';
     });
   }
   function refreshFormHints() {
@@ -467,7 +469,7 @@
     });
   }
   function closeEditModal() { dqccModalClose('edit-backdrop', document.getElementById('em-form')); }
-  function openAddModal() { dqccModalOpen('add-backdrop'); }
+  function openAddModal() { dqccModalOpen('add-backdrop'); syncParams(); refreshFormHints(); }
   function closeAddModal() { dqccModalClose('add-backdrop', document.querySelector('#add-backdrop form')); }
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { closeEditModal(); closeAddModal(); }

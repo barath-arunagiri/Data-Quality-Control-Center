@@ -71,7 +71,14 @@ button.danger { background: transparent; border-color: var(--red); color: var(--
 label { display: block; font-size: var(--fs-md); color: var(--muted); margin-bottom: 10px; }
 input, select { margin-left: 8px; background: #ffffff; border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 6px 8px; }
 .addform label { display: block; }
-.param-field { background: #f8fafc; border: 1px dashed var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
+.param-field { display: none; background: #f8fafc; border: 1px dashed var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
+/* Add Monitor modal: wide layout that fills the page; only the selected
+   metric's parameter fields show (JS toggles display block/none). */
+#add-backdrop .modal { max-width: min(900px, 94vw); }
+.addcols { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 20px; }
+.addcols .note { grid-column: 1 / -1; margin: 0; }
+#add-backdrop .param-field label { display: inline-flex; align-items: center; gap: 6px; margin: 0 18px 0 0; }
+#add-backdrop .param-field input { margin-left: 0; }
 .pending-card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
 .pending-head { margin-bottom: 8px; }
 pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto; font-size: var(--fs-sm); font-family: var(--font-mono); white-space: pre-wrap; }
