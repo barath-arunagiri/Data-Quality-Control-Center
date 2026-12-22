@@ -175,25 +175,22 @@
       <button type="button" class="modal-x" onclick="closeAddModal()" aria-label="Close">×</button>
     </div>
     <form method="post" action="/table/{{ table }}/add-monitor" class="addform modal-body">
-    <label>What do you want to check?
+    <label>1. What do you want to check?
       <select name="metric" id="metric">
         {% for k, v in metrics.items() %}<option value="{{ k }}">{{ metric_label(k) }} — {{ v }}</option>{% endfor %}
       </select>
     </label>
-    <p class="note" id="metric-hint"></p>
-    <label>Which column(s)? (skip for table-level checks)
+    <label>2. Which column(s)? (skip for table-level checks)
       <input class="tree-search" type="text" id="colsearch" placeholder="Filter columns…" oninput="colPaint()">
       <select name="columns" id="colsel" multiple size="6">
         {% for c in columns %}<option value="{{ c }}">{{ c }}{% if c in column_types %} — {{ column_types[c] }}{% endif %}</option>{% endfor %}
       </select>
-      <span class="note">Hold Ctrl / Cmd to pick several columns — one pending check is created per column. Table-level checks ignore this list.</span>
     </label>
-    <p class="note" id="suggest-hint"></p>
     <div class="addcols">
-      <label>How much is acceptable? (limit)
+      <label>3. How much is acceptable? (limit)
         <input name="threshold" id="thr" type="number" step="any" value="0" required>
       </label>
-      <label>How important is this check to the business?
+      <label>4. How important is this check? (weight)
         <select name="weight">
           <option value="5">Low (5)</option>
           <option value="10" selected>Medium (10)</option>
@@ -202,12 +199,11 @@
         </select>
       </label>
       <label>Custom weight <input name="custom_weight" type="number" min="1" max="50" placeholder="overrides preset"></label>
-      <label>Severity
+      <label>5. Severity
         <select name="severity">
           {% for s in severities %}<option value="{{ s }}" {% if s == 'high' %}selected{% endif %}>{{ s }}</option>{% endfor %}
         </select>
       </label>
-      <p class="note" id="thr-hint"></p>
     </div>
 
     <div class="param-field" data-for="format_validity"><label>Regex <input name="regex" placeholder="^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$"></label></div>
@@ -224,7 +220,6 @@
       <button type="button" class="btn" onclick="closeAddModal()">Cancel</button>
       <button class="primary">Add as pending</button>
     </div>
-    <span class="note">New monitors are PENDING until a Data Engineer explicitly deploys them.</span>
   </form>
   </div>
 </div>
