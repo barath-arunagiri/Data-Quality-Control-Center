@@ -98,6 +98,42 @@
       <span class="badge fail">Fail {{ overall.counts['fail'] }} · {{ donut['fail'] }}%</span>
       <span class="badge err">Not run (errors) {{ overall.counts['execution_error'] }} · {{ donut['execution_error'] }}%</span>
     </div>
+    {% if chart and chart|length >= 2 %}
+    {% set scores = chart | map(attribute='score') | list %}
+    {% set mn = scores | min %}{% set mx = scores | max %}
+    {% set ymin = ((mn // 5) * 5) | int %}
+    {% set ymax = (mx if (mx % 5 == 0) else ((mx // 5 + 1) * 5)) | int %}
+    {% set ns = namespace(pts='', firstx=0, lastx=0) %}
+    {% for c in chart %}
+      {% set x = (36 + loop.index0 * 476 / (chart|length - 1)) | round(1) %}
+      {% set y = (8 + (1 - (c.score - ymin) / (ymax - ymin)) * 112) | round(1) %}
+      {% set ns.pts = ns.pts ~ ('' if loop.first else ' ') ~ x ~ ',' ~ y %}
+      {% if loop.first %}{% set ns.firstx = x %}{% endif %}
+      {% if loop.last %}{% set ns.lastx = x %}{% endif %}
+    {% endfor %}
+    <div class="trend-side">
+      <div class="trend-side-head">DQ score trend <span>last {{ chart|length }} days · daily average</span></div>
+      <svg viewBox="0 0 520 140" role="img" aria-label="Daily average overall DQ score trend for the last {{ chart|length }} days">
+        <line x1="36" x2="512" y1="8" y2="8" class="tgrid"/>
+        <line x1="36" x2="512" y1="64" y2="64" class="tgrid"/>
+        <line x1="36" x2="512" y1="120" y2="120" class="tgrid"/>
+        <text x="30" y="12" text-anchor="end">{{ ymax }}%</text>
+        <text x="30" y="67" text-anchor="end">{{ (((ymin + ymax) / 2) // 1) | int }}%</text>
+        <text x="30" y="120" text-anchor="end">{{ ymin }}%</text>
+        <polygon points="{{ ns.firstx }},120 {{ ns.pts }} {{ ns.lastx }},120" fill="rgba(47,111,237,.08)"/>
+        <polyline points="{{ ns.pts }}" fill="none" stroke="#2f6fed" stroke-width="2" stroke-linejoin="round"/>
+        {% for c in chart %}
+          {% set x = (36 + loop.index0 * 476 / (chart|length - 1)) | round(1) %}
+          {% set y = (8 + (1 - (c.score - ymin) / (ymax - ymin)) * 112) | round(1) %}
+          <circle cx="{{ x }}" cy="{{ y }}" r="3" fill="#2f6fed"><title>{{ c.day }} — {{ fmt_pct(c.score) }}</title></circle>
+          {% if loop.index0 % 2 == 0 or loop.last %}<text x="{{ x }}" y="136" text-anchor="middle">{{ c.day[5:] }}</text>{% endif %}
+        {% endfor %}
+      </svg>
+      <p class="note">Each point is the day's average overall score (earned weight / total weight × 100).</p>
+    </div>
+    {% else %}
+    <div class="trend-side"><p class="empty">Trend appears after two days of runs.</p></div>
+    {% endif %}
   </div>
   <p class="note">Distribution of the latest run's checks for the selected domains. Checks that could not run (execution errors) are excluded from the DQ score — they show as Not run, never as 0%.</p>
 </section>
@@ -264,22 +300,6 @@
 </section>
 
 <section class="panel">
-  <h2>DQ score trend — daily average, last 14 days</h2>
-  {% if chart %}
-  <div class="trendchart" role="img" aria-label="Daily average overall DQ score for the last 14 days">
-    {% for c in chart %}
-    <div class="tbar" title="{{ c.day }} — {{ fmt_pct(c.score) }}">
-      <span class="tval">{{ fmt_pct(c.score) }}</span>
-      <div class="tfill {{ 'pass' if c.score >= 90 else ('warn' if c.score >= 70 else 'fail') }}" style="height: {{ c.score }}%"></div>
-      <span class="tday">{{ c.day[5:] }}</span>
-    </div>
-    {% endfor %}
-  </div>
-  <p class="note">Each bar is the day's average overall score (earned weight / total weight × 100).</p>
-  {% else %}<p class="empty">No runs recorded yet — use “Run all checks”.</p>{% endif %}
-</section>
-
-<section class="panel">
   <h2>Score trend — run history</h2>
   {% if trend %}
   <div class="table-scroll">
@@ -381,6 +401,13 @@
   .donut-hole b { font-size: var(--fs-xl); }
   .donut-hole span { font-size: var(--fs-2xs); color: #667085; }
   .donut-legend { display: grid; gap: 8px; }
+  .trend-side { flex: 1 1 320px; min-width: 280px; }
+  .trend-side-head { font-weight: 600; font-size: 14px; margin: 0 0 6px; }
+  .trend-side-head span { color: #667085; font-weight: 400; font-size: 12px; }
+  .trend-side svg { width: 100%; height: auto; display: block; }
+  .trend-side text { font-size: 10px; fill: #667085; }
+  .trend-side .tgrid { stroke: #e8ebf0; stroke-width: 1; }
+  @media (max-width: 720px) { .trend-side { flex-basis: 100%; } }
 </style>
 {% endblock %}
 
