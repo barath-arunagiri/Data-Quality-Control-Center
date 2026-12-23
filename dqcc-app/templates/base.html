@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=18">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=19">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -171,6 +171,90 @@
       row.style.display = row.textContent.toLowerCase().indexOf(v) !== -1 ? '' : 'none';
     });
   }
+
+  // ---- Column sorting (shared, client-side) ----
+  // Tables opt in with <table data-sortable>; each sortable th carries
+  // data-sort-key plus optional data-sort-type (text | number | date | rank).
+  // Sort values read the row's data-<key> attribute when present, else the
+  // cell text at the header's column index. A row followed by .detail-row
+  // siblings moves as one group, so the checks grid keeps each View Details
+  // row attached to its monitor. Sorting is display-only — filtering, scoring
+  // and backend logic are untouched; filters re-apply on top of the new order.
+  // Headers are keyboard-operable (Enter/Space) and publish aria-sort.
+  const dqccSortRank = { CRITICAL: 0, WARNING: 1, INFO: 2,
+    fail: 0, err: 1, warning: 2, pass: 3, pending: 4,
+    Open: 0, Assigned: 1, 'In Progress': 2, 'Pending Revalidation': 3, Resolved: 4 };
+  function dqccSortVal(tr, key, idx) {
+    const d = tr.dataset ? tr.dataset[key] : '';
+    if (d) return d;
+    const td = tr.children[idx];
+    return td ? (td.textContent || '').trim() : '';
+  }
+  function dqccSortDate(v) {
+    let t = Date.parse(v);
+    if (isNaN(t)) t = Date.parse(String(v).replace(' ', 'T'));  // 'YYYY-MM-DD HH:MM:SS' from the warehouse
+    return t;
+  }
+  function dqccSortCmp(a, b, type) {
+    if (type === 'number') {
+      let na = parseFloat(a), nb = parseFloat(b);
+      if (isNaN(na)) na = -Infinity;
+      if (isNaN(nb)) nb = -Infinity;
+      return na < nb ? -1 : na > nb ? 1 : 0;
+    }
+    if (type === 'date') {
+      const da = dqccSortDate(a), db = dqccSortDate(b);
+      if (!isNaN(da) && !isNaN(db)) return da < db ? -1 : da > db ? 1 : 0;
+      return a.localeCompare(b, undefined, { numeric: true });
+    }
+    if (type === 'rank') {
+      const ra = dqccSortRank[a] === undefined ? 99 : dqccSortRank[a];
+      const rb = dqccSortRank[b] === undefined ? 99 : dqccSortRank[b];
+      if (ra !== rb) return ra - rb;
+    }
+    return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+  }
+  function dqccSortRun(tb, th) {
+    const ths = Array.from(tb.tHead.rows[0].children);
+    const idx = ths.indexOf(th);
+    const key = th.getAttribute('data-sort-key');
+    const type = th.getAttribute('data-sort-type') || 'text';
+    const dir = th.getAttribute('aria-sort') === 'ascending' ? -1 : 1;
+    ths.forEach(h => { if (h !== th) h.removeAttribute('aria-sort'); });
+    th.setAttribute('aria-sort', dir === 1 ? 'ascending' : 'descending');
+    const tbody = tb.tBodies[0];
+    if (!tbody || idx < 0) return;
+    const groups = [];
+    let cur = null;
+    Array.from(tbody.children).forEach(tr => {
+      if (cur && tr.classList.contains('detail-row')) { cur.push(tr); return; }
+      cur = [tr];
+      groups.push(cur);
+    });
+    groups.sort((ga, gb) =>
+      dqccSortCmp(dqccSortVal(ga[0], key, idx), dqccSortVal(gb[0], key, idx), type) * dir);
+    groups.forEach(g => g.forEach(tr => tbody.appendChild(tr)));
+  }
+  function dqccSortInit(root) {
+    (root || document).querySelectorAll('table[data-sortable]').forEach(tb => {
+      if (tb.__dqccSort) return;
+      tb.__dqccSort = true;
+      if (!tb.tHead || !tb.tHead.rows.length) return;
+      Array.from(tb.tHead.rows[0].children).forEach(th => {
+        if (!th.hasAttribute('data-sort-key')) return;
+        th.classList.add('sortable');
+        if (!th.hasAttribute('tabindex')) th.tabIndex = 0;
+        th.addEventListener('click', () => dqccSortRun(tb, th));
+        th.addEventListener('keydown', e => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dqccSortRun(tb, th); }
+        });
+      });
+    });
+  }
+  window.dqccSortInit = dqccSortInit;
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', () => dqccSortInit(document));
+  else dqccSortInit(document);
   document.addEventListener('click', function (e) {
     const b = e.target.closest('.copy-sql');
     if (!b) return;

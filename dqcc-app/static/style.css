@@ -602,3 +602,13 @@ details[open] > summary .disc-chev { transform: rotate(90deg); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 :focus:not(:focus-visible) { outline: none; }
 
+/* ---- Sortable table headers (th[data-sort-key]) ---- */
+/* Neutral state stays clean; the active column carries aria-sort and shows
+   the direction arrow (up = ascending, down = descending). The keyboard
+   focus ring comes from the global :focus-visible rule above. */
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable .sort-ind { display: none; margin-left: 4px; white-space: nowrap; }
+th.sortable[aria-sort] .sort-ind { display: inline; }
+th.sortable[aria-sort="ascending"] .sort-dn { display: none; }
+th.sortable[aria-sort="descending"] .sort-up { display: none; }
+

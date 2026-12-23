@@ -1,5 +1,5 @@
 {% extends "_bare.html" if fragment else "base.html" %}
-{% from "_icons.html" import arrow_left, chevron_right %}
+{% from "_icons.html" import arrow_left, chevron_right, sort_ind %}
 {% block content %}
 
 {% if not fragment %}<h1 class="table-title">{{ table }} <a class="back" href="/" title="Back to the Dashboard">{{ arrow_left(16) }} Dashboard</a></h1>{% endif %}
@@ -30,11 +30,11 @@
   </div>
   <input class="tree-search" type="text" placeholder="Filter checks by name, column or monitor id…" oninput="dqccFilter(this, '#mon-grid tbody tr')">
   <div class="table-scroll">
-  <table class="grid" id="mon-grid">
-    <thead><tr><th>Quality check</th><th>Column</th><th>Finding</th><th>Priority</th><th>Health</th><th class="action-col">Actions</th></tr></thead>
+  <table class="grid" id="mon-grid" data-sortable>
+    <thead><tr><th data-sort-key="check" title="Sort by quality check">Quality check {{ sort_ind() }}</th><th data-sort-key="column" title="Sort by column">Column {{ sort_ind() }}</th><th>Finding</th><th data-sort-key="priority" data-sort-type="number" title="Sort by priority weight">Priority {{ sort_ind() }}</th><th data-sort-key="health" data-sort-type="rank" title="Sort by check health">Health {{ sort_ind() }}</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
     {% for m in monitors %}
-    <tr>
+    <tr data-check="{{ metric_label(m.metric) }}" data-column="{{ m.column_name or '' }}" data-priority="{{ m.weight }}" data-health="{{ results[m.monitor_id].status if m.monitor_id in results else ('pending' if m.status == 'pending' else 'err') }}">
       <td class="qc-cell">{{ metric_label(m.metric) }}<div class="note">{{ m.monitor_id }}</div></td>
       <td>{{ m.column_name or '—' }}{% if m.column_name and m.column_name in column_types %}<div class="note">{{ column_types[m.column_name] }}</div>{% endif %}</td>
       <td class="finding-cell">{{ finding(m, results.get(m.monitor_id)) }}
@@ -481,5 +481,10 @@
   document.getElementById('add-backdrop').addEventListener('click', e => {
     if (e.target === e.currentTarget) closeAddModal();
   });
+  // Sortable checks grid — the shared sorter lives in base.html; init on
+  // full-page load and again whenever fragment injection re-runs this script.
+  if (document.readyState === 'loading')
+    document.addEventListener('DOMContentLoaded', function () { if (window.dqccSortInit) dqccSortInit(document); });
+  else if (window.dqccSortInit) dqccSortInit(document);
 </script>
 {% endblock %}

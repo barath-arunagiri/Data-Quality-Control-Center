@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import chevron_right %}
+{% from "_icons.html" import chevron_right, sort_ind %}
 {% block content %}
 {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
 {% if error %}<div class="banner error">{{ error }}</div>{% endif %}
@@ -54,11 +54,11 @@
   </form>
   {% if rows %}
   <div class="table-scroll">
-  <table class="grid">
-    <thead><tr><th>Severity</th><th>Summary</th><th>Table · Column · Rule</th><th>Detected</th><th>Status</th><th>Assigned To</th><th class="action-col">Actions</th></tr></thead>
+  <table class="grid" data-sortable>
+    <thead><tr><th data-sort-key="severity" data-sort-type="rank" title="Sort by severity">Severity {{ sort_ind() }}</th><th data-sort-key="summary" title="Sort by summary">Summary {{ sort_ind() }}</th><th data-sort-key="table" title="Sort by table">Table · Column · Rule {{ sort_ind() }}</th><th data-sort-key="detected" data-sort-type="date" title="Sort by detection date">Detected {{ sort_ind() }}</th><th data-sort-key="state" data-sort-type="rank" title="Sort by issue status">Status {{ sort_ind() }}</th><th data-sort-key="assignee" title="Sort by assignee">Assigned To {{ sort_ind() }}</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
     {% for r in rows %}
-      <tr>
+      <tr data-severity="{{ r.severity }}" data-summary="{{ r.summary }}" data-table="{{ r.table }}" data-detected="{{ r.detected_at }}" data-state="{{ r.status }}" data-assignee="{{ r.assigned_to or '' }}">
         <td data-label="Severity"><span class="badge {{ r.severity }}">{{ 'Critical' if r.severity == 'CRITICAL' else ('Warning' if r.severity == 'WARNING' else 'Info') }}</span>
           <div class="note">{{ r.priority }} priority{% if r.reopened_count %} · reopened {{ r.reopened_count }}×{% endif %}</div></td>
         <td data-label="Summary" class="finding-cell">{{ r.summary }}</td>
