@@ -68,7 +68,7 @@
       <b id="run-live-title">Running checks…</b>
       <span class="run-elapsed" id="run-elapsed"></span>
     </div>
-    <div class="run-live-meta">
+    <div class="run-live-meta" id="run-meta">
       <span>Total eligible checks: <b id="run-total">—</b></span>
       <span>Completed checks: <b id="run-done">—</b></span>
       <span>Current table: <b id="run-table">—</b></span>
@@ -78,7 +78,6 @@
     </div>
     <div class="run-live-note" id="run-note" hidden></div>
     <div class="run-summary" id="run-summary" hidden>
-      <h3>Execution complete</h3>
       <div class="run-chips" id="run-chips"></div>
       <div class="run-stamp" id="run-stamp" hidden></div>
       <div class="run-after" id="run-after">Refreshing dashboard results, table scores and Active Alerts…</div>
@@ -634,6 +633,7 @@
           summ = document.getElementById('run-summary'),
           chips = document.getElementById('run-chips'),
           stamp = document.getElementById('run-stamp'),
+          meta = document.getElementById('run-meta'),
           after = document.getElementById('run-after');
     let timer = null, poller = null, runId = '', busy = false, elapsed = 0;
 
@@ -667,6 +667,7 @@
     function paint(j) {
       if (j.state === 'running') {
         box.hidden = false; box.classList.remove('done', 'error');
+        meta.hidden = false;
         summ.hidden = true; chips.innerHTML = '';
         lspin.hidden = false; title.textContent = 'Running checks…';
         if (typeof j.total === 'number' && j.total >= 0) tot.textContent = j.total;
@@ -685,6 +686,7 @@
       } else if (j.state === 'completed') {
         box.hidden = false; box.classList.remove('error'); box.classList.add('done');
         lspin.hidden = true; title.textContent = 'Execution complete';
+        meta.hidden = true;   // live counters are stale once the run finishes
         bar.classList.remove('indeterminate'); fill.style.width = '100%';
         el.textContent = j.duration_s ? fmtT(j.duration_s) : '';
         const c = (j.stats && j.stats.counts) || {}, st = j.stats || {};
