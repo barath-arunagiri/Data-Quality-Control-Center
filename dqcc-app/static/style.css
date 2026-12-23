@@ -598,6 +598,14 @@ details[open] > summary .disc-chev { transform: rotate(90deg); }
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
   }
+  /* Essential status feedback is exempt: the run-progress spinner and the
+     indeterminate progress bar are the only indicators that a check run is
+     still executing — they keep moving (slowed to a calm pace) so users who
+     prefer reduced motion never lose the in-progress signal. */
+  .spin, .run-bar.indeterminate .run-bar-fill {
+    animation-duration: 2.4s !important;
+    animation-iteration-count: infinite !important;
+  }
 }
 
 /* One consistent keyboard-focus indicator app-wide: the DQCC accent ring.
