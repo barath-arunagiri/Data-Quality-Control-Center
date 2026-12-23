@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=22">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=23">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -633,6 +633,49 @@
       dqccDomClose(); dqccDiagClose(); dqccProfClose();
     }
   });
+  // Settings navigation loading state: clicking the header Settings button
+  // immediately swaps the main content area for the centered blue spinner
+  // (the existing .spin component, enlarged) while the User Management page
+  // loads over a full-page navigation — the new page replaces this one, so
+  // the spinner disappears the moment Settings finishes loading. The header
+  // stays visible throughout. No preventDefault, no delay: navigation starts
+  // on the same click. Error handling: if the browser is still on this page
+  // after the safety timeout the navigation failed — the original content is
+  // restored so the spinner never runs indefinitely; a bfcache pageshow
+  // restore covers the Back button (no duplicate indicators: the run-progress
+  // spinner is a separate component that never shows during navigation).
+  (function () {
+    var btn = document.querySelector('.gear-btn');
+    var main = document.querySelector('main');
+    if (!btn || !main) return;
+    var saved = null, timer = null;
+    function dqccNavRestore() {
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (saved) { main.replaceChildren(saved); saved = null; }
+    }
+    btn.addEventListener('click', function (e) {
+      // Modifier / non-primary activations open a new tab and keep this
+      // page — show no loading state for them.
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      if (saved) return; // loading state already active
+      saved = document.createDocumentFragment();
+      while (main.firstChild) saved.appendChild(main.firstChild);
+      var wrap = document.createElement('div');
+      wrap.className = 'nav-loading';
+      wrap.setAttribute('role', 'status');
+      wrap.setAttribute('aria-live', 'polite');
+      var sp = document.createElement('span');
+      sp.className = 'spin';
+      var lbl = document.createElement('span');
+      lbl.className = 'nav-loading-label';
+      lbl.textContent = 'Loading Settings\u2026';
+      wrap.appendChild(sp);
+      wrap.appendChild(lbl);
+      main.appendChild(wrap);
+      timer = setTimeout(dqccNavRestore, 10000);
+    });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) dqccNavRestore(); });
+  })();
   // (Phase 1) role responsibilities now live inside the profile dropdown.
   // Restore workspace state after a POST redirect or reload: re-expand the
   // inspector (?table=).
