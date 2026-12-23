@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from "_icons.html" import chevron_right %}
 {% block content %}
 
 {% if error %}<div class="banner error">{{ error }}</div>{% endif %}
@@ -13,13 +12,8 @@
 
 <section class="panel discover-panel">
   <div class="panel-head">
-    <h2>Add Table — discover and register a workspace table</h2>
+    <h2>Add Table</h2>
   </div>
-  <ol class="steps note">
-    <li>Pick catalog {{ chevron_right(12) }} schema {{ chevron_right(12) }} table (only tables the app can read are selectable).</li>
-    <li>Add business context — domain and load type are required; owner, purpose and grain describe the table.</li>
-    <li>Register — the table appears under Monitored Tables in Monitor Configuration.</li>
-  </ol>
   <div id="at-error" class="banner error" hidden></div>
   <div class="at-grid">
     <div class="modal-field">Catalog
@@ -45,11 +39,11 @@
       </div>
     </div>
   </div>
-  <label class="modal-field">Tables (multi-select; already-registered tables are marked)
+  <label class="modal-field">Tables *
     <input type="text" id="at-search" class="tree-search" placeholder="Filter tables…" disabled>
     <select id="at-tables" size="8" multiple disabled><option value="">Pick a schema first</option></select>
   </label>
-  <div class="at-grid">
+  <div class="at-grid at-grid-3">
     <label class="modal-field">Business domain *
       <input type="text" id="at-domain" placeholder="e.g. sales" required>
     </label>
@@ -65,25 +59,31 @@
       </select>
     </label>
   </div>
-  <label class="modal-field">Business purpose
-    <input type="text" id="at-purpose" placeholder="What this table is for (e.g. fact table of retail sales)">
-  </label>
-  <label class="modal-field">Expected table grain
-    <input type="text" id="at-grain" placeholder="e.g. one row per sales transaction line">
-  </label>
-  <p class="note">Registration is display-only configuration — it never creates monitors or triggers execution. A registered table shows “not yet scored” until checks are configured, deployed and run.</p>
+  <div class="at-grid">
+    <label class="modal-field">Business purpose
+      <input type="text" id="at-purpose" placeholder="What this table is for">
+    </label>
+    <label class="modal-field">Expected table grain
+      <input type="text" id="at-grain" placeholder="e.g. one row per transaction">
+    </label>
+  </div>
   <div class="actions">
-    <button type="button" class="primary" id="at-submit" onclick="atRegister()">Register for monitoring</button>
+    <button type="button" class="btn primary" id="at-submit" onclick="atRegister()">Register for monitoring</button>
   </div>
 </section>
 {% endblock %}
 
 {% block head %}
 <style>
-  .at-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  #at-tables { width: 100%; min-height: 140px; }
-  .steps { margin: 6px 0 10px; }
-  .discover-panel { max-width: 820px; }
+  /* Form alignment: consistent column grids (2-col pairs, 3-col context
+     row), even gaps, full-width controls, single column on narrow viewports. */
+  .at-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .at-grid-3 { grid-template-columns: 1fr 1fr 1fr; }
+  #at-tables { width: 100%; min-height: 150px; margin: 0; }
+  .discover-panel { max-width: 860px; }
+  .discover-panel .modal-field input, .discover-panel .modal-field select { box-sizing: border-box; }
+  .discover-panel .actions { margin-top: 16px; }
+  @media (max-width: 720px) { .at-grid, .at-grid-3 { grid-template-columns: 1fr; } }
 </style>
 {% endblock %}
 
