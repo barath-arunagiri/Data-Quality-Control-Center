@@ -64,13 +64,21 @@
     {% else %}<p class="empty">No recommended actions available.</p>{% endif %}
   </div>
 
+  {# 6b — SQL to solve the issue: shown directly on the page instead of buried in technical details #}
+  {% if d and d.diagnostic_sql %}
+  <div class="diag-sec diag-span-2">
+    <h2 class="diag-sec-h">SQL to Solve This Issue</h2>
+    <p class="note">Read-only diagnostic queries suggested by AI — run them in a SQL editor to investigate the data.</p>
+    {% for s in d.diagnostic_sql %}<pre>{{ s }}</pre>{% endfor %}
+  </div>
+  {% endif %}
+
   {# 7 — Issue Ownership and Comments (read-only; changes happen in the issues list) #}
   {% if issue %}
   <div class="diag-sec diag-span-2">
     <h2 class="diag-sec-h">Issue Ownership and Comments</h2>
     <p class="diag-plain"><strong>Assigned to:</strong> {{ issue.assigned_to or '— (unassigned)' }} ·
       <strong>Status:</strong> {{ issue.status }}{% if issue.reopened_count %} · reopened {{ issue.reopened_count }}×{% endif %}</p>
-    <p class="note">Ownership changes happen in the Active Issues list (Data Ops+); every transition is audited in dqcc_config.issue_history.</p>
     {% if comments %}
     <ul class="diag-comments">
       {% for c in comments %}
@@ -115,11 +123,6 @@
     {% if d.suppressed_actions %}
     <details class="sqlitem diag-ev"><summary>AI actions withheld by the safety verdict ({{ d.suppressed_actions|length }})</summary>
       <ul class="diag-list">{% for b in d.suppressed_actions %}<li>{{ b }}</li>{% endfor %}</ul>
-    </details>
-    {% endif %}
-    {% if d.diagnostic_sql %}
-    <details class="sqlitem diag-ev"><summary>Diagnostic SQL — read-only suggestions</summary>
-      {% for s in d.diagnostic_sql %}<pre>{{ s }}</pre>{% endfor %}
     </details>
     {% endif %}
     {% if d.missing_context %}
