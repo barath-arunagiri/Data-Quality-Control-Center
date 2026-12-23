@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import chevron_right, chevron_down, sort_ind %}
+{% from "_icons.html" import chevron_right, chevron_down, sort_ind, folder, database, x %}
 {% block content %}
 
 {% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}
@@ -272,7 +272,7 @@
   <div class="tree" id="mon-objects">
     {% for cat in tree %}
     <details class="tree-cat" open>
-      <summary class="tree-node disc">{{ chevron_right(14, 'disc-chev') }} <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ cat.name }}
+      <summary class="tree-node disc">{{ chevron_right(14, 'disc-chev') }} {{ folder(14) }} {{ cat.name }}
         <span class="note">{{ cat.stats.tables }} table{{ 's' if cat.stats.tables != 1 }}</span>
         {% if cat.stats.score is not none %}{% set ch = health(cat.stats.score) %}<span class="pill {{ ch[1] }}">{{ fmt_pct(cat.stats.score) }}</span>{% else %}<span class="pill err">Not yet scored</span>{% endif %}
         <span class="note">{{ cat.stats.fails }} failing check{{ 's' if cat.stats.fails != 1 }}</span>
@@ -280,7 +280,7 @@
       </summary>
       {% for sch in cat.schemas %}
       <details class="tree-schema" open>
-        <summary class="tree-node indent disc">{{ chevron_right(14, 'disc-chev') }} <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ sch.name }}
+        <summary class="tree-node indent disc">{{ chevron_right(14, 'disc-chev') }} {{ folder(14) }} {{ sch.name }}
           <span class="note">{{ sch.stats.tables }} table{{ 's' if sch.stats.tables != 1 }}</span>
           {% if sch.stats.score is not none %}{% set sh2 = health(sch.stats.score) %}<span class="pill {{ sh2[1] }}">{{ fmt_pct(sch.stats.score) }}</span>{% else %}<span class="note">not yet scored</span>{% endif %}
         </summary>
@@ -289,7 +289,7 @@
              onclick="dqccInspect('{{ r.table_name }}')"
              onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); dqccInspect('{{ r.table_name }}'); }"
              title="Click to expand the Table Inspector in the workspace">
-          <span><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M8 1C4.4 1 1.5 1.9 1.5 3v10c0 1.1 2.9 2 6.5 2s6.5-.9 6.5-2V3c0-1.1-2.9-2-6.5-2zm0 1.5c3 0 5 .7 5 1s-2 1-5 1-5-.7-5-1 2-1 5-1zM3 5.6c1.2.5 3 .8 5 .8s3.8-.3 5-.8V8c0 .3-2 1-5 1s-5-.7-5-1V5.6zm0 4c1.2.5 3 .8 5 .8s3.8-.3 5-.8v2.4c0 .3-2 1-5 1s-5-.7-5-1V9.6z"/></svg> {{ r.table_name }}</span>
+          <span>{{ database(14) }} {{ r.table_name }}</span>
           {% if r.domain %}<span class="note">domain: {{ r.domain }}{% if r.owner %} · owner: {{ r.owner }}{% endif %}{% if r.load_type %} · {{ r.load_type }} load{% endif %}</span>{% endif %}
           {% set th = health(per_table[r.table_name].score) %}
           <span><span class="pill {{ th[1] }}">{{ th[0] }}</span> · {{ fmt_pct(per_table[r.table_name].score) }}</span>
@@ -325,7 +325,7 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="at-title">
     <div class="modal-head">
       <h3 id="at-title">Add Table — discover and register a workspace table</h3>
-      <button type="button" class="modal-x" onclick="closeAddTable()" aria-label="Close">×</button>
+      <button type="button" class="modal-x" onclick="closeAddTable()" aria-label="Close">{{ x(16) }}</button>
     </div>
     <div class="modal-body">
       <ol class="steps note">

@@ -1,5 +1,5 @@
 {% extends "_bare.html" if fragment else "base.html" %}
-{% from "_icons.html" import arrow_left, chevron_right, sort_ind %}
+{% from "_icons.html" import arrow_left, chevron_right, sort_ind, clock, x %}
 {% block content %}
 
 {% if not fragment %}<h1 class="table-title">{{ table }} <a class="back" href="/" title="Back to the Dashboard">{{ arrow_left(16) }} Dashboard</a></h1>{% endif %}
@@ -114,10 +114,7 @@
      "Schedule unavailable". #}
   <div class="sched-card">
     <div class="sched-head">
-      <svg class="sched-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-        <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
-        <path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-      </svg>
+      {{ clock(16, 'sched-icon') }}
       <b>{{ sched_info.summary }}</b>
     </div>
     <dl class="sched-meta">
@@ -173,7 +170,7 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="addm-title">
     <div class="modal-head">
       <h3 id="addm-title">Add Monitor — no code needed</h3>
-      <button type="button" class="modal-x" onclick="closeAddModal()" aria-label="Close">×</button>
+      <button type="button" class="modal-x" onclick="closeAddModal()" aria-label="Close">{{ x(16) }}</button>
     </div>
     <form method="post" action="/table/{{ table }}/add-monitor" class="addform modal-body">
     <label>1. What do you want to check?
@@ -268,7 +265,7 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="em-title">
     <div class="modal-head">
       <h3 id="em-title">Edit Monitor</h3>
-      <button type="button" class="modal-x" onclick="closeEditModal()" aria-label="Close">×</button>
+      <button type="button" class="modal-x" onclick="closeEditModal()" aria-label="Close">{{ x(16) }}</button>
     </div>
     <form method="post" id="em-form">
       <div class="modal-body">

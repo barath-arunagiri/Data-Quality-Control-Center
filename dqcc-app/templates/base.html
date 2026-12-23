@@ -1,4 +1,4 @@
-{% from "_icons.html" import chevron_down, chevron_right %}
+{% from "_icons.html" import chevron_down, chevron_right, tag, settings, x %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=20">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=21">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -41,7 +41,7 @@
       <button type="button" class="btn navdom-trigger" id="navdom-trigger" onclick="dqccDomToggle()"
               aria-expanded="false" aria-controls="navdom-panel"
               title="Filter monitored tables, checks, alerts, issues and trends by domain{% if not nav_all %} — selected: {{ nav_sel|join(', ') }}{% endif %}">
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.4c.4 0 .78.16 1.06.44l7.1 7.1a1.5 1.5 0 0 1 0 2.12l-3.5 3.5a1.5 1.5 0 0 1-2.12 0l-7.1-7.1A1.5 1.5 0 0 1 1 6.9V2.5zm2.75.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5z"/></svg> Domains: {{ 'All' if nav_all else nav_sel|length ~ ' selected' }} {{ chevron_down(16) }}
+        {{ tag(14) }} Domains: {{ 'All' if nav_all else nav_sel|length ~ ' selected' }} {{ chevron_down(16) }}
       </button>
       <div class="navdom-panel" id="navdom-panel" hidden>
         <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
@@ -69,7 +69,7 @@
       {% if is_admin %}
       <a class="gear-btn" href="/users" title="Settings — User Management (Platform Admin)"
          aria-label="Settings — open User Management">
-        <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true" fill="currentColor"><path d="M10 6.5A3.5 3.5 0 1 0 10 13.5 3.5 3.5 0 0 0 10 6.5zm0 5.5A2 2 0 1 1 10 8a2 2 0 0 1 0 4z"/><path d="M8.9 1.5h2.2l.3 1.9c.5.15 1 .35 1.45.65l1.6-.95 1.55 1.55-.95 1.6c.3.45.5.95.65 1.45l1.9.3v2.2l-1.9.3c-.15.5-.35 1-.65 1.45l.95 1.6-1.55 1.55-1.6-.95c-.45.3-.95.5-1.45.65l-.3 1.9H8.9l-.3-1.9a5.9 5.9 0 0 1-1.45-.65l-1.6.95-1.55-1.55.95-1.6a5.9 5.9 0 0 1-.65-1.45l-1.9-.3v-2.2l1.9-.3c.15-.5.35-1 .65-1.45l-.95-1.6 1.55-1.55 1.6.95c.45-.3.95-.5 1.45-.65l.3-1.9z"/></svg>
+        {{ settings(16) }}
         <span class="gear-label">Settings</span>
       </a>
       {% endif %}
@@ -138,7 +138,7 @@
     </ul>
     <span class="note">Open your profile icon in the top-right corner any time to see this again.</span>
   </div>
-  <a class="banner-x" href="{{ request.path }}" aria-label="Dismiss welcome banner">&times;</a>
+  <a class="banner-x" href="{{ request.path }}" aria-label="Dismiss welcome banner">{{ x(14) }}</a>
 </div>
 {% endif %}
 {% if request.args.get('synced') %}<div class="banner ok">Cached catalog, registration and domain data refreshed.</div>{% endif %}
@@ -152,7 +152,7 @@
   <div class="diag-sheet" id="diag-modal" role="dialog" aria-modal="true" aria-labelledby="diag-title">
     <header class="diag-head">
       <h2 id="diag-title">Data Quality Diagnosis</h2>
-      <button type="button" class="modal-x diag-close" onclick="dqccDiagClose()" aria-label="Close Data Quality Diagnosis">×</button>
+      <button type="button" class="modal-x diag-close" onclick="dqccDiagClose()" aria-label="Close Data Quality Diagnosis">{{ x(16) }}</button>
     </header>
     <div class="diag-body" id="diag-body"></div>
   </div>
@@ -303,7 +303,8 @@
           const x = document.createElement('button');
           x.type = 'button';
           x.className = 'chipsel-x';
-          x.textContent = '×';
+          // Lucide X (matches the _icons.html x() macro) for chip removal.
+          x.innerHTML = '<svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
           x.setAttribute('aria-label', 'Remove ' + label);
           x.onclick = function () { hidden.value = sel.filter(s => s !== v).join(','); commit(); };
           chip.appendChild(x);
