@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% from "_icons.html" import chevron_right %}
+{% block content %}
+
+{% if error %}<div class="banner error">{{ error }}</div>{% endif %}
+
+<div class="hero">
+  <div>
+    <h1>Data Discovery</h1>
+    <p class="hero-tag">Discover workspace tables and register them for DQ monitoring.</p>
+  </div>
+</div>
+
+<section class="panel discover-panel">
+  <div class="panel-head">
+    <h2>Add Table — discover and register a workspace table</h2>
+  </div>
+  <ol class="steps note">
+    <li>Pick catalog {{ chevron_right(12) }} schema {{ chevron_right(12) }} table (only tables the app can read are selectable).</li>
+    <li>Add business context — domain and load type are required; owner, purpose and grain describe the table.</li>
+    <li>Register — the table appears under Monitored Tables in Monitor Configuration.</li>
+  </ol>
+  <div id="at-error" class="banner error" hidden></div>
+  <div class="at-grid">
+    <div class="modal-field">Catalog
+      <div class="dqcombo" id="at-catalog-combo" data-onpick="atSchemas" data-placeholder="Select a catalog…"
+           data-options='{{ [{"value": "", "label": "Loading…"}]|tojson }}'>
+        <input type="hidden" id="at-catalog" value="">
+        <button type="button" class="dqcombo-btn" disabled aria-label="Catalog">Loading…</button>
+        <div class="dqcombo-drop" hidden>
+          <input type="text" class="dqcombo-search" placeholder="Search catalogs…" autocomplete="off" aria-label="Search catalogs">
+          <div class="dqcombo-list"></div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-field">Schema
+      <div class="dqcombo" id="at-schema-combo" data-onpick="atTables" data-placeholder="Pick a catalog first"
+           data-options='{{ [{"value": "", "label": "Pick a catalog first"}]|tojson }}'>
+        <input type="hidden" id="at-schema" value="">
+        <button type="button" class="dqcombo-btn" disabled aria-label="Schema">Pick a catalog first</button>
+        <div class="dqcombo-drop" hidden>
+          <input type="text" class="dqcombo-search" placeholder="Search schemas…" autocomplete="off" aria-label="Search schemas">
+          <div class="dqcombo-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <label class="modal-field">Tables (multi-select; already-registered tables are marked)
+    <input type="text" id="at-search" class="tree-search" placeholder="Filter tables…" disabled>
+    <select id="at-tables" size="8" multiple disabled><option value="">Pick a schema first</option></select>
+  </label>
+  <div class="at-grid">
+    <label class="modal-field">Business domain *
+      <input type="text" id="at-domain" placeholder="e.g. sales" required>
+    </label>
+    <label class="modal-field">Table owner
+      <input type="text" id="at-owner" placeholder="e.g. data-eng-orders">
+    </label>
+    <label class="modal-field">Load type *
+      <select id="at-load">
+        <option value="" selected disabled>Select load type…</option>
+        <option value="incremental">Incremental Load</option>
+        <option value="full">Full Load</option>
+        <option value="static">Static / Reference</option>
+      </select>
+    </label>
+  </div>
+  <label class="modal-field">Business purpose
+    <input type="text" id="at-purpose" placeholder="What this table is for (e.g. fact table of retail sales)">
+  </label>
+  <label class="modal-field">Expected table grain
+    <input type="text" id="at-grain" placeholder="e.g. one row per sales transaction line">
+  </label>
+  <p class="note">Registration is display-only configuration — it never creates monitors or triggers execution. A registered table shows “not yet scored” until checks are configured, deployed and run.</p>
+  <div class="actions">
+    <button type="button" class="primary" id="at-submit" onclick="atRegister()">Register for monitoring</button>
+  </div>
+</section>
+{% endblock %}
+
+{% block head %}
+<style>
+  .at-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #at-tables { width: 100%; min-height: 140px; }
+  .steps { margin: 6px 0 10px; }
+  .discover-panel { max-width: 820px; }
+</style>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Data Discovery (full page, replaces the dashboard Add Table modal):
+  // lazy cascading workspace discovery (catalog → schema → tables) and
+  // explicit registration. Registration is a config write only — it never
+  // creates monitors or runs checks.
+  function atErr(msg) {
+    const e = document.getElementById('at-error');
+    if (e) { e.hidden = !msg; e.textContent = msg || ''; }
+  }
+  async function atJson(url) {
+    const r = await fetch(url);
+    const j = await r.json();
+    if (j && j.error) throw new Error(j.error);
+    return j;
+  }
+  // Searchable catalog/schema combos: options load dynamically; each pick
+  // drives the next cascade level via data-onpick.
+  function atCombo(id, opts, enabled) {
+    const cb = document.getElementById(id);
+    if (!cb || !cb.__setOptions) return;
+    cb.querySelector('.dqcombo-btn').disabled = !enabled;
+    cb.__setOptions(opts, false);
+  }
+  function atResetDownstream() {
+    atCombo('at-schema-combo', [{value: '', label: 'Pick a catalog first'}], false);
+    const ts = document.getElementById('at-tables');
+    ts.innerHTML = '<option value="">Pick a schema first</option>'; ts.disabled = true;
+    const se = document.getElementById('at-search'); if (se) se.disabled = true;
+  }
+  async function atCatalogs() {
+    atCombo('at-catalog-combo', [{value: '', label: 'Loading…'}], false);
+    atResetDownstream();
+    try {
+      const j = await atJson('/api/catalogs');
+      atCombo('at-catalog-combo', [{value: '', label: 'Select a catalog…'}].concat(
+        (j.catalogs || []).map(c => ({value: c, label: c}))), true);
+    } catch (e) { atErr('Discovery failed: ' + e.message); }
+  }
+  async function atSchemas() {
+    const cval = document.getElementById('at-catalog').value;
+    atCombo('at-schema-combo', [{value: '', label: 'Loading…'}], false);
+    const ts = document.getElementById('at-tables');
+    ts.innerHTML = '<option value="">Pick a schema first</option>'; ts.disabled = true;
+    try {
+      const j = await atJson('/api/schemas?catalog=' + encodeURIComponent(cval));
+      atCombo('at-schema-combo', [{value: '', label: 'Select a schema…'}].concat(
+        (j.schemas || []).map(s => ({value: s, label: s}))), true);
+    } catch (e) { atErr('Schema discovery failed: ' + e.message); }
+  }
+  let AT_TABLES = [], AT_REG = [];
+  async function atTables() {
+    const csel = document.getElementById('at-catalog'), ssel = document.getElementById('at-schema');
+    const ts = document.getElementById('at-tables');
+    const search = document.getElementById('at-search');
+    ts.innerHTML = '<option value="">Loading…</option>'; ts.disabled = true; search.disabled = true;
+    try {
+      const j = await atJson('/api/tables?catalog=' + encodeURIComponent(csel.value) +
+                             '&schema=' + encodeURIComponent(ssel.value));
+      AT_TABLES = j.tables || []; AT_REG = j.registered || [];
+      atPaintTables();
+      ts.disabled = !AT_TABLES.length;
+      search.disabled = !AT_TABLES.length;
+    } catch (e) { atErr('Table discovery failed: ' + e.message); }
+  }
+  function atPaintTables() {
+    const ts = document.getElementById('at-tables');
+    const q = (document.getElementById('at-search').value || '').trim().toLowerCase();
+    const regset = new Set(AT_REG);
+    const opts = AT_TABLES.filter(n => !q || n.toLowerCase().includes(q))
+      .map(n => regset.has(n)
+        ? '<option value="' + n + '" disabled>' + n + ' (already registered)</option>'
+        : '<option value="' + n + '">' + n + '</option>');
+    ts.innerHTML = opts.length ? opts.join('') : '<option value="">No matching tables</option>';
+  }
+  function atRegister() {
+    const sel = document.getElementById('at-tables');
+    const picked = Array.from(sel.selectedOptions).filter(o => !o.disabled).map(o => o.value);
+    const domain = document.getElementById('at-domain').value.trim();
+    const load = document.getElementById('at-load').value;
+    if (!document.getElementById('at-catalog').value || !document.getElementById('at-schema').value) {
+      atErr('Select a catalog and a schema first.'); return;
+    }
+    if (!picked.length) { atErr('Select at least one table to register.'); return; }
+    if (!domain) { atErr('Business domain is required.'); return; }
+    if (!load) { atErr('Select the load type — it is never assumed automatically.'); return; }
+    atErr('');
+    document.getElementById('at-submit').disabled = true;
+    const f = document.createElement('form');
+    f.method = 'post'; f.action = '/tables/register';
+    const add = (k, v) => {
+      const i = document.createElement('input');
+      i.type = 'hidden'; i.name = k; i.value = v; f.appendChild(i);
+    };
+    add('catalog', document.getElementById('at-catalog').value);
+    add('schema', document.getElementById('at-schema').value);
+    picked.forEach(p => add('tables', p));
+    add('domain', domain);
+    add('owner', document.getElementById('at-owner').value);
+    add('purpose', document.getElementById('at-purpose').value);
+    add('grain', document.getElementById('at-grain').value);
+    add('load_type', load);
+    document.body.appendChild(f);
+    f.submit();
+  }
+  (function () {
+    const se = document.getElementById('at-search');
+    if (se) se.addEventListener('input', atPaintTables);
+    atCatalogs();
+  })();
+</script>
+{% endblock %}

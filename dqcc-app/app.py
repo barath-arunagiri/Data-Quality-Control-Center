@@ -2335,10 +2335,6 @@ def dashboard():
     reg_by_name = {r["table_name"]: r for r in reg_visible}
     tables = sorted(set(reg_by_name) |
                     set(visible_tables({m["table_name"] for m in all_monitors})))
-    per_table = {}
-    for t in tables:
-        per_table[t] = compute_scores([m for m in deployed if m["table_name"] == t], results)
-
     # Persistent issue lifecycle (PRD §13/§14): "Issues Requiring Attention" is
     # sourced from quality_issues — statuses, assignees and reopens persist
     # across runs. Execution errors never appear here.
@@ -2375,9 +2371,8 @@ def dashboard():
     state_order = {"Open": 0, "Assigned": 1, "In Progress": 1, "Pending Revalidation": 2}
     alerts.sort(key=lambda a: (order[a["severity"]], state_order.get(a["state"], 0)))
 
-    # Issue accountability (PRD §13): real eligible accounts per table for the
-    # Assigned To column — active users whose domain grant covers the table.
-    assignees = {t: eligible_assignees(t) for t in {a["table"] for a in alerts}}
+    # Issue accountability (assignees) now lives on the issues page and
+    # Monitor Configuration — the alerts table moved off the dashboard.
 
     cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
     vis_list = ",".join(f"'{esc(t)}'" for t in tables) or "''"
@@ -2401,54 +2396,6 @@ def dashboard():
                 fresh[m["table_name"]] = d if cur is None else min(cur, d)
     fresh_ok = all(v <= FRESHNESS_SLA_DAYS for v in fresh.values()) if fresh else None
 
-    # per-table last-run timestamps for the tree (wireframe: "last run 4 min ago")
-    last_run = {}
-    for m in deployed:
-        r = results.get(m["monitor_id"])
-        if r and r.get("executed_at"):
-            t = m["table_name"]
-            if t not in last_run or str(r["executed_at"]) > str(last_run[t]):
-                last_run[t] = r["executed_at"]
-    last_ago = {t: ago_str(ts) for t, ts in last_run.items()}
-
-    # Monitored-objects hierarchy (PRD §8): catalog → schema → registered
-    # tables, with per-level AGGREGATED weighted scores (earned/eligible —
-    # never an average of table scores). Legacy monitor tables without
-    # registration stay visible under the DQCC catalog/schema.
-
-    def _agg(names):
-        tot = sum(int(per_table[t].get("total_weight") or 0) for t in names if t in per_table)
-        ear = sum(float(per_table[t].get("earned_weight") or 0) for t in names if t in per_table)
-        fails = sum(int(per_table[t]["counts"].get("fail", 0)) for t in names if t in per_table)
-        fresh_vals = [fresh[t] for t in names if t in fresh]
-        sla = None
-        if fresh_vals:
-            ok = sum(1 for v in fresh_vals if v <= FRESHNESS_SLA_DAYS)
-            sla = round(ok / len(fresh_vals) * 100, 1)
-        return {"tables": len(names), "score": round(ear / tot * 100, 1) if tot else None,
-                "fails": fails, "sla_pct": sla}
-
-    reg_rows = list(reg_visible)
-    for t in tables:
-        if t not in reg_by_name:
-            reg_rows.append({"table_name": t, "catalog_name": cur_catalog(),
-                             "schema_name": SCHEMA, "domain": "", "owner": "",
-                             "load_type": "", "purpose": "", "grain": "",
-                             "fqtn": f"{cur_catalog()}.{SCHEMA}.{t}"})
-    by_cat = {}
-    for r in reg_rows:
-        cat = r.get("catalog_name") or cur_catalog()
-        sch = r.get("schema_name") or SCHEMA
-        by_cat.setdefault(cat, {}).setdefault(sch, []).append(r)
-    tree = []
-    for cat, schemas in sorted(by_cat.items()):
-        sch_list = []
-        for sch, rows in sorted(schemas.items()):
-            names = [r["table_name"] for r in rows]
-            sch_list.append({"name": sch, "rows": rows, "stats": _agg(names)})
-        all_names = [r["table_name"] for s in sch_list for r in s["rows"]]
-        tree.append({"name": cat, "schemas": sch_list, "stats": _agg(all_names)})
-
     # 14-day trend chart: daily average of the overall score (wireframe: "last 14 days")
     by_day = {}
     for r in runs:
@@ -2457,13 +2404,11 @@ def dashboard():
     chart = [{"day": d, "score": round(sum(v) / len(v), 1)} for d, v in sorted(by_day.items())][-14:]
 
     return render_template("dashboard.html", overall=overall, tables=tables,
-                           per_table=per_table, alerts=alerts, assignees=assignees,
-                           checks_24h=checks_24h,
-                           week_avg=week_avg, trend=runs[-10:], fresh=fresh,
+                           alerts=alerts, checks_24h=checks_24h,
+                           week_avg=week_avg, fresh=fresh,
                            fresh_ok=fresh_ok, sla_days=FRESHNESS_SLA_DAYS,
                            latest_run_at=max((r["executed_at"] for r in results.values()), default=None),
-                           last_ago=last_ago, chart=chart, alert_states=ISSUE_STATUSES,
-                           donut=donut, sel=sel, tree=tree)
+                           chart=chart, donut=donut, sel=sel)
 
 
 @app.route("/run-all", methods=["POST"])
@@ -2658,24 +2603,24 @@ def set_issue_state(monitor_id):
     issue = fetch_issues().get(monitor_id)
     if not issue:
         if request.form.get("from") == "workspace":
-            return redirect(f"/?error={quote('no issue exists for this monitor yet — it has not failed')}")
+            return redirect(f"/monitors?error={quote('no issue exists for this monitor yet — it has not failed')}")
         return redirect(f"/issues?error={quote('no issue exists for this monitor yet — it has not failed')}")
     status = (request.form.get("status") or "").strip()
     assigned_to = (request.form.get("assigned_to") or "").strip()
     note = (request.form.get("note") or "").strip()
     if status not in ISSUE_STATUSES:
         if request.form.get("from") == "workspace":
-            return redirect(f"/?error={quote('invalid status')}")
+            return redirect(f"/monitors?error={quote('invalid status')}")
         return redirect(f"/issues?error={quote('invalid status')}")
     # Stewards may assign but not change status (assignment permission tiering)
     if status != issue["status"] and role_rank(session.get("role")) < 3:
         _msg = "issue status changes require Data Ops or above — stewards may only assign"
         if request.form.get("from") == "workspace":
-            return redirect(f"/?error={quote(_msg)}")
+            return redirect(f"/monitors?error={quote(_msg)}")
         return redirect(f"/issues?error={quote(_msg)}")
     if status == "Resolved" and _latest_result_status(monitor_id) != "pass":
         if request.form.get("from") == "workspace":
-            return redirect(f"/?error={quote('cannot resolve: the check has not passed since the failure (revalidation required)')}")
+            return redirect(f"/monitors?error={quote('cannot resolve: the check has not passed since the failure (revalidation required)')}")
         return redirect(f"/issues?error={quote('cannot resolve: the check has not passed since the failure (revalidation required)')}")
     # Accountability guard: a transition to Assigned requires someone to own
     # it — either a newly chosen assignee (validated below) or the assignee
@@ -2683,7 +2628,7 @@ def set_issue_state(monitor_id):
     if status == "Assigned" and not assigned_to and not (issue.get("assigned_to") or ""):
         _msg = "an Assigned issue must have a valid assignee — choose one in the Assigned To field"
         if request.form.get("from") == "workspace":
-            return redirect(f"/?error={quote(_msg)}")
+            return redirect(f"/monitors?error={quote(_msg)}")
         return redirect(f"/issues?error={quote(_msg)}")
     # Assignment accountability: an assignee must be a real, active account
     # whose domain grant covers the table. A no-change post (same assignee as
@@ -2692,7 +2637,7 @@ def set_issue_state(monitor_id):
             and not any(u["email"] == assigned_to for u in eligible_assignees(m["table_name"])):
         _msg = f"assignee {assigned_to} is not an active user eligible for this table's domain"
         if request.form.get("from") == "workspace":
-            return redirect(f"/?error={quote(_msg)}")
+            return redirect(f"/monitors?error={quote(_msg)}")
         return redirect(f"/issues?error={quote(_msg)}")
     now = now_str()
     upd = (f"status = '{esc(status)}', updated_at = '{now}', "
@@ -2704,7 +2649,7 @@ def set_issue_state(monitor_id):
     _issue_history(monitor_id, issue["status"], status, session.get("user") or "",
                    note or "manual update")
     if request.form.get("from") == "workspace":
-        return redirect(f"/?msg={quote(f'{monitor_id}: {status}')}")
+        return redirect(f"/monitors?msg={quote(f'{monitor_id}: {status}')}")
     return redirect(f"/issues?msg={quote(f'{monitor_id}: {status}')}")
 
 
@@ -2801,9 +2746,107 @@ def register_tables():
               f"'{esc(purpose)}', '{esc(owner)}', '{esc(load_type)}', '{esc(grain)}', "
               f"true, '{esc(actor)}', '{now}', '{now}')")
         _REG_LOC_CACHE["at"] = 0.0  # the engine resolves the new locations immediately
-        return redirect(f"/?registered={quote(f'{len(names)} table(s) from {catalog}.{schema}')}")
+        return redirect(f"/monitors?registered={quote(f'{len(names)} table(s) from {catalog}.{schema}')}")
     except Exception as exc:
-        return redirect(f"/?error={quote(str(exc)[:300])}")
+        return redirect(f"/discover?error={quote(str(exc)[:300])}")
+
+
+@app.route("/monitors")
+def monitors_page():
+    """Monitor Configuration page (PRD §8): the monitored-tables tree and the
+    run-history score trend, moved off the dashboard. Same domain scoping and
+    role visibility as the rest of the workspace."""
+    _dom = allowed_domain()
+    _tdoms = table_domain_map()
+    all_monitors = [m for m in fetch_monitors()
+                    if _dom is None or m["table_name"] in _dom
+                    or bool(_tdoms.get(m["table_name"]) and _tdoms[m["table_name"]] & _dom)]
+    _disabled = _disabled_tables()
+    deployed = [m for m in all_monitors
+                if m["status"] == "deployed" and m["table_name"] not in _disabled]
+    results = latest_results()
+    reg = fetch_registered_tables()
+    reg_visible = [r for r in reg
+                   if _dom is None or r["table_name"] in _dom
+                   or (r.get("domain") and r["domain"] in _dom)
+                   or (r.get("schema_name") and r["schema_name"] in _dom)]
+    reg_by_name = {r["table_name"]: r for r in reg_visible}
+    tables = sorted(set(reg_by_name) |
+                    set(visible_tables({m["table_name"] for m in all_monitors})))
+    per_table = {}
+    for t in tables:
+        per_table[t] = compute_scores([m for m in deployed if m["table_name"] == t], results)
+
+    fresh = {}
+    for m in deployed:
+        if m["metric"] == "freshness":
+            r = results.get(m["monitor_id"])
+            if r and r["observed_value"] is not None:
+                d = int(r["observed_value"])
+                cur = fresh.get(m["table_name"])
+                fresh[m["table_name"]] = d if cur is None else min(cur, d)
+
+    # per-table last-run timestamps for the tree (wireframe: "last run 4 min ago")
+    last_run = {}
+    for m in deployed:
+        r = results.get(m["monitor_id"])
+        if r and r.get("executed_at"):
+            t = m["table_name"]
+            if t not in last_run or str(r["executed_at"]) > str(last_run[t]):
+                last_run[t] = r["executed_at"]
+    last_ago = {t: ago_str(ts) for t, ts in last_run.items()}
+
+    # Monitored-objects hierarchy (PRD §8): catalog → schema → registered
+    # tables, with per-level AGGREGATED weighted scores (earned/eligible —
+    # never an average of table scores). Legacy monitor tables without
+    # registration stay visible under the DQCC catalog/schema.
+
+    def _agg(names):
+        tot = sum(int(per_table[t].get("total_weight") or 0) for t in names if t in per_table)
+        ear = sum(float(per_table[t].get("earned_weight") or 0) for t in names if t in per_table)
+        fails = sum(int(per_table[t]["counts"].get("fail", 0)) for t in names if t in per_table)
+        fresh_vals = [fresh[t] for t in names if t in fresh]
+        sla = None
+        if fresh_vals:
+            ok = sum(1 for v in fresh_vals if v <= FRESHNESS_SLA_DAYS)
+            sla = round(ok / len(fresh_vals) * 100, 1)
+        return {"tables": len(names), "score": round(ear / tot * 100, 1) if tot else None,
+                "fails": fails, "sla_pct": sla}
+
+    reg_rows = list(reg_visible)
+    for t in tables:
+        if t not in reg_by_name:
+            reg_rows.append({"table_name": t, "catalog_name": cur_catalog(),
+                             "schema_name": SCHEMA, "domain": "", "owner": "",
+                             "load_type": "", "purpose": "", "grain": "",
+                             "fqtn": f"{cur_catalog()}.{SCHEMA}.{t}"})
+    by_cat = {}
+    for r in reg_rows:
+        cat = r.get("catalog_name") or cur_catalog()
+        sch = r.get("schema_name") or SCHEMA
+        by_cat.setdefault(cat, {}).setdefault(sch, []).append(r)
+    tree = []
+    for cat, schemas in sorted(by_cat.items()):
+        sch_list = []
+        for sch, rows in sorted(schemas.items()):
+            names = [r["table_name"] for r in rows]
+            sch_list.append({"name": sch, "rows": rows, "stats": _agg(names)})
+        all_names = [r["table_name"] for s in sch_list for r in s["rows"]]
+        tree.append({"name": cat, "schemas": sch_list, "stats": _agg(all_names)})
+
+    trend = run_history(tables=set(tables))[-10:]
+    return render_template("monitors.html", tree=tree, per_table=per_table,
+                           fresh=fresh, last_ago=last_ago, sla_days=FRESHNESS_SLA_DAYS,
+                           trend=trend)
+
+
+@app.route("/discover")
+def discover_page():
+    """Data Discovery page (PRD §6/§7): full-page discover-and-register flow
+    that replaces the dashboard Add Table modal. Author-gated like the
+    discovery APIs (PRD §6/§25)."""
+    require_author()
+    return render_template("discover.html", error=request.args.get("error"))
 
 
 @app.route("/table/<table>")
@@ -2848,7 +2891,7 @@ def _after_action(table, suffix):
     behaviour (deep links and back-compat)."""
     if request.form.get("from") == "workspace":
         # suffix starts with "?" but the URL already carries ?table= — join with &
-        return redirect(f"/?table={quote(table)}{suffix.replace('?', '&', 1)}")
+        return redirect(f"/monitors?table={quote(table)}{suffix.replace('?', '&', 1)}")
     return redirect(f"/table/{table}{suffix}")
 
 

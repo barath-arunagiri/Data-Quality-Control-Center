@@ -672,3 +672,10 @@ th.sortable[aria-sort="descending"] .sort-up { display: none; }
 .nav-loading .spin { width: 28px; height: 28px; border-width: 3px; }
 .nav-loading-label { color: var(--muted); font-size: var(--fs-md); }
 
+/* ---- Login page: vertically centered, polished card (2026-12-23) ---- */
+body.page-login .mainbar > main { display: flex; align-items: center; justify-content: center; max-width: none; margin: 0; padding: 24px; }
+body.page-login .login-wrap { width: 100%; max-width: 640px; margin: 0; }
+body.page-login .login-panel { padding: 32px 36px; box-shadow: 0 18px 50px rgba(16, 45, 99, .12); }
+/* Primary action rendered as a link (Add Table on Monitor Configuration) */
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+

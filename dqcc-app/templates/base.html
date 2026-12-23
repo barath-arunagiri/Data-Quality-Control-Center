@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=26">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=27">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -31,17 +31,19 @@
   </style>
   {% block head %}{% endblock %}
 </head>
-<body>
+<body{% block bodyclass %}{% endblock %}>
 <div class="shell">
 <aside class="sidebar">
   <a class="side-brand" href="/" title="DQCC workspace — back to the dashboard">DQCC<span>Data Quality Control Center</span></a>
   {% if current_user %}
   <nav class="side-nav" aria-label="Primary navigation">
-    <a class="side-link{% if request.path == '/' %} active{% endif %}" href="/" {% if request.path == '/' %}aria-current="page"{% endif %} title="Dashboard — DQ score, checks, alerts and monitored tables">{{ home(16) }}<span>Dashboard</span></a>
+    <a class="side-link{% if request.path == '/' %} active{% endif %}" href="/" {% if request.path == '/' %}aria-current="page"{% endif %} title="Dashboard — DQ score, checks and quality overview">{{ home(16) }}<span>Dashboard</span></a>
     <a class="side-link{% if request.path == '/issues' %} active{% endif %}" href="/issues" {% if request.path == '/issues' %}aria-current="page"{% endif %} title="Active Alerts — persistent issue lifecycle with filters and assignment">{{ bell(16) }}<span>Active Alerts</span></a>
     <a class="side-link{% if '/diagnose/' in request.path %} active{% endif %}" href="/issues" title="AI Diagnosis — open an alert or issue and run the AI-assisted root-cause diagnosis">{{ sparkles(16) }}<span>AI Diagnosis</span></a>
-    <a class="side-link" href="/#mon-objects" title="Monitor Configuration — monitored tables with per-table monitors and schedules">{{ gauge(16) }}<span>Monitor Configuration</span></a>
-    <a class="side-link" href="/#discover" title="Data Discovery — discover and register a workspace table for monitoring">{{ compass(16) }}<span>Data Discovery</span></a>
+    <a class="side-link{% if request.path == '/monitors' %} active{% endif %}" href="/monitors" {% if request.path == '/monitors' %}aria-current="page"{% endif %} title="Monitor Configuration — monitored tables with per-table monitors and schedules">{{ gauge(16) }}<span>Monitor Configuration</span></a>
+    {% if can_author %}
+    <a class="side-link{% if request.path == '/discover' %} active{% endif %}" href="/discover" {% if request.path == '/discover' %}aria-current="page"{% endif %} title="Data Discovery — discover and register a workspace table for monitoring">{{ compass(16) }}<span>Data Discovery</span></a>
+    {% endif %}
     {% if is_admin %}
     <a class="side-link{% if request.path == '/users' %} active{% endif %}" href="/users" {% if request.path == '/users' %}aria-current="page"{% endif %} title="Settings — User Management (Platform Admin)" aria-label="Settings — open User Management">{{ settings(16) }}<span>Settings</span></a>
     {% endif %}
@@ -672,8 +674,7 @@
       // Modifier / non-primary activations open a new tab and keep this
       // page — show no loading state for them.
       if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-      // Same-page hash links (e.g. Data Discovery -> /#discover while
-      // already on the dashboard) do not reload — no loading state.
+      // Same-page hash links do not reload — no loading state.
       if ((btn.getAttribute('href') || '').split('#')[0] === location.pathname) return;
       if (saved) return; // loading state already active
       saved = document.createDocumentFragment();

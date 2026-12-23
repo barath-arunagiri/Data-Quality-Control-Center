@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% from "_icons.html" import chevron_right, chevron_down, folder, database %}
+{% block content %}
+
+{% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
+{% if request.args.get('registered') %}<div class="banner ok">Registered {{ request.args.get('registered') }} — expand the table below to configure its checks.</div>{% endif %}
+{% if request.args.get('msg') %}<div class="banner ok">{{ request.args.get('msg') }}</div>{% endif %}
+{% if request.args.get('state') %}<div class="banner ok">Issue state updated: {{ request.args.get('state') }}</div>{% endif %}
+{% if request.args.get('added') %}<div class="banner ok">Monitor {{ request.args.get('added') }} added as PENDING — expand the table to review, then Deploy.</div>{% endif %}
+{% if request.args.get('deployed') %}<div class="banner ok">Monitor {{ request.args.get('deployed') }} deployed — it is scored from the next run.</div>{% endif %}
+{% if request.args.get('cancelled') %}<div class="banner ok">Pending monitor {{ request.args.get('cancelled') }} cancelled and deleted.</div>{% endif %}
+{% if request.args.get('schedule') %}<div class="banner ok">Schedule saved: {{ request.args.get('schedule') }} (stored as reference metadata — the scheduled cycle runs deployed monitors automatically).</div>{% endif %}
+{% if request.args.get('edit-saved') %}<div class="banner ok">Proposed changes saved for {{ request.args.get('edit-saved') }} — the deployed configuration stays active until an engineer deploys them.</div>{% endif %}
+{% if request.args.get('edit-deployed') %}<div class="banner ok">Proposed changes for {{ request.args.get('edit-deployed') }} deployed — the DQ score recomputes on the next run.</div>{% endif %}
+{% if request.args.get('edit-discarded') %}<div class="banner ok">Proposed changes for {{ request.args.get('edit-discarded') }} discarded — the active configuration is unchanged.</div>{% endif %}
+{% if request.args.get('removed') %}<div class="banner ok">Monitor {{ request.args.get('removed') }} removed — it no longer executes or scores (kept for audit).</div>{% endif %}
+
+<div class="hero">
+  <div>
+    <h1>Monitor Configuration</h1>
+    <p class="hero-tag">Monitored tables, per-table checks, schedules and run history.</p>
+  </div>
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Monitored Tables {% if current_role == 'Data Steward' %}<span class="badge pending">your domain only</span>{% endif %}</h2>
+    <div class="row-actions">
+      <button class="btn" type="button" onclick="document.querySelectorAll('#mon-objects details').forEach(d => d.open = true)">Expand All</button>
+      <button class="btn" type="button" onclick="document.querySelectorAll('#mon-objects details').forEach(d => d.open = false)">Collapse All</button>
+      {% if can_author %}<a class="btn primary" href="/discover">Add Table</a>{% endif %}
+    </div>
+  </div>
+  <div class="insp-picker">
+    <label for="insp-pick">Table inspector</label>
+    <select id="insp-pick" onchange="if (this.value) dqccInspect(this.value);">
+      <option value="">Select a table…</option>
+      {% for cat in tree %}{% for sch in cat.schemas %}
+      <optgroup label="{{ cat.name }}.{{ sch.name }}">
+        {% for r in sch.rows %}
+        <option value="{{ r.table_name }}">{{ cat.name }}.{{ sch.name }}.{{ r.table_name }}</option>
+        {% endfor %}
+      </optgroup>
+      {% endfor %}{% endfor %}
+    </select>
+  </div>
+  <div class="tree" id="mon-objects">
+    {% for cat in tree %}
+    <details class="tree-cat" open>
+      <summary class="tree-node disc">{{ chevron_right(14, 'disc-chev') }} {{ folder(14) }} {{ cat.name }}
+        <span class="note">{{ cat.stats.tables }} table{{ 's' if cat.stats.tables != 1 }}</span>
+        {% if cat.stats.score is not none %}{% set ch = health(cat.stats.score) %}<span class="pill {{ ch[1] }}">{{ fmt_pct(cat.stats.score) }}</span>{% else %}<span class="pill err">Not yet scored</span>{% endif %}
+        <span class="note">{{ cat.stats.fails }} failing check{{ 's' if cat.stats.fails != 1 }}</span>
+        {% if cat.stats.sla_pct is not none %}<span class="note">freshness SLA {{ fmt_pct(cat.stats.sla_pct) }}</span>{% endif %}
+      </summary>
+      {% for sch in cat.schemas %}
+      <details class="tree-schema" open>
+        <summary class="tree-node indent disc">{{ chevron_right(14, 'disc-chev') }} {{ folder(14) }} {{ sch.name }}
+          <span class="note">{{ sch.stats.tables }} table{{ 's' if sch.stats.tables != 1 }}</span>
+          {% if sch.stats.score is not none %}{% set sh2 = health(sch.stats.score) %}<span class="pill {{ sh2[1] }}">{{ fmt_pct(sch.stats.score) }}</span>{% else %}<span class="note">not yet scored</span>{% endif %}
+        </summary>
+        {% for r in sch.rows %}
+        <div class="tree-row" id="treerow-{{ r.table_name }}" tabindex="0" role="button"
+             onclick="dqccInspect('{{ r.table_name }}')"
+             onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); dqccInspect('{{ r.table_name }}'); }"
+             title="Click to expand the Table Inspector in the workspace">
+          <span>{{ database(14) }} {{ r.table_name }}</span>
+          {% if r.domain %}<span class="note">domain: {{ r.domain }}{% if r.owner %} · owner: {{ r.owner }}{% endif %}{% if r.load_type %} · {{ r.load_type }} load{% endif %}</span>{% endif %}
+          {% set th = health(per_table[r.table_name].score) %}
+          <span><span class="pill {{ th[1] }}">{{ th[0] }}</span> · {{ fmt_pct(per_table[r.table_name].score) }}</span>
+          <span>{{ per_table[r.table_name].counts['fail'] }} failed checks</span>
+          <span>{% if r.table_name in fresh %}{{ fresh[r.table_name] }}d · <span class="chip {{ 'ok' if fresh[r.table_name] <= sla_days else 'bad' }}">{{ 'Within SLA' if fresh[r.table_name] <= sla_days else 'SLA breach' }}</span>{% else %}freshness n/a{% endif %}</span>
+          <span class="note">{% if r.table_name in last_ago %}last run {{ last_ago[r.table_name] }}{% else %}no runs yet{% endif %} · inspect {{ chevron_down(12) }}</span>
+        </div>
+        <div class="inspector-slot" id="insp-{{ r.table_name }}" hidden></div>
+        {% endfor %}
+      </details>
+      {% endfor %}
+    </details>
+    {% else %}
+    <p class="empty">No tables registered yet{% if can_author %} — use Add Table (or the Data Discovery page) to discover and register workspace tables for monitoring{% endif %}.</p>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Score trend — run history</h2>
+  {% if trend %}
+  <div class="table-scroll">
+  <table class="grid">
+    <thead><tr><th>Run</th><th>Executed at (UTC)</th><th>Overall score</th></tr></thead>
+    <tbody>{% for r in trend %}<tr><td>{{ r.run_id }}</td><td>{{ r.executed_at }}</td><td>{{ fmt_pct(r.score) }}</td></tr>{% endfor %}</tbody>
+  </table>
+  </div>
+  {% else %}<p class="empty">No runs recorded yet — use “Run all checks” on the Dashboard.</p>{% endif %}
+</section>
+{% endblock %}
+
+{% block head %}
+<style>
+  .tree-cat > summary, .tree-schema > summary { cursor: pointer; user-select: none; }
+  .tree-schema { margin-left: 18px; }
+  .tree-cat .pill, .tree-schema .pill { margin-left: 6px; }
+  .insp-picker { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+  .insp-picker label { margin: 0; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .insp-picker select { margin-left: 0; font-family: monospace; font-size: 13px; min-width: 280px; }
+</style>
+{% endblock %}
