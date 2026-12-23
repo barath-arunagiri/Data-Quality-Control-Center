@@ -1,5 +1,5 @@
 :root {
-  --bg: #f4f6f9; --panel: #ffffff; --line: #d8dee6; --text: #1f2733; --muted: #64748b;
+  --bg: #f4f6f9; --panel: #ffffff; --line: #d8dee6; --text: #1f2733; --muted: #5f6b7f;
   --accent: #2f6fed; --green: #1a7f37; --amber: #9a6700; --red: #cf222e;
 }
 * { box-sizing: border-box; }
@@ -7,7 +7,7 @@
   /* Typography design tokens (app-wide) */
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
-  --fs-2xs: 11px; --fs-sm: 12px; --fs-md: 13px; --fs-base: 14px;
+  --fs-2xs: 12px; --fs-sm: 12px; --fs-md: 13px; --fs-base: 14px;
   --fs-lg: 16px; --fs-xl: 20px; --fs-2xl: 22px; --fs-hero: 30px;
   --lh-body: 1.5; --lh-tight: 1.3;
   --ls-caps: .04em;
@@ -140,6 +140,9 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .logout:hover { border-color: var(--red); }
 .grant-form { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .diag-plain { font-size: var(--fs-lg); line-height: var(--lh-body); margin: 0; }
+/* Bottom disclaimer: one step larger than a .note for readability — it is
+   the safety guidance users must not miss. */
+.diag-view > .note { font-size: var(--fs-md); }
 .diag-list { margin: 0; padding-left: 20px; font-size: var(--fs-lg); line-height: var(--lh-body); }
 .diag-list li { margin: 4px 0; }
 
