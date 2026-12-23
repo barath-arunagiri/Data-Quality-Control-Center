@@ -8,17 +8,17 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=23">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=24">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
        The chip selector component (.chipsel*) lives in style.css and is shared
        with the user-management form. */
     a.brand { text-decoration: none; }
-    a.brand:visited { color: var(--accent); }
+    a.brand:visited { color: var(--navy); }
     .navdom-wrap { position: relative; }
     .navdom-panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 70; }
-    .navdom-panel .navdom-sel { display: flex; gap: 6px; align-items: flex-start; background: #ffffff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: 340px; }
+    .navdom-panel .navdom-sel { display: flex; gap: 6px; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: 340px; }
     .navdom-panel .navdom-sel .chipsel { flex: 0 1 360px; min-width: 200px; }
     .modal-head-right { display: flex; gap: 8px; align-items: center; }
     @media (max-width: 640px) {

@@ -120,12 +120,12 @@
         <text x="30" y="12" text-anchor="end">{{ ymax }}%</text>
         <text x="30" y="67" text-anchor="end">{{ (((ymin + ymax) / 2) // 1) | int }}%</text>
         <text x="30" y="120" text-anchor="end">{{ ymin }}%</text>
-        <polygon points="{{ ns.firstx }},120 {{ ns.pts }} {{ ns.lastx }},120" fill="rgba(47,111,237,.08)"/>
-        <polyline points="{{ ns.pts }}" fill="none" stroke="#2f6fed" stroke-width="2" stroke-linejoin="round"/>
+        <polygon points="{{ ns.firstx }},120 {{ ns.pts }} {{ ns.lastx }},120" fill="rgba(37,99,235,.08)"/>
+        <polyline points="{{ ns.pts }}" fill="none" stroke="#2563eb" stroke-width="2" stroke-linejoin="round"/>
         {% for c in chart %}
           {% set x = (36 + loop.index0 * 476 / (chart|length - 1)) | round(1) %}
           {% set y = (8 + (1 - (c.score - ymin) / (ymax - ymin)) * 112) | round(1) %}
-          <circle cx="{{ x }}" cy="{{ y }}" r="3" fill="#2f6fed"><title>{{ c.day }} — {{ fmt_pct(c.score) }}</title></circle>
+          <circle cx="{{ x }}" cy="{{ y }}" r="3" fill="#2563eb"><title>{{ c.day }} — {{ fmt_pct(c.score) }}</title></circle>
           {% if loop.index0 % 2 == 0 or loop.last %}<text x="{{ x }}" y="136" text-anchor="{% if loop.first %}start{% elif loop.last %}end{% else %}middle{% endif %}">{{ c.day[5:] }}</text>{% endif %}
         {% endfor %}
       </svg>
