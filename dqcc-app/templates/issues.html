@@ -54,13 +54,13 @@
   <div class="table-scroll">
   <table class="grid" id="issues-table" data-sortable>
     <colgroup>
-      <col style="width: 9%">
-      <col style="width: 20%">
-      <col style="width: 16%">
+      <col style="width: 8%">
+      <col style="width: 18%">
+      <col style="width: 14%">
+      <col style="width: 11%">
       <col style="width: 11%">
       <col style="width: 12%">
-      <col style="width: 13%">
-      <col style="width: 19%">
+      <col style="width: 26%">
     </colgroup>
     <thead><tr><th data-sort-key="severity" data-sort-type="rank" title="Sort by severity">Severity {{ sort_ind() }}</th><th data-sort-key="summary" title="Sort by summary">Summary {{ sort_ind() }}</th><th data-sort-key="table" title="Sort by table">Table · Column · Rule {{ sort_ind() }}</th><th data-sort-key="detected" data-sort-type="date" title="Sort by detection date">Detected {{ sort_ind() }}</th><th data-sort-key="state" data-sort-type="rank" title="Sort by issue status">Status {{ sort_ind() }}</th><th data-sort-key="assignee" title="Sort by assignee">Assigned To {{ sort_ind() }}</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
@@ -145,14 +145,15 @@
 {% block head %}
 <style>
   /* Column alignment: fixed widths so every row lines up, cells top-aligned,
-     and the Actions column stacks left-aligned (Diagnose above the form)
-     instead of right-aligned. Filter combo matches select sizing. */
+     Actions left-aligned and wide enough for a compact 2-column control grid
+     (status + assignee on one line, note + save on the next) instead of a
+     tall single-file stack. Filter combo matches select sizing. */
   #issues-table { table-layout: fixed; }
   #issues-table th, #issues-table td { vertical-align: top; }
   #issues-table th.action-col, #issues-table td.action-col { text-align: left; }
-  .issue-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0 0; }
-  .issue-form .dqcombo { flex: 1 1 150px; min-width: 140px; }
-  .issue-form input[type=text] { width: 110px; }
+  .issue-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center; margin: 6px 0 0; }
+  .issue-form select, .issue-form input[type=text] { width: 100%; margin: 0; }
+  .issue-form .dqcombo { min-width: 0; }
   .alert-filters .dqcombo-btn { font-size: var(--fs-md); padding: 4px 8px; }
 </style>
 {% endblock %}

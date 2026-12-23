@@ -75,14 +75,15 @@
 
 {% block head %}
 <style>
-  /* Form alignment: consistent column grids (2-col pairs, 3-col context
-     row), even gaps, full-width controls, single column on narrow viewports. */
-  .at-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  /* Form alignment: the panel fills the content width, grid rows are evenly
+     spaced, controls are full-width boxed, and the table picker stays short
+     enough for the page to fit the viewport. Single column under 720px. */
+  .discover-panel { max-width: none; }
+  .at-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
   .at-grid-3 { grid-template-columns: 1fr 1fr 1fr; }
-  #at-tables { width: 100%; min-height: 150px; margin: 0; }
-  .discover-panel { max-width: 860px; }
+  #at-tables { width: 100%; min-height: 110px; margin: 0; }
   .discover-panel .modal-field input, .discover-panel .modal-field select { box-sizing: border-box; }
-  .discover-panel .actions { margin-top: 16px; }
+  .discover-panel .actions { margin-top: 4px; }
   @media (max-width: 720px) { .at-grid, .at-grid-3 { grid-template-columns: 1fr; } }
 </style>
 {% endblock %}

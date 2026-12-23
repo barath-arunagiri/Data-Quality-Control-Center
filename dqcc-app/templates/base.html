@@ -653,6 +653,24 @@
   // restored so the spinner never runs indefinitely; a bfcache pageshow
   // restore covers the Back button (no duplicate indicators: the run-progress
   // spinner is a separate component that never shows during navigation).
+  // Perceived page-switch speed: hovering or focusing a sidebar link for a
+  // moment prefetches the target page, which warms the server's short-TTL
+  // metadata caches so the actual click renders from a hot cache.
+  (function () {
+    var t = null;
+    Array.prototype.forEach.call(document.querySelectorAll('.side-link'), function (a) {
+      var href = a.getAttribute('href') || '';
+      function warm() {
+        if (!href || href === location.pathname) return;
+        t = setTimeout(function () { try { fetch(href, { priority: 'low' }); } catch (e) {} }, 150);
+      }
+      function cancel() { if (t) { clearTimeout(t); t = null; } }
+      a.addEventListener('mouseenter', warm);
+      a.addEventListener('focus', warm);
+      a.addEventListener('mouseleave', cancel);
+      a.addEventListener('blur', cancel);
+    });
+  })();
   (function () {
     var links = document.querySelectorAll('.side-link');
     var main = document.querySelector('main');

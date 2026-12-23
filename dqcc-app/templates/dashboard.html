@@ -148,16 +148,23 @@
 
 {% block head %}
 <style>
-  .donut-wrap { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; padding: 8px 0; }
-  .donut { width: 150px; height: 150px; border-radius: 50%; position: relative; flex: 0 0 auto; }
-  .donut-hole { position: absolute; inset: 27px; background: #fff; border-radius: 50%; display: grid; place-content: center; text-align: center; }
+  /* Compact vertical rhythm so the dashboard fits the viewport without
+     scrolling: tighter hero/KPI/panel spacing and a slightly smaller donut. */
+  .hero { margin: 0 0 10px; }
+  .kpis { gap: 12px; margin-bottom: 12px; }
+  .kpi { padding: 10px 14px; }
+  .kpi .value { margin: 4px 0; }
+  section.panel { padding: 14px 16px; margin-bottom: 0; }
+  .donut-wrap { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; padding: 4px 0; }
+  .donut { width: 130px; height: 130px; border-radius: 50%; position: relative; flex: 0 0 auto; }
+  .donut-hole { position: absolute; inset: 23px; background: #fff; border-radius: 50%; display: grid; place-content: center; text-align: center; }
   .donut-hole b { font-size: var(--fs-2xl); }
   .donut-hole span { font-size: var(--fs-2xs); color: var(--muted); }
   .donut-legend { display: grid; gap: 8px; }
   .trend-side { flex: 1 1 320px; min-width: 280px; text-align: center; }
   .trend-side-head { font-weight: 600; font-size: 14px; margin: 0 0 6px; }
   .trend-side-head span { color: #667085; font-weight: 400; font-size: 12px; }
-  .trend-side svg { width: 100%; max-width: 780px; height: auto; display: block; margin: 0 auto; }
+  .trend-side svg { width: 100%; max-width: 640px; height: auto; display: block; margin: 0 auto; }
   .trend-side text { font-size: 10px; fill: #667085; }
   .trend-side .tgrid { stroke: #e8ebf0; stroke-width: 1; }
   @media (max-width: 720px) { .trend-side { flex-basis: 100%; } }
