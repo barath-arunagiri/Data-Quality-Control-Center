@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import chevron_right, chevron_down %}
 {% block content %}
 
 {% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}
@@ -271,7 +272,7 @@
   <div class="tree" id="mon-objects">
     {% for cat in tree %}
     <details class="tree-cat" open>
-      <summary class="tree-node"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ cat.name }}
+      <summary class="tree-node disc">{{ chevron_right(14, 'disc-chev') }} <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ cat.name }}
         <span class="note">{{ cat.stats.tables }} table{{ 's' if cat.stats.tables != 1 }}</span>
         {% if cat.stats.score is not none %}{% set ch = health(cat.stats.score) %}<span class="pill {{ ch[1] }}">{{ fmt_pct(cat.stats.score) }}</span>{% else %}<span class="pill err">Not yet scored</span>{% endif %}
         <span class="note">{{ cat.stats.fails }} failing check{{ 's' if cat.stats.fails != 1 }}</span>
@@ -279,7 +280,7 @@
       </summary>
       {% for sch in cat.schemas %}
       <details class="tree-schema" open>
-        <summary class="tree-node indent"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ sch.name }}
+        <summary class="tree-node indent disc">{{ chevron_right(14, 'disc-chev') }} <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ sch.name }}
           <span class="note">{{ sch.stats.tables }} table{{ 's' if sch.stats.tables != 1 }}</span>
           {% if sch.stats.score is not none %}{% set sh2 = health(sch.stats.score) %}<span class="pill {{ sh2[1] }}">{{ fmt_pct(sch.stats.score) }}</span>{% else %}<span class="note">not yet scored</span>{% endif %}
         </summary>
@@ -294,7 +295,7 @@
           <span><span class="pill {{ th[1] }}">{{ th[0] }}</span> · {{ fmt_pct(per_table[r.table_name].score) }}</span>
           <span>{{ per_table[r.table_name].counts['fail'] }} failed checks</span>
           <span>{% if r.table_name in fresh %}{{ fresh[r.table_name] }}d · <span class="chip {{ 'ok' if fresh[r.table_name] <= sla_days else 'bad' }}">{{ 'Within SLA' if fresh[r.table_name] <= sla_days else 'SLA breach' }}</span>{% else %}freshness n/a{% endif %}</span>
-          <span class="note">{% if r.table_name in last_ago %}last run {{ last_ago[r.table_name] }}{% else %}no runs yet{% endif %} · inspect ↓</span>
+          <span class="note">{% if r.table_name in last_ago %}last run {{ last_ago[r.table_name] }}{% else %}no runs yet{% endif %} · inspect {{ chevron_down(12) }}</span>
         </div>
         <div class="inspector-slot" id="insp-{{ r.table_name }}" hidden></div>
         {% endfor %}
@@ -328,7 +329,7 @@
     </div>
     <div class="modal-body">
       <ol class="steps note">
-        <li>Pick catalog → schema → table (only tables the app can read are selectable).</li>
+        <li>Pick catalog {{ chevron_right(12) }} schema {{ chevron_right(12) }} table (only tables the app can read are selectable).</li>
         <li>Add business context — domain and load type are required; owner, purpose and grain describe the table.</li>
         <li>Register — the table appears under Monitored Tables in the workspace.</li>
       </ol>

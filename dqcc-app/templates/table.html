@@ -1,7 +1,8 @@
 {% extends "_bare.html" if fragment else "base.html" %}
+{% from "_icons.html" import arrow_left, chevron_right %}
 {% block content %}
 
-{% if not fragment %}<h1 class="table-title">{{ table }} <a class="back" href="/">← Dashboard</a></h1>{% endif %}
+{% if not fragment %}<h1 class="table-title">{{ table }} <a class="back" href="/" title="Back to the Dashboard">{{ arrow_left(16) }} Dashboard</a></h1>{% endif %}
 
 {% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} completed — results below.</div>{% endif %}
 {% if request.args.get('added') %}<div class="banner ok">Monitor {{ request.args.get('added') }} added as PENDING — review below, then Deploy.</div>{% endif %}
@@ -87,7 +88,7 @@
   </table>
   </div>
   <details class="sqlbox">
-    <summary>Read-only: generated SQL for each monitor</summary>
+    <summary class="disc">{{ chevron_right(14, 'disc-chev') }} Read-only: generated SQL for each monitor</summary>
     {% for m in monitors %}
       <div class="sqlitem"><strong>{{ m.monitor_id }}</strong>
         <button class="btn copy-sql" data-target="sql-{{ m.monitor_id }}">Copy</button>
@@ -242,7 +243,7 @@
       <div><span class="dg-label">Severity</span> {{ m.severity }}</div>
     </div>
     <details class="sqlitem">
-      <summary>Technical details — configuration JSON and generated SQL</summary>
+      <summary class="disc">{{ chevron_right(14, 'disc-chev') }} Technical details — configuration JSON and generated SQL</summary>
       <pre class="config-json" id="cfg-{{ m.monitor_id }}">{{ m.config_json }}</pre>
       <pre id="sql-{{ m.monitor_id }}">{{ m.sql }}</pre>
     </details>

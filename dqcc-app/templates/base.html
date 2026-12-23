@@ -1,3 +1,4 @@
+{% from "_icons.html" import chevron_down, chevron_right %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -6,8 +7,8 @@
   <title>DQCC — Data Quality Control Center</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=16">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=17">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -40,7 +41,7 @@
       <button type="button" class="btn navdom-trigger" id="navdom-trigger" onclick="dqccDomToggle()"
               aria-expanded="false" aria-controls="navdom-panel"
               title="Filter monitored tables, checks, alerts, issues and trends by domain{% if not nav_all %} — selected: {{ nav_sel|join(', ') }}{% endif %}">
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.4c.4 0 .78.16 1.06.44l7.1 7.1a1.5 1.5 0 0 1 0 2.12l-3.5 3.5a1.5 1.5 0 0 1-2.12 0l-7.1-7.1A1.5 1.5 0 0 1 1 6.9V2.5zm2.75.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5z"/></svg> Domains: {{ 'All' if nav_all else nav_sel|length ~ ' selected' }} ▾
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.4c.4 0 .78.16 1.06.44l7.1 7.1a1.5 1.5 0 0 1 0 2.12l-3.5 3.5a1.5 1.5 0 0 1-2.12 0l-7.1-7.1A1.5 1.5 0 0 1 1 6.9V2.5zm2.75.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5z"/></svg> Domains: {{ 'All' if nav_all else nav_sel|length ~ ' selected' }} {{ chevron_down(16) }}
       </button>
       <div class="navdom-panel" id="navdom-panel" hidden>
         <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
@@ -80,7 +81,7 @@
                 aria-expanded="false" aria-controls="prof-drop"
                 title="Account — signed in as {{ current_user }}">
           <span class="prof-avatar">{{ (current_user_name or '?')[0]|upper }}</span>
-          <svg class="prof-caret" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="currentColor"><path d="M4 6l4 4 4-4z"/></svg>
+          {{ chevron_down(16, 'prof-caret') }}
         </button>
         <div class="prof-drop" id="prof-drop" hidden>
           <div class="prof-id">
@@ -90,7 +91,7 @@
           </div>
           {% if role_spec %}
           <details class="prof-role">
-            <summary>What can this role do?</summary>
+            <summary class="disc">{{ chevron_right(14, 'disc-chev') }} What can this role do?</summary>
             <div class="access-meta">
               <div><span>Signed in as</span><strong>{{ current_user }}</strong></div>
               <div><span>Authorized domains</span><strong>{{ user_domains_label }}</strong></div>

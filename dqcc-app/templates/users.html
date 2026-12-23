@@ -1,10 +1,11 @@
 {% extends "_bare.html" if fragment else "base.html" %}
+{% from "_icons.html" import arrow_left %}
 {% block content %}
 <div class="panel">
   <div class="panel-head">
     <h1>User Management</h1>
     <div class="row-actions">
-      {% if not fragment %}<a class="btn" href="/" title="Back to the Dashboard">← Back to Dashboard</a>{% endif %}
+      {% if not fragment %}<a class="btn" href="/" title="Back to the Dashboard">{{ arrow_left(16) }} Back to Dashboard</a>{% endif %}
       <button type="button" class="primary" onclick="umAdd()">+ Add User</button>
     </div>
   </div>

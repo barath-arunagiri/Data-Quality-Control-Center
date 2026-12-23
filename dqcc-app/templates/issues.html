@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_icons.html" import chevron_right %}
 {% block content %}
 {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
 {% if error %}<div class="banner error">{{ error }}</div>{% endif %}
@@ -6,7 +7,7 @@
 <section class="panel">
   <div class="panel-head">
     <h2>Active Alerts</h2>
-    <span class="note">Persistent issue lifecycle: Open → Assigned → In Progress → Pending Revalidation → Resolved.
+    <span class="note">Persistent issue lifecycle: Open {{ chevron_right(12) }} Assigned {{ chevron_right(12) }} In Progress {{ chevron_right(12) }} Pending Revalidation {{ chevron_right(12) }} Resolved.
       Resolution is revalidation-gated — the check must pass again first; resolved issues reopen automatically
       when the check fails again; execution errors never create issues.</span>
   </div>
