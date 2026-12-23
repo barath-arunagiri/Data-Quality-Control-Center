@@ -582,3 +582,23 @@ details[open] > summary .disc-chev { transform: rotate(90deg); }
 .navdom-trigger[aria-expanded="true"] .ic { transform: rotate(180deg); }
 .prof-btn[aria-expanded="true"] .prof-caret { transform: rotate(180deg); }
 
+/* ---- Accessibility: reduced motion + focus indicators ---- */
+/* Respect prefers-reduced-motion: decorative animation and transitions
+   (spin/slide keyframes, caret and disclosure rotations) collapse to
+   their end state so nothing is lost, only the motion is removed. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* One consistent keyboard-focus indicator app-wide: the DQCC accent ring.
+   :focus-visible restricts it to keyboard/AT navigation so mouse clicks
+   stay clean. Placed last so it also restores focus visibility in the
+   chip/combo search inputs that set outline: none. */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:focus:not(:focus-visible) { outline: none; }
+
