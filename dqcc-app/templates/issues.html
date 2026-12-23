@@ -7,9 +7,7 @@
 <section class="panel">
   <div class="panel-head">
     <h2>Active Alerts</h2>
-    <span class="note">Persistent issue lifecycle: Open {{ chevron_right(12) }} Assigned {{ chevron_right(12) }} In Progress {{ chevron_right(12) }} Pending Revalidation {{ chevron_right(12) }} Resolved.
-      Resolution is revalidation-gated — the check must pass again first; resolved issues reopen automatically
-      when the check fails again; execution errors never create issues.</span>
+    <span class="note">Open {{ chevron_right(12) }} Assigned {{ chevron_right(12) }} In Progress {{ chevron_right(12) }} Pending Revalidation {{ chevron_right(12) }} Resolved — a resolved issue reopens if the check fails again.</span>
   </div>
   <form method="get" action="/issues" class="alert-filters">
     <label for="flt-t">Table</label>
@@ -54,7 +52,16 @@
   </form>
   {% if rows %}
   <div class="table-scroll">
-  <table class="grid" data-sortable>
+  <table class="grid" id="issues-table" data-sortable>
+    <colgroup>
+      <col style="width: 9%">
+      <col style="width: 20%">
+      <col style="width: 16%">
+      <col style="width: 11%">
+      <col style="width: 12%">
+      <col style="width: 13%">
+      <col style="width: 19%">
+    </colgroup>
     <thead><tr><th data-sort-key="severity" data-sort-type="rank" title="Sort by severity">Severity {{ sort_ind() }}</th><th data-sort-key="summary" title="Sort by summary">Summary {{ sort_ind() }}</th><th data-sort-key="table" title="Sort by table">Table · Column · Rule {{ sort_ind() }}</th><th data-sort-key="detected" data-sort-type="date" title="Sort by detection date">Detected {{ sort_ind() }}</th><th data-sort-key="state" data-sort-type="rank" title="Sort by issue status">Status {{ sort_ind() }}</th><th data-sort-key="assignee" title="Sort by assignee">Assigned To {{ sort_ind() }}</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
     {% for r in rows %}
@@ -132,14 +139,20 @@
   </table>
   </div>
   {% else %}<p class="empty">No issues match the current filters.</p>{% endif %}
-  <p class="note">Issues persist in dqcc_config.quality_issues; every transition (system reopens, revalidations and human updates) is audited in dqcc_config.issue_history.</p>
 </section>
 {% endblock %}
 
 {% block head %}
 <style>
-  .issue-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
-  .issue-form .dqcombo { min-width: 170px; }
-  .issue-form input[type=text] { width: 130px; }
+  /* Column alignment: fixed widths so every row lines up, cells top-aligned,
+     and the Actions column stacks left-aligned (Diagnose above the form)
+     instead of right-aligned. Filter combo matches select sizing. */
+  #issues-table { table-layout: fixed; }
+  #issues-table th, #issues-table td { vertical-align: top; }
+  #issues-table th.action-col, #issues-table td.action-col { text-align: left; }
+  .issue-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0 0; }
+  .issue-form .dqcombo { flex: 1 1 150px; min-width: 140px; }
+  .issue-form input[type=text] { width: 110px; }
+  .alert-filters .dqcombo-btn { font-size: var(--fs-md); padding: 4px 8px; }
 </style>
 {% endblock %}

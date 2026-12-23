@@ -1,4 +1,4 @@
-{% from "_icons.html" import chevron_down, chevron_right, tag, settings, x, home, bell, sparkles, gauge, compass %}
+{% from "_icons.html" import chevron_down, chevron_right, tag, settings, x, home, bell, gauge, compass %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -39,7 +39,6 @@
   <nav class="side-nav" aria-label="Primary navigation">
     <a class="side-link{% if request.path == '/' %} active{% endif %}" href="/" {% if request.path == '/' %}aria-current="page"{% endif %} title="Dashboard — DQ score, checks and quality overview">{{ home(16) }}<span>Dashboard</span></a>
     <a class="side-link{% if request.path == '/issues' %} active{% endif %}" href="/issues" {% if request.path == '/issues' %}aria-current="page"{% endif %} title="Active Alerts — persistent issue lifecycle with filters and assignment">{{ bell(16) }}<span>Active Alerts</span></a>
-    <a class="side-link{% if '/diagnose/' in request.path %} active{% endif %}" href="/issues" title="AI Diagnosis — open an alert or issue and run the AI-assisted root-cause diagnosis">{{ sparkles(16) }}<span>AI Diagnosis</span></a>
     <a class="side-link{% if request.path == '/monitors' %} active{% endif %}" href="/monitors" {% if request.path == '/monitors' %}aria-current="page"{% endif %} title="Monitor Configuration — monitored tables with per-table monitors and schedules">{{ gauge(16) }}<span>Monitor Configuration</span></a>
     {% if can_author %}
     <a class="side-link{% if request.path == '/discover' %} active{% endif %}" href="/discover" {% if request.path == '/discover' %}aria-current="page"{% endif %} title="Data Discovery — discover and register a workspace table for monitoring">{{ compass(16) }}<span>Data Discovery</span></a>
@@ -157,12 +156,6 @@
 {% if request.args.get('synced') %}<div class="banner ok">Cached catalog, registration and domain data refreshed.</div>{% endif %}
 {% block content %}{% endblock %}
 </main>
-{% if current_user %}
-<footer class="foot">
-  AI output is suggestion-only; no data or configuration changes without explicit human confirmation.
-  Alerts are derived from check results; roles are enforced at login.
-</footer>
-{% endif %}
 </div>
 </div>
 <!-- Full-screen Data Quality Diagnosis view (replaces the former centered
