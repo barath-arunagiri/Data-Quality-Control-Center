@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import chevron_right, chevron_down, sort_ind, folder, database, x %}
+{% from "_icons.html" import chevron_right, chevron_down, sort_ind, folder, database, x, trophy, circle_check, triangle_alert, bell, clock, arrow_right %}
 {% block content %}
 
 {% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}
@@ -15,38 +15,46 @@
 {% if request.args.get('edit-deployed') %}<div class="banner ok">Proposed changes for {{ request.args.get('edit-deployed') }} deployed — the DQ score recomputes on the next run.</div>{% endif %}
 {% if request.args.get('edit-discarded') %}<div class="banner ok">Proposed changes for {{ request.args.get('edit-discarded') }} discarded — the active configuration is unchanged.</div>{% endif %}
 {% if request.args.get('removed') %}<div class="banner ok">Monitor {{ request.args.get('removed') }} removed — it no longer executes or scores (kept for audit).</div>{% endif %}
-{% if sel is not none and sel|length == 0 %}<div class="banner error">No domains selected — pick domains in the top bar or choose “All authorized domains”.</div>{% endif %}
+{% if sel is not none and sel|length == 0 %}<div class="banner error">No domains selected — pick domains in the app bar or choose “All authorized domains”.</div>{% endif %}
+
+<div class="hero">
+  <div>
+    <h1>Welcome to DQCC</h1>
+    <p class="hero-tag">Monitor. Analyze. Ensure Data Quality.</p>
+  </div>
+  <span class="upd-pill" id="upd-pill" title="Page loaded at (browser time)">{{ clock(14) }}<span id="upd-txt">Last Updated: …</span></span>
+</div>
 
 <section class="kpis">
-  <div class="kpi">
-    <div class="label">Overall DQ score</div>
+  <div class="kpi tint-blue">
+    <div class="kpi-top"><span class="kpi-ic blue">{{ trophy(16) }}</span><span class="label">Overall DQ score</span></div>
     <div class="value">{{ fmt_pct(overall.score) }}</div>
     {% set hl = health(overall.score) %}
     <div class="sub"><span class="pill {{ hl[1] }}">{{ hl[0] }}</span></div>
     <div class="sub">7-day avg: {{ fmt_pct(week_avg) }} · earned weight / total weight × 100</div>
   </div>
-  <div class="kpi">
-    <div class="label">Healthy checks</div>
+  <div class="kpi tint-green">
+    <div class="kpi-top"><span class="kpi-ic green">{{ circle_check(16) }}</span><span class="label">Healthy checks</span></div>
     <div class="value ok">{{ overall.counts['pass'] }}</div>
     <div class="sub">of {{ overall.counts.values()|sum }} checks passed in the latest run</div>
   </div>
-  <div class="kpi">
-    <div class="label">Issues needing attention</div>
+  <div class="kpi tint-amber">
+    <div class="kpi-top"><span class="kpi-ic amber">{{ triangle_alert(16) }}</span><span class="label">Issues needing attention</span></div>
     <div class="value {{ 'breach' if overall.counts['fail'] + overall.counts['warning'] > 0 else 'ok' }}">{{ overall.counts['fail'] + overall.counts['warning'] }}</div>
     <div class="sub">{{ overall.counts['fail'] }} failing · {{ overall.counts['warning'] }} close to the limit</div>
   </div>
-  <div class="kpi">
-    <div class="label">Open alerts</div>
+  <div class="kpi tint-red">
+    <div class="kpi-top"><span class="kpi-ic red">{{ bell(16) }}</span><span class="label">Open alerts</span></div>
     <div class="value">{{ alerts|length }}</div>
     <div class="sub">{{ alerts|selectattr('severity','equalto','CRITICAL')|list|length }} critical · {{ alerts|selectattr('severity','equalto','WARNING')|list|length }} warning</div>
   </div>
-  <div class="kpi">
-    <div class="label">Tables monitored</div>
+  <div class="kpi tint-blue">
+    <div class="kpi-top"><span class="kpi-ic blue">{{ database(14) }}</span><span class="label">Tables monitored</span></div>
     <div class="value">{{ tables|length }}</div>
     <div class="sub">{{ catalog }}.{{ schema }} · {{ checks_24h }} checks run in 24h</div>
   </div>
-  <div class="kpi">
-    <div class="label">Freshness SLA ({{ sla_days }}d)</div>
+  <div class="kpi tint-blue">
+    <div class="kpi-top"><span class="kpi-ic blue">{{ clock(16) }}</span><span class="label">Freshness SLA ({{ sla_days }}d)</span></div>
     <div class="value {% if fresh %}{{ 'ok' if fresh_ok else 'breach' }}{% endif %}">{% if fresh %}{{ 'OK' if fresh_ok else 'BREACH' }}{% else %}—{% endif %}</div>
     <div class="sub">{% for t, d in fresh.items() %}{{ t }}: {{ d }}d{% if not loop.last %} · {% endif %}{% endfor %}</div>
   </div>
@@ -89,8 +97,8 @@
     {% set df = (donut['pass'] + donut['warning'] + donut['fail'])|round(1) %}
     <div class="donut" role="img"
          aria-label="Latest-run check distribution: {{ overall.counts['pass'] }} pass, {{ overall.counts['warning'] }} warning, {{ overall.counts['fail'] }} fail, {{ overall.counts['execution_error'] }} not run (errors)"
-         style="background: conic-gradient(#28a745 0% {{ donut['pass'] }}%, #f5a623 {{ donut['pass'] }}% {{ dw }}%, #dc3545 {{ dw }}% {{ df }}%, #98a2b3 {{ df }}% 100%)">
-      <div class="donut-hole"><b>{{ fmt_pct(overall.score) }}</b><span>DQ score</span></div>
+         style="background: conic-gradient(var(--green) 0% {{ donut['pass'] }}%, var(--amber) {{ donut['pass'] }}% {{ dw }}%, var(--red) {{ dw }}% {{ df }}%, #94a3b8 {{ df }}% 100%)">
+      <div class="donut-hole"><b>{{ fmt_pct(overall.score) }}</b><span>Overall DQ Score</span></div>
     </div>
     <div class="donut-legend">
       <span class="badge pass">Pass {{ overall.counts['pass'] }} · {{ donut['pass'] }}%</span>
@@ -237,7 +245,7 @@
           {% else %}{{ a.assigned_to or '—' }}{% endif %}
         </td>
         <td data-label="Actions" class="action-col">
-          <button class="btn" type="button" onclick="dqccDiagOpen('{{ a.table }}', '{{ a.monitor_id }}')">Diagnose Issue</button>
+          <button class="btn btn-icon" type="button" onclick="dqccDiagOpen('{{ a.table }}', '{{ a.monitor_id }}')" aria-label="Diagnose issue for {{ a.table }}" title="Diagnose Issue">{{ arrow_right(16) }}</button>
         </td>
       </tr>
     {% endfor %}
@@ -410,8 +418,8 @@
   .donut-wrap { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; padding: 8px 0; }
   .donut { width: 150px; height: 150px; border-radius: 50%; position: relative; flex: 0 0 auto; }
   .donut-hole { position: absolute; inset: 27px; background: #fff; border-radius: 50%; display: grid; place-content: center; text-align: center; }
-  .donut-hole b { font-size: var(--fs-xl); }
-  .donut-hole span { font-size: var(--fs-2xs); color: #667085; }
+  .donut-hole b { font-size: var(--fs-2xl); }
+  .donut-hole span { font-size: var(--fs-2xs); color: var(--muted); }
   .donut-legend { display: grid; gap: 8px; }
   .trend-side { flex: 1 1 320px; min-width: 280px; text-align: center; }
   .trend-side-head { font-weight: 600; font-size: 14px; margin: 0 0 6px; }
@@ -795,5 +803,19 @@
         .catch(() => {});
     }
   })();
+
+  // Sidebar "Data Discovery" deep link: /#discover opens the Add Table
+  // (discover & register) modal when the dashboard is the landing page.
+  // Guarded: openAddTable is author-gated markup, so it may not exist.
+  function dqccOpenDiscover() {
+    if (location.hash !== '#discover') return;
+    if (typeof openAddTable === 'function') { try { openAddTable(); } catch (err) { /* gated */ } }
+  }
+  // Hero "Last Updated" pill: filled with the page-load time from the
+  // browser clock — display only, no backend change.
+  var upd = document.getElementById('upd-txt');
+  if (upd) upd.textContent = 'Last Updated: ' + new Date().toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  dqccOpenDiscover();
+  window.addEventListener('hashchange', dqccOpenDiscover);
 </script>
 {% endblock %}

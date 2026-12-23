@@ -1,4 +1,4 @@
-{% from "_icons.html" import chevron_down, chevron_right, tag, settings, x %}
+{% from "_icons.html" import chevron_down, chevron_right, tag, settings, x, home, bell, sparkles, gauge, compass %}
 <!doctype html>
 <html lang="en">
 <head>
@@ -8,14 +8,15 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=25">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=26">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
        The chip selector component (.chipsel*) lives in style.css and is shared
        with the user-management form. */
-    a.brand { text-decoration: none; }
-    a.brand:visited { color: var(--navy); }
+    /* App shell redesign: brand block and primary navigation live in the
+       navy sidebar (.side-* styles in style.css); the Domain dropdown panel
+       styles below are unchanged and now hang off the app bar. */
     .navdom-wrap { position: relative; }
     .navdom-panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 70; }
     .navdom-panel .navdom-sel { display: flex; gap: 6px; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: 340px; }
@@ -31,9 +32,27 @@
   {% block head %}{% endblock %}
 </head>
 <body>
-<header class="topbar">
-  <div class="topbar-main">
-    <a class="brand" href="/" title="DQCC workspace — back to the dashboard">DQCC <span>Data Quality Control Center</span></a>
+<div class="shell">
+<aside class="sidebar">
+  <a class="side-brand" href="/" title="DQCC workspace — back to the dashboard">DQCC<span>Data Quality Control Center</span></a>
+  {% if current_user %}
+  <nav class="side-nav" aria-label="Primary navigation">
+    <a class="side-link{% if request.path == '/' %} active{% endif %}" href="/" {% if request.path == '/' %}aria-current="page"{% endif %} title="Dashboard — DQ score, checks, alerts and monitored tables">{{ home(16) }}<span>Dashboard</span></a>
+    <a class="side-link{% if request.path == '/issues' %} active{% endif %}" href="/issues" {% if request.path == '/issues' %}aria-current="page"{% endif %} title="Active Alerts — persistent issue lifecycle with filters and assignment">{{ bell(16) }}<span>Active Alerts</span></a>
+    <a class="side-link{% if '/diagnose/' in request.path %} active{% endif %}" href="/issues" title="AI Diagnosis — open an alert or issue and run the AI-assisted root-cause diagnosis">{{ sparkles(16) }}<span>AI Diagnosis</span></a>
+    <a class="side-link" href="/#mon-objects" title="Monitor Configuration — monitored tables with per-table monitors and schedules">{{ gauge(16) }}<span>Monitor Configuration</span></a>
+    <a class="side-link" href="/#discover" title="Data Discovery — discover and register a workspace table for monitoring">{{ compass(16) }}<span>Data Discovery</span></a>
+    {% if is_admin %}
+    <a class="side-link{% if request.path == '/users' %} active{% endif %}" href="/users" {% if request.path == '/users' %}aria-current="page"{% endif %} title="Settings — User Management (Platform Admin)" aria-label="Settings — open User Management">{{ settings(16) }}<span>Settings</span></a>
+    {% endif %}
+  </nav>
+  <div class="side-foot">Powered by DataPattern.ai</div>
+  {% endif %}
+</aside>
+<div class="mainbar">
+{% if current_user %}
+<header class="appbar">
+  <div class="appbar-main">
     {% if current_user and nav_domains %}
     {% set ns_j = '' if nav_sel is none else nav_sel|join(',') %}
     {% set nav_all = ns_j in ('', '__all__', 'all') %}
@@ -60,19 +79,11 @@
       </div>
     </div>
     {% endif %}
-    {# unified single-page workspace: no separate page tabs — the dashboard
-       is home; Platform Admin reaches User Management via the Settings icon #}
-    <div class="topbar-right">
+    {# appbar right cluster: account menu. Settings moved to the sidebar;
+       Platform Admin authorization stays enforced server-side on /users. #}
+    <div class="appbar-right">
       {% if current_user %}
-      {# Settings (Phase 1): Platform Admin only — direct link to the existing
-         dedicated User Management page; authorization stays enforced server-side. #}
-      {% if is_admin %}
-      <a class="gear-btn" href="/users" title="Settings — User Management (Platform Admin)"
-         aria-label="Settings — open User Management">
-        {{ settings(16) }}
-        <span class="gear-label">Settings</span>
-      </a>
-      {% endif %}
+      {# Settings now lives in the sidebar (Platform Admin only). #}
       {# Profile icon (Phase 1): consolidated account dropdown — name, email,
          role, role details and Sign Out. All values come from the
          authenticated session; nothing is hardcoded. #}
@@ -115,8 +126,8 @@
       {% endif %}
     </div>
   </div>
-  {% if current_user %}
-  <div class="topbar-status">
+  <div class="appbar-status">
+    <span class="sys-pill" title="Application connected — data refreshes via Sync Now and scheduled runs"><span class="sys-dot" aria-hidden="true"></span>System Online</span>
     <span class="env-label" title="Last recorded check run (on demand or scheduled)">last sync {{ nav_last_ago or '—' }}</span>
     <span class="env-label" title="Tables with a stored schedule (reference only — runs are on demand or via the pipeline)">{{ nav_sched }} scheduled</span>
     <form method="post" action="/sync" class="inline-form" title="Refresh cached catalog, registration and domain data — never runs checks">
@@ -125,8 +136,8 @@
     </form>
     <span class="env-label">{{ catalog }}.{{ schema }}</span>
   </div>
-  {% endif %}
 </header>
+{% endif %}
 <main>
 {% if request.args.get('welcome') and current_user and role_spec %}
 <div class="banner ok welcome-banner">
@@ -144,6 +155,14 @@
 {% if request.args.get('synced') %}<div class="banner ok">Cached catalog, registration and domain data refreshed.</div>{% endif %}
 {% block content %}{% endblock %}
 </main>
+{% if current_user %}
+<footer class="foot">
+  AI output is suggestion-only; no data or configuration changes without explicit human confirmation.
+  Alerts are derived from check results; roles are enforced at login.
+</footer>
+{% endif %}
+</div>
+</div>
 <!-- Full-screen Data Quality Diagnosis view (replaces the former centered
      modal and drawer). Content loads asynchronously via ?fragment=1 into the
      scrollable body; the sticky header keeps the issue title and close
@@ -157,12 +176,7 @@
     <div class="diag-body" id="diag-body"></div>
   </div>
 </div>
-{% if current_user %}
-<footer class="foot">
-  AI output is suggestion-only; no data or configuration changes without explicit human confirmation.
-  Alerts are derived from check results; roles are enforced at login.
-</footer>
-{% endif %}
+
 <script>
   // DQCC shared UI helpers (wireframe fits: live filter + copy-to-clipboard)
   function dqccFilter(input, selector) {
@@ -633,30 +647,34 @@
       dqccDomClose(); dqccDiagClose(); dqccProfClose();
     }
   });
-  // Settings navigation loading state: clicking the header Settings button
-  // immediately swaps the main content area for the centered blue spinner
-  // (the existing .spin component, enlarged) while the User Management page
-  // loads over a full-page navigation — the new page replaces this one, so
-  // the spinner disappears the moment Settings finishes loading. The header
-  // stays visible throughout. No preventDefault, no delay: navigation starts
+  // Sidebar navigation loading state: clicking a sidebar link immediately
+  // swaps the main content area for the centered blue spinner (the existing
+  // .spin component, enlarged) while the target page loads over a full-page
+  // navigation — the new page replaces this one, so the spinner disappears
+  // the moment the page finishes loading. The navy sidebar and app bar stay
+  // visible throughout. No preventDefault, no delay: navigation starts
   // on the same click. Error handling: if the browser is still on this page
   // after the safety timeout the navigation failed — the original content is
   // restored so the spinner never runs indefinitely; a bfcache pageshow
   // restore covers the Back button (no duplicate indicators: the run-progress
   // spinner is a separate component that never shows during navigation).
   (function () {
-    var btn = document.querySelector('.gear-btn');
+    var links = document.querySelectorAll('.side-link');
     var main = document.querySelector('main');
-    if (!btn || !main) return;
+    if (!links.length || !main) return;
     var saved = null, timer = null;
     function dqccNavRestore() {
       if (timer) { clearTimeout(timer); timer = null; }
       if (saved) { main.replaceChildren(saved); saved = null; }
     }
-    btn.addEventListener('click', function (e) {
+    Array.prototype.forEach.call(links, function (btn) {
+      btn.addEventListener('click', function (e) {
       // Modifier / non-primary activations open a new tab and keep this
       // page — show no loading state for them.
       if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      // Same-page hash links (e.g. Data Discovery -> /#discover while
+      // already on the dashboard) do not reload — no loading state.
+      if ((btn.getAttribute('href') || '').split('#')[0] === location.pathname) return;
       if (saved) return; // loading state already active
       saved = document.createDocumentFragment();
       while (main.firstChild) saved.appendChild(main.firstChild);
@@ -668,11 +686,12 @@
       sp.className = 'spin';
       var lbl = document.createElement('span');
       lbl.className = 'nav-loading-label';
-      lbl.textContent = 'Loading Settings\u2026';
+      lbl.textContent = 'Loading\u2026';
       wrap.appendChild(sp);
       wrap.appendChild(lbl);
       main.appendChild(wrap);
       timer = setTimeout(dqccNavRestore, 10000);
+      });
     });
     window.addEventListener('pageshow', function (e) { if (e.persisted) dqccNavRestore(); });
   })();

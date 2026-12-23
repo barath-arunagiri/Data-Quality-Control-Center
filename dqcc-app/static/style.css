@@ -15,28 +15,60 @@
 }
 body { margin: 0; font-family: var(--font-ui); font-size: var(--fs-md); line-height: var(--lh-body); background: var(--bg); color: var(--text); }
 button, input, select, textarea, optgroup { font: inherit; }
-.topbar { background: var(--panel); border-bottom: 1px solid var(--line); }
-.topbar-main { display: flex; align-items: center; gap: 24px; padding: 14px 24px 10px; }
-.topbar-status { display: flex; align-items: center; gap: 18px; padding: 7px 24px; border-top: 1px solid var(--line); background: var(--soft-blue); flex-wrap: wrap; }
-.topbar-status .env-label { font-size: var(--fs-sm); }
-.topbar-status .btn { padding: 3px 10px; font-size: var(--fs-sm); }
-.topbar-status .navdom > summary { padding: 2px 8px; font-size: var(--fs-sm); }
-.topbar-status .inline-form { margin: 0; }
-.brand { font-size: 28px; font-weight: 700; color: var(--navy); letter-spacing: .2px; line-height: 1.1; }
-.brand span { font-size: var(--fs-md); color: var(--muted); font-weight: 400; margin-left: 10px; }
-.topbar nav a { color: var(--text); text-decoration: none; margin-right: 16px; }
+/* ---- App shell: navy sidebar + sticky app bar (screenshot redesign) ----
+   Sidebar carries the brand block, the six primary nav items and the
+   Powered-by footer; the app bar carries the Domain selector, the preserved
+   status strip (sync recency, scheduled count, Sync Now, catalog scope) and
+   the account menu. Colours come from the enterprise tokens. */
+.shell { display: flex; min-height: 100vh; }
+.sidebar { width: 232px; flex: 0 0 232px; background: linear-gradient(180deg, var(--navy) 0%, #0a1f47 100%); color: #fff; display: flex; flex-direction: column; padding: 18px 14px; position: sticky; top: 0; height: 100vh; }
+.side-brand { color: #fff; text-decoration: none; font-size: 24px; font-weight: 700; letter-spacing: .3px; line-height: 1.15; display: block; padding: 2px 8px 16px; border-bottom: 1px solid rgba(255,255,255,.14); margin-bottom: 14px; }
+.side-brand span { display: block; font-size: var(--fs-2xs); font-weight: 400; color: rgba(255,255,255,.66); margin-top: 3px; letter-spacing: .2px; }
+.side-brand:visited { color: #fff; }
+.side-nav { display: flex; flex-direction: column; gap: 4px; }
+.side-link { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; color: rgba(255,255,255,.82); text-decoration: none; font-size: var(--fs-base); font-weight: 500; white-space: nowrap; }
+.side-link .ic { flex: none; opacity: .9; }
+.side-link:hover { background: rgba(255,255,255,.10); color: #fff; }
+.side-link.active { background: var(--accent); color: #fff; }
+.side-link span { overflow: hidden; text-overflow: ellipsis; }
+.side-foot { margin-top: auto; padding: 12px 8px 2px; color: rgba(255,255,255,.5); font-size: var(--fs-2xs); }
+.mainbar { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mainbar > main { flex: 1; }
+.appbar { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 60; }
+.appbar-main { display: flex; align-items: center; gap: 20px; padding: 10px 24px; }
+.appbar-status { display: flex; align-items: center; gap: 18px; padding: 7px 24px; border-top: 1px solid var(--line); background: var(--soft-blue); flex-wrap: wrap; }
+.appbar-status .env-label { font-size: var(--fs-sm); }
+.appbar-status .btn { padding: 3px 10px; font-size: var(--fs-sm); }
+.appbar-status .inline-form { margin: 0; }
+.sys-pill { display: inline-flex; align-items: center; gap: 7px; color: var(--green); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.sys-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(26,127,55,.15); }
+/* Dashboard hero (Welcome to DQCC) */
+.hero { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 0 0 18px; }
+.hero h1 { font-size: var(--fs-hero); margin: 0 0 4px; }
+.hero-tag { margin: 0; color: var(--muted); font-size: var(--fs-base); }
+.upd-pill { display: inline-flex; align-items: center; gap: 7px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; color: var(--accent); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .meta { margin-left: auto; color: var(--muted); font-size: var(--fs-sm); }
 main { max-width: 1200px; margin: 24px auto; padding: 0 24px; }
 
 .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 20px; }
-.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.kpi.tint-blue { background: var(--soft-blue); border-color: transparent; }
+.kpi.tint-green { background: rgba(26,127,55,.10); border-color: transparent; }
+.kpi.tint-amber { background: rgba(154,103,0,.10); border-color: transparent; }
+.kpi.tint-red { background: rgba(207,34,46,.10); border-color: transparent; }
+.kpi-top { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+.kpi-ic { width: 30px; height: 30px; border-radius: 50%; background: var(--panel); display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 1px 3px rgba(30,41,59,.14); flex: none; }
+.kpi-ic.blue { color: var(--accent); }
+.kpi-ic.green { color: var(--green); }
+.kpi-ic.amber { color: var(--amber); }
+.kpi-ic.red { color: var(--red); }
 .kpi .label { color: var(--muted); font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: var(--ls-caps); }
 .kpi .value { font-size: var(--fs-hero); font-weight: 700; margin: 6px 0; }
 .kpi .value.ok { color: var(--green); }
 .kpi .value.breach { color: var(--red); }
 .kpi .sub { color: var(--muted); font-size: var(--fs-sm); }
 
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 20px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-bottom: 20px; box-shadow: 0 1px 2px rgba(30,41,59,.05); }
 .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
 /* Typography hierarchy: page/section headings 600, card headings 500,
    body 400, buttons and form labels 500 — Inter throughout (base.html). */
@@ -60,6 +92,7 @@ table.grid th { color: var(--muted); font-weight: 600; }
 .badge.INFO { background: rgba(37,99,235,.12); color: var(--accent); }
 
 .btn { display: inline-block; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: var(--fs-md); font-weight: 500; background: var(--panel); cursor: pointer; }
+.btn-icon { padding: 4px 8px; line-height: 1; }
 button { padding: 7px 16px; border-radius: 8px; border: 1px solid var(--line); background: #ffffff; color: var(--text); font-weight: 500; cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
 button.danger { background: transparent; border-color: var(--red); color: var(--red); }
@@ -102,8 +135,14 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .back { font-size: var(--fs-md); color: var(--muted); text-decoration: none; margin-left: 12px; }
 
 @media (max-width: 900px) {
-  .topbar-main { flex-wrap: wrap; row-gap: 10px; }
-  .topbar-right { margin-left: 0; }
+  .shell { display: block; }
+  .sidebar { position: static; width: auto; height: auto; padding: 12px 16px; }
+  .side-brand { padding: 0 4px 10px; border-bottom: none; margin-bottom: 8px; }
+  .side-brand span { display: inline; margin-left: 8px; }
+  .side-nav { flex-direction: row; overflow-x: auto; padding-bottom: 4px; }
+  .side-foot { display: none; }
+  .appbar-main { flex-wrap: wrap; row-gap: 10px; }
+  .appbar-right { margin-left: 0; }
 }
 
 /* login & roles (DQCC_05 section 6) */
@@ -130,7 +169,7 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 .role-summary { margin: 6px 0; font-size: var(--fs-md); color: var(--muted); }
 .role-resp { margin: 6px 0 0; padding-left: 20px; font-size: var(--fs-sm); color: var(--text); }
 .role-resp li { margin: 2px 0; }
-.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.appbar-right { margin-left: auto; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .env-label { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
 .user-block { display: flex; align-items: center; gap: 12px; }
 .userchip { display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px 4px 4px; }
@@ -204,7 +243,7 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
 
 /* Review feedback: responsive width and right-aligned actions */
 main { max-width: none; width: 100%; padding: 0 clamp(12px, 2vw, 28px); }
-.topbar { flex-wrap: wrap; }
+.appbar { flex-wrap: wrap; }
 .kpis { grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
 .panel { min-width: 0; }
 .table-scroll { overflow-x: auto; }
@@ -215,7 +254,7 @@ main { max-width: none; width: 100%; padding: 0 clamp(12px, 2vw, 28px); }
 .um-tabs [aria-pressed=true] { background: var(--accent); color: white; }
 [hidden] { display: none !important; }
 button:disabled { opacity: .5; cursor: not-allowed; }
-@media (max-width: 900px) { .panel { overflow-x: auto; } .tree-row { flex-wrap: wrap; padding-left: 12px; } .topbar-right { margin-left: 0; } }
+@media (max-width: 900px) { .panel { overflow-x: auto; } .tree-row { flex-wrap: wrap; padding-left: 12px; } .appbar-right { margin-left: 0; } }
 
 /* searchable chip selector (LinkedIn-style) — user form + dashboard domain filter.
    The selector IS the token input: selected chips sit INSIDE the search space,
@@ -462,10 +501,8 @@ tr.detail-row > td { background: var(--surface); border-top: 1px dashed var(--li
    searchable single-select combo (.dqcombo*) used by Assigned To and the
    Add Table catalog/schema cascade. */
 
-/* Header: Settings gear (Platform Admin only) */
-.gear-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); text-decoration: none; font-size: var(--fs-md); background: #ffffff; white-space: nowrap; }
-.gear-btn:hover { border-color: var(--accent); color: var(--accent); }
-.gear-label { font-weight: 500; }
+/* Header: Settings gear (Platform Admin only) — moved to the sidebar
+   (.side-link Settings item); rules removed with the top header. */
 
 /* Header: profile icon + account dropdown */
 .prof-wrap { position: relative; }
@@ -516,7 +553,7 @@ tr.detail-row > td { background: var(--surface); border-top: 1px dashed var(--li
 
 @media (max-width: 760px) {
   .alerts-table td .dqcombo { max-width: 100%; }
-  .gear-label { display: none; }  /* icon-only Settings on phones */
+  .side-link span { display: none; }  /* icon-only sidebar on phones */
 }
 @media (max-width: 640px) {
   .dqcombo { max-width: 100%; }
@@ -626,9 +663,9 @@ th.sortable[aria-sort] .sort-ind { display: inline; }
 th.sortable[aria-sort="ascending"] .sort-dn { display: none; }
 th.sortable[aria-sort="descending"] .sort-up { display: none; }
 
-/* ---- Settings navigation loading state (.gear-btn click) ----
-   The main content area swaps to this centered state while the Settings
-   (User Management) page loads; the header stays visible. Reuses the blue
+/* ---- Sidebar navigation loading state (.side-link click) ----
+   The main content area swaps to this centered state while the target
+   page loads; the navy sidebar and app bar stay visible. Reuses the blue
    .spin component enlarged — under prefers-reduced-motion it keeps its
    slow essential rotation via the .spin exemption above. */
 .nav-loading { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 40vh; }
