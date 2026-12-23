@@ -80,60 +80,9 @@
   </div>
   {% endif %}
 
-  {# 8 - View technical details - collapsed by default, for engineers.
-     The raw observed/limit numbers, duplicate key groups, monitor details,
-     verified evidence and the run-time record live here; the AI's withheld
-     actions and the deterministic safety assessment stay visible. (Screenshot/image capture feature removed as requested) #}
-  <div class="diag-sec diag-span-2 diag-ev-sec">
-  <details class="sqlitem diag-ev">
-    <summary>View technical details</summary>
-    <p class="diag-plain"><strong>Rule engine result:</strong> observed {{ fmt_obs(m.metric, r.observed_value) }} vs limit {{ fmt_obs(m.metric, m.threshold) }} →
-      <span class="badge {{ klasses[r.status] }}">{{ status_label(r.status) }}</span>{% if metric_desc %} · This check measures: {{ metric_desc }}{% endif %}</p>
-    {% if dup and dup.total_groups %}
-    <p class="diag-plain"><strong>Duplicate key groups:</strong> {{ dup.total_groups }} · {{ dup.groups_examined }} examined · {{ dup.fully_identical }} fully identical</p>
-    {% endif %}
-    {% if d %}<p class="diag-plain"><strong>AI classification:</strong> {{ class_label(d.classification) }} <span class="note">(AI-suggested)</span></p>{% endif %}
-    <p class="diag-plain"><strong>Monitor:</strong> {{ m.monitor_id }} · metric {{ m.metric }} on {{ m.column_name or 'table level' }} · severity {{ m.severity }} · model {{ model }} via ai_query().</p>
-    {% if d.supporting_evidence %}
-    <details class="sqlitem diag-ev"><summary>Verified evidence (AI-selected facts)</summary>
-      <ul class="diag-list">{% for b in d.supporting_evidence %}<li>{{ b }}</li>{% endfor %}</ul>
-    </details>
-    {% endif %}
-    <details class="sqlitem diag-ev"><summary>Evidence recorded at run time (queried from the data)</summary>
-      <pre>{{ r.evidence }}</pre>
-    </details>
-    {% if dedup_relevant %}
-    <details class="sqlitem diag-ev"><summary>Deduplication safety assessment — <span class="badge {{ safety.klass }}">{{ verdict_label(safety.final) }}</span> (deterministic; the AI cannot override it)</summary>
-      {% if safety.ai and safety.ai != safety.final %}<p class="note">AI suggested {{ safety.ai }}; overridden by the safety layer.</p>{% endif %}
-      {% if safety.classification_override %}<p class="note">Deterministic classification override: {{ safety.classification_override }}.</p>{% endif %}
-      <p class="diag-plain">{{ safety.evidence }}</p>
-      <ul class="diag-list">{% for b in safety.reasoning %}<li>{{ b }}</li>{% endfor %}</ul>
-      {% if safety.next_steps %}<p class="diag-plain"><strong>Next step:</strong> {{ safety.next_steps }}</p>{% endif %}
-    </details>
-    {% endif %}
-    {% if d.suppressed_actions %}
-    <details class="sqlitem diag-ev"><summary>AI actions withheld by the safety verdict ({{ d.suppressed_actions|length }})</summary>
-      <ul class="diag-list">{% for b in d.suppressed_actions %}<li>{{ b }}</li>{% endfor %}</ul>
-    </details>
-    {% endif %}
-    {% if d.diagnostic_sql %}
-    <details class="sqlitem diag-ev"><summary>Diagnostic SQL — read-only suggestions (also visible on the table inspector)</summary>
-      {% for s in d.diagnostic_sql %}<pre>{{ s }}</pre>{% endfor %}
-    </details>
-    {% endif %}
-    {% if d.missing_context %}
-    <details class="sqlitem diag-ev"><summary>Missing business context</summary>
-      <ul class="diag-list">{% for b in d.missing_context %}<li>{{ b }}</li>{% endfor %}</ul>
-    </details>
-    {% endif %}
-    {% if d.data_and_business_context %}<p class="diag-plain"><strong>Registered context:</strong> {{ d.data_and_business_context }}</p>{% endif %}
-    <details class="sqlitem diag-ev"><summary>History — last {{ history|length }} result(s) for this monitor (in-app + scheduled runs)</summary>
-      {% if history %}
-      <ul class="diag-list">{% for h in history %}<li>{{ h.executed_at }} — {{ h.status }} (observed {{ fmt_obs(m.metric, h.observed_value) }})</li>{% endfor %}</ul>
-      {% else %}<p class="empty">No recorded history yet.</p>{% endif %}
-    </details>
-  </details>
-  </div>
+  {# 8 - View technical details removed per user request: the main diagnosis
+     already presents the response clearly; the collapsible technical block
+     (rule-engine numbers, evidence, diagnostic SQL, history) was unwanted. #}
   {% else %}
   <p class="note">The model did not return a valid structured diagnosis — raw output below.</p>
   <details class="sqlitem diag-ev"><summary>View technical details</summary>

@@ -1,0 +1,450 @@
+From 4dfd0e63ce93d03e808f069cefe6021baa68787a Mon Sep 17 00:00:00 2001
+From: srikrithigaathiru <srikrithigaathiru@gmail.com>
+Date: Wed, 23 Dec 2026 06:39:56 +0000
+Subject: [PATCH] Professional typography and arrow-icon standardization across
+ DQCC
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Typography: Inter kept as the single app font (Google Fonts link now loads
+weight 500 too); explicit hierarchy in style.css — page/section headings
+(h1/h2) 600, card headings (h3/h4) 500, body 400, buttons and form labels 500;
+form-label rules (um-grid, modal-field, alert-filters, um-matrix/domains,
+status, gear-label, catalog-select, um-role-sel) normalized to 500; eyebrow
+micro-labels and name displays unified at 600; sizes, line-heights, colors
+and layout untouched. Static cache-bust bumped to v=17.
+
+Icons: new shared Jinja macro library templates/_icons.html (Lucide geometry,
+24x24 viewBox, 2px stroke, round caps, currentColor, aria-hidden, parametric
+size) — no new runtime dependency. All inconsistent arrows replaced:
+Domains dropdown and profile caret filled triangles -> chevron-down 16px
+(rotating with aria-expanded); dqcombo dropdown '▾' glyph -> CSS-mask
+chevron; table/users back links '←' -> arrow-left 16px; tree and SQL
+collapsibles' native disclosure triangles -> rotating chevron-right
+(summary.disc, markers hidden); 'inspect ↓' note and Add Table
+catalog→schema→table steps -> chevron icons; issues lifecycle '→' chain ->
+chevron-right 12px. Functional behavior, routes, RBAC and scoring untouched.
+---
+ dqcc-app/static/style.css         | 72 +++++++++++++++++++++----------
+ dqcc-app/templates/_icons.html    | 32 ++++++++++++++
+ dqcc-app/templates/base.html      | 11 ++---
+ dqcc-app/templates/dashboard.html |  9 ++--
+ dqcc-app/templates/issues.html    |  3 +-
+ dqcc-app/templates/table.html     |  7 +--
+ dqcc-app/templates/users.html     |  3 +-
+ 7 files changed, 100 insertions(+), 37 deletions(-)
+ create mode 100644 dqcc-app/templates/_icons.html
+
+diff --git a/dqcc-app/static/style.css b/dqcc-app/static/style.css
+index 70cc126..87bb657 100644
+--- a/dqcc-app/static/style.css
++++ b/dqcc-app/static/style.css
+@@ -37,7 +37,12 @@ main { max-width: 1200px; margin: 24px auto; padding: 0 24px; }
+ 
+ .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 20px; }
+ .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+-h2 { font-size: var(--fs-lg); margin: 0 0 12px; }
++/* Typography hierarchy: page/section headings 600, card headings 500,
++   body 400, buttons and form labels 500 — Inter throughout (base.html). */
++h1 { font-weight: 600; }
++h2 { font-size: var(--fs-lg); font-weight: 600; margin: 0 0 12px; }
++h3 { font-weight: 500; }
++h4 { font-weight: 500; }
+ 
+  table.grid { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
+ table.grid th, table.grid td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+@@ -53,9 +58,9 @@ table.grid th { color: var(--muted); font-weight: 600; }
+ .badge.WARNING { background: rgba(154,103,0,.16); color: var(--amber); }
+ .badge.INFO { background: rgba(47,111,237,.12); color: var(--accent); }
+ 
+-.btn { display: inline-block; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: var(--fs-md); background: #ffffff; cursor: pointer; }
+-button { padding: 7px 16px; border-radius: 8px; border: 1px solid var(--line); background: #ffffff; color: var(--text); cursor: pointer; }
+-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
++.btn { display: inline-block; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: var(--fs-md); font-weight: 500; background: #ffffff; cursor: pointer; }
++button { padding: 7px 16px; border-radius: 8px; border: 1px solid var(--line); background: #ffffff; color: var(--text); font-weight: 500; cursor: pointer; }
++button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+ button.danger { background: transparent; border-color: var(--red); color: var(--red); }
+ 
+ .breakdown { display: flex; gap: 12px; }
+@@ -68,7 +73,7 @@ button.danger { background: transparent; border-color: var(--red); color: var(--
+ .note { color: var(--muted); font-size: var(--fs-sm); }
+ .empty { color: var(--muted); }
+ .inline-form { display: flex; gap: 12px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+-label { display: block; font-size: var(--fs-md); color: var(--muted); margin-bottom: 10px; }
++label { display: block; font-size: var(--fs-md); font-weight: 500; color: var(--muted); margin-bottom: 10px; }
+ input, select { margin-left: 8px; background: #ffffff; border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 6px 8px; }
+ .addform label { display: block; }
+ .param-field { display: none; background: #f8fafc; border: 1px dashed var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
+@@ -105,12 +110,12 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
+ .login-panel h1 { font-size: var(--fs-2xl); margin: 0 0 16px; }
+ .identity-card { display: flex; gap: 14px; align-items: center; background: #f8fafc; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+ .identity-avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-size: var(--fs-xl); font-weight: 700; flex-shrink: 0; }
+-.identity-name { font-weight: 700; }
++.identity-name { font-weight: 600; }
+ .identity-email { color: var(--muted); font-size: var(--fs-md); }
+ .identity-note { color: var(--muted); font-size: var(--fs-sm); margin-top: 4px; }
+ .grant-note { font-size: var(--fs-md); color: var(--muted); margin-bottom: 14px; }
+ .catalog-select { background: #f8fafc; border: 1px dashed var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 16px; }
+-.catalog-select label { font-weight: 600; color: var(--text); margin-bottom: 4px; }
++.catalog-select label { font-weight: 500; color: var(--text); margin-bottom: 4px; }
+ .catalog-select select { width: 100%; margin-left: 0; margin-top: 6px; }
+ .role-form { display: flex; flex-direction: column; gap: 12px; }
+ .role-card { display: flex; gap: 12px; align-items: flex-start; background: #ffffff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; cursor: pointer; margin: 0; }
+@@ -119,7 +124,7 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
+ .role-card input { margin: 4px 0 0; }
+ .role-body { flex: 1; }
+ .role-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+-.role-name { font-weight: 700; font-size: var(--fs-lg); }
++.role-name { font-weight: 600; font-size: var(--fs-lg); }
+ .badge.open { background: rgba(26,127,55,.12); color: var(--green); }
+ .role-summary { margin: 6px 0; font-size: var(--fs-md); color: var(--muted); }
+ .role-resp { margin: 6px 0 0; padding-left: 20px; font-size: var(--fs-sm); color: var(--text); }
+@@ -183,7 +188,7 @@ pre { background: #f6f8fa; border: 1px solid var(--line); border-radius: 8px; pa
+ .um-form.hidden { display: none; }
+ .um-form h2 { margin-bottom: 10px; }
+ .um-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 12px; }
+-.um-grid label { margin-bottom: 0; font-weight: 600; }
++.um-grid label { margin-bottom: 0; font-weight: 500; }
+ .um-grid input, .um-grid select { margin-left: 6px; }
+ .um-domains { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+ .chipbox { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; cursor: pointer; font-size: var(--fs-md); margin: 0; background: #ffffff; }
+@@ -278,7 +283,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
+ .ro-grid > div { display: flex; gap: 10px; font-size: var(--fs-md); align-items: baseline; }
+ .ro-label { color: var(--muted); min-width: 84px; }
+ .ro-val { font-weight: 600; }
+-.modal-field { display: grid; gap: 4px; font-size: var(--fs-md); font-weight: 600; color: var(--text); margin: 0; }
++.modal-field { display: grid; gap: 4px; font-size: var(--fs-md); font-weight: 500; color: var(--text); margin: 0; }
+ .modal-field input, .modal-field select { width: 100%; margin-left: 0; }
+ .modal-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); flex: none; }
+ .edit-diff { margin: 10px 0; }
+@@ -294,7 +299,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
+ .modal ol.steps { margin: 0; padding-left: 18px; }
+ 
+ /* UI redesign 2026-12-15: health pills, plain-English findings, expandable details */
+-.pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: var(--fs-2xs); font-weight: 700; }
++.pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: var(--fs-2xs); font-weight: 600; }
+ .pill.pass { background: rgba(26,127,55,.14); color: var(--green); }
+ .pill.warn { background: rgba(154,103,0,.14); color: var(--amber); }
+ .pill.fail { background: rgba(207,34,46,.14); color: var(--red); }
+@@ -315,12 +320,12 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
+ .diag-sec h3 { margin: 0 0 10px; font-size: var(--fs-lg); color: var(--accent); }
+ .diag-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 24px; align-items: start; }
+ .diag-span-2 { grid-column: 1 / -1; }
+-.diag-sec-h { margin: 0 0 10px; font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); font-weight: 700; }
++.diag-sec-h { margin: 0 0 10px; font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); font-weight: 600; }
+ .diag-issue-title { margin: 0 0 8px; font-size: var(--fs-xl); line-height: 1.3; color: var(--text); }
+ .diag-comments { margin: 10px 0 0; padding-left: 20px; font-size: var(--fs-base); line-height: var(--lh-body); }
+ .diag-comments li { margin: 6px 0; }
+ .diag-steps { padding-left: 24px; }
+-.diag-sec-label { font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); margin: 12px 0 6px; font-weight: 700; }
++.diag-sec-label { font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); margin: 12px 0 6px; font-weight: 600; }
+ .diag-ev { margin-top: 10px; }
+ @media (max-width: 900px) {
+   .finding-cell { max-width: none; }
+@@ -353,9 +358,9 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
+ .um-grid-2 label { display: grid; gap: 4px; }
+ .um-grid-2 label input { width: 100%; margin-left: 0; }
+ .um-matrix-sec, .um-domains-sec { display: grid; gap: 10px; }
+-.um-matrix-sec > label, .um-domains-sec > label { font-weight: 600; margin: 0; }
++.um-matrix-sec > label, .um-domains-sec > label { font-weight: 500; margin: 0; }
+ .um-row-2 { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+-.um-status-sec { display: grid; gap: 4px; font-weight: 600; margin: 0; }
++.um-status-sec { display: grid; gap: 4px; font-weight: 500; margin: 0; }
+ .um-status-sec select { width: 100%; margin-left: 0; }
+ .role-matrix-wrap { border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; background: #ffffff; }
+ .role-matrix { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); }
+@@ -364,7 +369,7 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
+ .role-matrix thead th { border-bottom: 2px solid var(--line); background: #f8fafc; vertical-align: top; padding: 10px 12px; }
+ .role-matrix .perm, .role-matrix .perm-head { text-align: left; font-weight: 600; color: var(--text); white-space: nowrap; position: sticky; left: 0; background: #ffffff; z-index: 5; }
+ .role-matrix thead .perm-head { background: #f8fafc; }
+-.role-col-l { display: grid; justify-items: center; gap: 5px; cursor: pointer; font-weight: 700; color: var(--text); font-size: var(--fs-sm); }
++.role-col-l { display: grid; justify-items: center; gap: 5px; cursor: pointer; font-weight: 600; color: var(--text); font-size: var(--fs-sm); }
+ .role-matrix input[type="radio"] { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; margin: 0; }
+ .role-matrix .role-col { cursor: pointer; transition: background .12s ease; }
+ .role-matrix .role-col:hover { background: rgba(47,111,237,.06); }
+@@ -372,7 +377,7 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
+ .role-matrix .role-col.sel .role-col-l { color: var(--accent); }
+ .ic-ok { color: var(--green); font-weight: 700; font-size: var(--fs-base); line-height: 1; }
+ .ic-no { color: var(--muted); opacity: .5; font-size: var(--fs-md); line-height: 1; }
+-.um-role-sel { font-size: var(--fs-md); font-weight: 600; color: var(--accent); }
++.um-role-sel { font-size: var(--fs-md); font-weight: 500; color: var(--accent); }
+ @media (max-width: 640px) {
+   .um-grid-2 { grid-template-columns: 1fr; }
+   .um-row-2 { grid-template-columns: 1fr; }
+@@ -384,11 +389,11 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
+ /* ---------------- Issues Requiring Attention (dashboard alerts, 2026-12-15) --- */
+ /* Filter bar above the issues table (client-side only). */
+ .alert-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+-.alert-filters label { font-size: var(--fs-md); font-weight: 600; color: var(--muted); }
++.alert-filters label { font-size: var(--fs-md); font-weight: 500; color: var(--muted); }
+ .alert-filters select { margin-left: 0; font-size: var(--fs-md); padding: 4px 8px; }
+ #alert-count { margin-left: auto; }
+ /* Labels inside the expandable per-issue details row. */
+-.dg-label { font-size: var(--fs-2xs); font-weight: 700; text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); }
++.dg-label { font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); }
+ /* Issue rows: severity badge + priority note kept compact on desktop. */
+ .alerts-table td .note { margin-top: 2px; }
+ /* Small screens: each issue row (and its details row) becomes a card; the
+@@ -399,7 +404,7 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
+   .alerts-table tr.alert-item { display: block; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; padding: 8px 12px; background: #ffffff; }
+   .alerts-table tr.alert-item.detail-row { border-style: dashed; background: #f8fafc; }
+   .alerts-table td { display: flex; justify-content: flex-end; align-items: center; gap: 10px; border: none; padding: 4px 0; text-align: right; flex-wrap: wrap; }
+-  .alerts-table td::before { content: attr(data-label); flex: 1 1 100%; text-align: left; font-size: var(--fs-2xs); font-weight: 700; text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); }
++  .alerts-table td::before { content: attr(data-label); flex: 1 1 100%; text-align: left; font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); }
+   .alerts-table td.action-col { justify-content: flex-start; }
+   .alerts-table td.action-col::before { content: ''; flex: 0; }
+   .alerts-table tr.detail-row td { display: block; text-align: left; }
+@@ -454,14 +459,14 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
+ /* Header: Settings gear (Platform Admin only) */
+ .gear-btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); text-decoration: none; font-size: var(--fs-md); background: #ffffff; white-space: nowrap; }
+ .gear-btn:hover { border-color: var(--accent); color: var(--accent); }
+-.gear-label { font-weight: 600; }
++.gear-label { font-weight: 500; }
+ 
+ /* Header: profile icon + account dropdown */
+ .prof-wrap { position: relative; }
+ .prof-btn { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px 3px 3px; border-radius: 999px; border: 1px solid var(--line); background: #f8fafc; cursor: pointer; }
+ .prof-btn:hover { border-color: var(--accent); }
+ .prof-avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-size: var(--fs-md); font-weight: 700; flex-shrink: 0; }
+-.prof-caret { color: var(--muted); }
++.prof-caret { color: var(--muted); transition: transform .15s ease; }
+ .prof-drop { position: absolute; top: calc(100% + 8px); right: 0; z-index: 90; width: 300px; max-width: 88vw; background: #ffffff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 26px rgba(31,39,51,.18); padding: 14px; font-size: var(--fs-sm); text-align: left; }
+ .prof-id { display: grid; gap: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+ .prof-name { font-weight: 700; font-size: var(--fs-base); color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+@@ -487,7 +492,9 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
+ /* Searchable single-select combo */
+ .dqcombo { position: relative; display: inline-block; min-width: 150px; max-width: 260px; vertical-align: middle; }
+ .dqcombo-btn { display: block; width: 100%; text-align: left; font-size: var(--fs-sm); padding: 4px 22px 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; }
+-.dqcombo-btn::after { content: '▾'; position: absolute; right: 7px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: var(--fs-2xs); }
++.dqcombo-btn::after { content: ''; position: absolute; right: 8px; top: 50%; width: 14px; height: 14px; transform: translateY(-50%); background: var(--muted);
++  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
++  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat; }
+ .dqcombo-btn.placeholder { color: var(--muted); }
+ .dqcombo-btn:hover:not(:disabled) { border-color: var(--accent); }
+ .dqcombo-drop { position: absolute; z-index: 80; top: calc(100% + 4px); left: 0; min-width: 220px; width: max-content; max-width: 320px; background: #ffffff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 20px rgba(31,39,51,.14); max-height: 260px; overflow: hidden; display: flex; flex-direction: column; }
+@@ -556,3 +563,22 @@ tr.detail-row > td { background: #f8fafc; border-top: 1px dashed var(--line); pa
+ @media (max-width: 640px) { .sched-card { padding: 10px 12px; }
+                             .sched-meta { gap: 6px 14px; } }
+ 
++/* ---- Shared inline icon system (templates/_icons.html macros) ----
++   One consistent arrow/dropdown/disclosure icon set: Lucide geometry
++   (24x24 viewBox, 2px stroke, round caps) rendered inline at 14-16px,
++   colored via currentColor so icons always match the theme text color. */
++svg.ic { display: inline-block; vertical-align: -0.19em; flex: none; }
++.back .ic, .btn .ic { margin-right: 4px; vertical-align: -0.22em; }
++
++/* Disclosure chevrons (details/summary): chevron-right that rotates to
++   point down while the section is open. Applied via summary.disc. */
++summary.disc { list-style: none; cursor: pointer; }
++summary.disc::-webkit-details-marker { display: none; }
++.disc-chev { color: var(--muted); margin-right: 2px; transition: transform .15s ease; }
++details[open] > summary .disc-chev { transform: rotate(90deg); }
++
++/* Dropdown carets rotate with the controlling button's aria-expanded state. */
++.navdom-trigger .ic { transition: transform .15s ease; }
++.navdom-trigger[aria-expanded="true"] .ic { transform: rotate(180deg); }
++.prof-btn[aria-expanded="true"] .prof-caret { transform: rotate(180deg); }
++
+diff --git a/dqcc-app/templates/_icons.html b/dqcc-app/templates/_icons.html
+new file mode 100644
+index 0000000..f567b11
+--- /dev/null
++++ b/dqcc-app/templates/_icons.html
+@@ -0,0 +1,32 @@
++{# Shared arrow-icon macros: one consistent inline-SVG icon system for the
++   whole app, rendered with Jinja so every page reuses the same markup.
++   Geometry follows the Lucide icon set (24x24 viewBox, 2px stroke, round
++   caps/joins) and colors inherit from the surrounding text (currentColor),
++   so icons always match the DQCC theme. Decorative by default (aria-hidden);
++   clickable controls carry their own accessible label or title.
++   Usage: {% from "_icons.html" import chevron_down, arrow_left %}
++   then {{ chevron_down(16) }} or {{ arrow_left(16, 'extra-class') }}. #}
++{% macro chevron_right(size=16, cls='') -%}
++<svg class="ic {{ cls }}" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m9 18 6-6-6-6"/></svg>
++{%- endmacro %}
++{% macro chevron_down(size=16, cls='') -%}
++<svg class="ic {{ cls }}" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
++{%- endmacro %}
++{% macro chevron_up(size=16, cls='') -%}
++<svg class="ic {{ cls }}" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m18 15-6-6-6 6"/></svg>
++{%- endmacro %}
++{% macro arrow_left(size=16, cls='') -%}
++<svg class="ic {{ cls }}" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
++{%- endmacro %}
++{% macro arrow_right(size=16, cls='') -%}
++<svg class="ic {{ cls }}" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
++{%- endmacro %}
++{% macro arrow_up(size=16, cls='') -%}
++<svg class="ic {{ cls }}" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>
++{%- endmacro %}
++{% macro arrow_down(size=16, cls='') -%}
++<svg class="ic {{ cls }}" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
++{%- endmacro %}
++{% macro arrow_up_right(size=16, cls='') -%}
++<svg class="ic {{ cls }}" width="{{ size }}" height="{{ size }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>
++{%- endmacro %}
+diff --git a/dqcc-app/templates/base.html b/dqcc-app/templates/base.html
+index f08ba24..e2dce53 100644
+--- a/dqcc-app/templates/base.html
++++ b/dqcc-app/templates/base.html
+@@ -1,3 +1,4 @@
++{% from "_icons.html" import chevron_down, chevron_right %}
+ <!doctype html>
+ <html lang="en">
+ <head>
+@@ -6,8 +7,8 @@
+   <title>DQCC — Data Quality Control Center</title>
+   <link rel="preconnect" href="https://fonts.googleapis.com">
+   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap">
+-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=16">
++  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
++  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=17">
+   <style>
+     /* unified workspace header: clickable brand back to the dashboard, compact
+        domain dropdown (contents shown only while open), panel-header Add User.
+@@ -40,7 +41,7 @@
+       <button type="button" class="btn navdom-trigger" id="navdom-trigger" onclick="dqccDomToggle()"
+               aria-expanded="false" aria-controls="navdom-panel"
+               title="Filter monitored tables, checks, alerts, issues and trends by domain{% if not nav_all %} — selected: {{ nav_sel|join(', ') }}{% endif %}">
+-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.4c.4 0 .78.16 1.06.44l7.1 7.1a1.5 1.5 0 0 1 0 2.12l-3.5 3.5a1.5 1.5 0 0 1-2.12 0l-7.1-7.1A1.5 1.5 0 0 1 1 6.9V2.5zm2.75.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5z"/></svg> Domains: {{ 'All' if nav_all else nav_sel|length ~ ' selected' }} ▾
++        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 2.5A1.5 1.5 0 0 1 2.5 1h3.4c.4 0 .78.16 1.06.44l7.1 7.1a1.5 1.5 0 0 1 0 2.12l-3.5 3.5a1.5 1.5 0 0 1-2.12 0l-7.1-7.1A1.5 1.5 0 0 1 1 6.9V2.5zm2.75.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5z"/></svg> Domains: {{ 'All' if nav_all else nav_sel|length ~ ' selected' }} {{ chevron_down(16) }}
+       </button>
+       <div class="navdom-panel" id="navdom-panel" hidden>
+         <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
+@@ -80,7 +81,7 @@
+                 aria-expanded="false" aria-controls="prof-drop"
+                 title="Account — signed in as {{ current_user }}">
+           <span class="prof-avatar">{{ (current_user_name or '?')[0]|upper }}</span>
+-          <svg class="prof-caret" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="currentColor"><path d="M4 6l4 4 4-4z"/></svg>
++          {{ chevron_down(16, 'prof-caret') }}
+         </button>
+         <div class="prof-drop" id="prof-drop" hidden>
+           <div class="prof-id">
+@@ -90,7 +91,7 @@
+           </div>
+           {% if role_spec %}
+           <details class="prof-role">
+-            <summary>What can this role do?</summary>
++            <summary class="disc">{{ chevron_right(14, 'disc-chev') }} What can this role do?</summary>
+             <div class="access-meta">
+               <div><span>Signed in as</span><strong>{{ current_user }}</strong></div>
+               <div><span>Authorized domains</span><strong>{{ user_domains_label }}</strong></div>
+diff --git a/dqcc-app/templates/dashboard.html b/dqcc-app/templates/dashboard.html
+index 034f7b0..6426b45 100644
+--- a/dqcc-app/templates/dashboard.html
++++ b/dqcc-app/templates/dashboard.html
+@@ -1,4 +1,5 @@
+ {% extends "base.html" %}
++{% from "_icons.html" import chevron_right, chevron_down %}
+ {% block content %}
+ 
+ {% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}
+@@ -271,7 +272,7 @@
+   <div class="tree" id="mon-objects">
+     {% for cat in tree %}
+     <details class="tree-cat" open>
+-      <summary class="tree-node"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ cat.name }}
++      <summary class="tree-node disc">{{ chevron_right(14, 'disc-chev') }} <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ cat.name }}
+         <span class="note">{{ cat.stats.tables }} table{{ 's' if cat.stats.tables != 1 }}</span>
+         {% if cat.stats.score is not none %}{% set ch = health(cat.stats.score) %}<span class="pill {{ ch[1] }}">{{ fmt_pct(cat.stats.score) }}</span>{% else %}<span class="pill err">Not yet scored</span>{% endif %}
+         <span class="note">{{ cat.stats.fails }} failing check{{ 's' if cat.stats.fails != 1 }}</span>
+@@ -279,7 +280,7 @@
+       </summary>
+       {% for sch in cat.schemas %}
+       <details class="tree-schema" open>
+-        <summary class="tree-node indent"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ sch.name }}
++        <summary class="tree-node indent disc">{{ chevron_right(14, 'disc-chev') }} <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="currentColor" style="vertical-align:-2px"><path d="M1 3.5A1.5 1.5 0 0 1 2.5 2h3l1.2 1.5H13.5A1.5 1.5 0 0 1 15 5v7a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 1 12V3.5z"/></svg> {{ sch.name }}
+           <span class="note">{{ sch.stats.tables }} table{{ 's' if sch.stats.tables != 1 }}</span>
+           {% if sch.stats.score is not none %}{% set sh2 = health(sch.stats.score) %}<span class="pill {{ sh2[1] }}">{{ fmt_pct(sch.stats.score) }}</span>{% else %}<span class="note">not yet scored</span>{% endif %}
+         </summary>
+@@ -294,7 +295,7 @@
+           <span><span class="pill {{ th[1] }}">{{ th[0] }}</span> · {{ fmt_pct(per_table[r.table_name].score) }}</span>
+           <span>{{ per_table[r.table_name].counts['fail'] }} failed checks</span>
+           <span>{% if r.table_name in fresh %}{{ fresh[r.table_name] }}d · <span class="chip {{ 'ok' if fresh[r.table_name] <= sla_days else 'bad' }}">{{ 'Within SLA' if fresh[r.table_name] <= sla_days else 'SLA breach' }}</span>{% else %}freshness n/a{% endif %}</span>
+-          <span class="note">{% if r.table_name in last_ago %}last run {{ last_ago[r.table_name] }}{% else %}no runs yet{% endif %} · inspect ↓</span>
++          <span class="note">{% if r.table_name in last_ago %}last run {{ last_ago[r.table_name] }}{% else %}no runs yet{% endif %} · inspect {{ chevron_down(12) }}</span>
+         </div>
+         <div class="inspector-slot" id="insp-{{ r.table_name }}" hidden></div>
+         {% endfor %}
+@@ -328,7 +329,7 @@
+     </div>
+     <div class="modal-body">
+       <ol class="steps note">
+-        <li>Pick catalog → schema → table (only tables the app can read are selectable).</li>
++        <li>Pick catalog {{ chevron_right(12) }} schema {{ chevron_right(12) }} table (only tables the app can read are selectable).</li>
+         <li>Add business context — domain and load type are required; owner, purpose and grain describe the table.</li>
+         <li>Register — the table appears under Monitored Tables in the workspace.</li>
+       </ol>
+diff --git a/dqcc-app/templates/issues.html b/dqcc-app/templates/issues.html
+index d54bbb4..b1c3958 100644
+--- a/dqcc-app/templates/issues.html
++++ b/dqcc-app/templates/issues.html
+@@ -1,4 +1,5 @@
+ {% extends "base.html" %}
++{% from "_icons.html" import chevron_right %}
+ {% block content %}
+ {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
+ {% if error %}<div class="banner error">{{ error }}</div>{% endif %}
+@@ -6,7 +7,7 @@
+ <section class="panel">
+   <div class="panel-head">
+     <h2>Active Alerts</h2>
+-    <span class="note">Persistent issue lifecycle: Open → Assigned → In Progress → Pending Revalidation → Resolved.
++    <span class="note">Persistent issue lifecycle: Open {{ chevron_right(12) }} Assigned {{ chevron_right(12) }} In Progress {{ chevron_right(12) }} Pending Revalidation {{ chevron_right(12) }} Resolved.
+       Resolution is revalidation-gated — the check must pass again first; resolved issues reopen automatically
+       when the check fails again; execution errors never create issues.</span>
+   </div>
+diff --git a/dqcc-app/templates/table.html b/dqcc-app/templates/table.html
+index 8fc2dee..0b2b0d0 100644
+--- a/dqcc-app/templates/table.html
++++ b/dqcc-app/templates/table.html
+@@ -1,7 +1,8 @@
+ {% extends "_bare.html" if fragment else "base.html" %}
++{% from "_icons.html" import arrow_left, chevron_right %}
+ {% block content %}
+ 
+-{% if not fragment %}<h1 class="table-title">{{ table }} <a class="back" href="/">← Dashboard</a></h1>{% endif %}
++{% if not fragment %}<h1 class="table-title">{{ table }} <a class="back" href="/" title="Back to the Dashboard">{{ arrow_left(16) }} Dashboard</a></h1>{% endif %}
+ 
+ {% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} completed — results below.</div>{% endif %}
+ {% if request.args.get('added') %}<div class="banner ok">Monitor {{ request.args.get('added') }} added as PENDING — review below, then Deploy.</div>{% endif %}
+@@ -87,7 +88,7 @@
+   </table>
+   </div>
+   <details class="sqlbox">
+-    <summary>Read-only: generated SQL for each monitor</summary>
++    <summary class="disc">{{ chevron_right(14, 'disc-chev') }} Read-only: generated SQL for each monitor</summary>
+     {% for m in monitors %}
+       <div class="sqlitem"><strong>{{ m.monitor_id }}</strong>
+         <button class="btn copy-sql" data-target="sql-{{ m.monitor_id }}">Copy</button>
+@@ -242,7 +243,7 @@
+       <div><span class="dg-label">Severity</span> {{ m.severity }}</div>
+     </div>
+     <details class="sqlitem">
+-      <summary>Technical details — configuration JSON and generated SQL</summary>
++      <summary class="disc">{{ chevron_right(14, 'disc-chev') }} Technical details — configuration JSON and generated SQL</summary>
+       <pre class="config-json" id="cfg-{{ m.monitor_id }}">{{ m.config_json }}</pre>
+       <pre id="sql-{{ m.monitor_id }}">{{ m.sql }}</pre>
+     </details>
+diff --git a/dqcc-app/templates/users.html b/dqcc-app/templates/users.html
+index e575fdd..5aff62a 100644
+--- a/dqcc-app/templates/users.html
++++ b/dqcc-app/templates/users.html
+@@ -1,10 +1,11 @@
+ {% extends "_bare.html" if fragment else "base.html" %}
++{% from "_icons.html" import arrow_left %}
+ {% block content %}
+ <div class="panel">
+   <div class="panel-head">
+     <h1>User Management</h1>
+     <div class="row-actions">
+-      {% if not fragment %}<a class="btn" href="/" title="Back to the Dashboard">← Back to Dashboard</a>{% endif %}
++      {% if not fragment %}<a class="btn" href="/" title="Back to the Dashboard">{{ arrow_left(16) }} Back to Dashboard</a>{% endif %}
+       <button type="button" class="primary" onclick="umAdd()">+ Add User</button>
+     </div>
+   </div>
+-- 
+2.56.1
+
