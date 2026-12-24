@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import chevron_right, sort_ind %}
+{% from "_icons.html" import chevron_right, sort_ind, x %}
 {% block content %}
 {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
 {% if error %}<div class="banner error">{{ error }}</div>{% endif %}
@@ -7,7 +7,7 @@
 <section class="panel">
   <div class="panel-head">
     <h2>Active Alerts</h2>
-    <span class="note">Open {{ chevron_right(12) }} Assigned {{ chevron_right(12) }} In Progress {{ chevron_right(12) }} Pending Revalidation {{ chevron_right(12) }} Resolved — a resolved issue reopens if the check fails again.</span>
+    <span class="note lifecycle-info" tabindex="0" title="Issue lifecycle: Open → Assigned → In Progress → Pending Revalidation → Resolved — a resolved issue reopens if the check fails again.">Lifecycle info</span>
   </div>
   <form method="get" action="/issues" class="alert-filters">
     <label for="flt-t">Table</label>
@@ -54,13 +54,13 @@
   <div class="table-scroll">
   <table class="grid" id="issues-table" data-sortable>
     <colgroup>
-      <col style="width: 8%">
-      <col style="width: 18%">
-      <col style="width: 14%">
-      <col style="width: 11%">
+      <col style="width: 9%">
+      <col style="width: 20%">
+      <col style="width: 16%">
       <col style="width: 11%">
       <col style="width: 12%">
-      <col style="width: 26%">
+      <col style="width: 15%">
+      <col style="width: 17%">
     </colgroup>
     <thead><tr><th data-sort-key="severity" data-sort-type="rank" title="Sort by severity">Severity {{ sort_ind() }}</th><th data-sort-key="summary" title="Sort by summary">Summary {{ sort_ind() }}</th><th data-sort-key="table" title="Sort by table">Table · Column · Rule {{ sort_ind() }}</th><th data-sort-key="detected" data-sort-type="date" title="Sort by detection date">Detected {{ sort_ind() }}</th><th data-sort-key="state" data-sort-type="rank" title="Sort by issue status">Status {{ sort_ind() }}</th><th data-sort-key="assignee" title="Sort by assignee">Assigned To {{ sort_ind() }}</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
@@ -72,65 +72,51 @@
         <td data-label="Table"><a href="/table/{{ r.table }}">{{ r.table }}</a>{% if r.column %} · {{ r.column }}{% endif %}
           <div class="note">{{ r.metric_label }}</div></td>
         <td data-label="Detected">{{ r.detected_ago }}<div class="note">{{ r.detected_at }}</div></td>
-        <td data-label="Status"><span class="badge astate {{ 'pending' if r.status == 'Open' else ('pass' if r.status == 'Resolved' else 'warn') }}">{{ r.status }}</span>
-          {% if r.status == 'Pending Revalidation' and r.passing_now %}<div class="note">check passing — will resolve on next sync</div>
-          {% elif r.status == 'Resolved' %}<div class="note">revalidation recorded</div>
-          {% endif %}</td>
-        <td data-label="Assigned To">{{ r.assigned_to or '—' }}</td>
+        <td data-label="Status">
+          {% if can_run %}
+          <select name="status" form="frm-{{ r.monitor_id }}" class="issue-status" data-initial="{{ r.status }}"
+                  title="Set issue status (Data Ops+){% if r.status == 'Pending Revalidation' and r.passing_now %} · check passing — will resolve on next sync{% elif r.status == 'Resolved' %} · revalidation recorded{% endif %} · Resolved requires the check to pass first">
+            {% for s in issue_statuses %}<option value="{{ s }}" {% if s == r.status %}selected{% endif %}>{{ s }}</option>{% endfor %}
+          </select>
+          {% elif can_assign %}
+          <select class="issue-status" disabled title="Issue status changes require Data Ops+ — stewards may only reassign">
+            {% for s in issue_statuses %}<option value="{{ s }}" {% if s == r.status %}selected{% endif %}>{{ s }}</option>{% endfor %}
+          </select>
+          <input type="hidden" name="status" value="{{ r.status }}" form="frm-{{ r.monitor_id }}">
+          {% else %}
+          <span class="badge astate {{ 'pending' if r.status == 'Open' else ('pass' if r.status == 'Resolved' else 'warn') }}">{{ r.status }}</span>
+          {% endif %}
+        </td>
+        <td data-label="Assigned To">
+          {% if can_run or can_assign %}
+          {% set ns = namespace(opts=[]) %}
+          {% if r.assigned_to %}{% set ns.opts = ns.opts + [{"value": r.assigned_to, "label": r.assigned_to, "name": r.assigned_to, "email": r.assigned_to}] %}{% endif %}
+          {% for u in assignees_map.get(r.table, []) if u.email != r.assigned_to %}
+          {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label, "name": u.name, "email": u.email, "role": u.role}] %}
+          {% endfor %}
+          <div class="dqcombo" data-change="1" data-placeholder="Unassigned"
+               data-empty="No matching users found"
+               title="Assign this issue to an eligible active user (Data Steward+ within authorized domains) — the assignment is recorded in issue history"
+               data-options='{{ ns.opts|tojson }}'>
+            <input type="hidden" name="assigned_to" value="{{ r.assigned_to or '' }}" form="frm-{{ r.monitor_id }}" data-initial="{{ r.assigned_to or '' }}">
+            <button type="button" class="dqcombo-btn" aria-label="Assigned To">{{ r.assigned_to or 'Unassigned' }}</button>
+            <div class="dqcombo-drop" hidden>
+              <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search eligible users">
+              <div class="dqcombo-list"></div>
+            </div>
+          </div>
+          {% else %}
+          {{ r.assigned_to or 'Unassigned' }}
+          {% endif %}
+        </td>
         <td data-label="Actions" class="action-col">
           <a class="btn" href="/table/{{ r.table }}/diagnose/{{ r.monitor_id }}">Diagnose</a>
-          {% if can_run %}
-          <form method="post" action="/issues/{{ r.monitor_id }}/state" class="issue-form">
-            <select name="status" title="Set issue status (Data Ops+) — Resolved requires the check to pass first">
-              {% for s in issue_statuses %}<option value="{{ s }}" {% if s == r.status %}selected{% endif %}>{{ s }}</option>{% endfor %}
-            </select>
-            {# Searchable reassignment selector (Phase 1): eligible active users
-               for this table's domain; the current assignee stays selectable
-               so an existing assignment is never silently dropped. #}
-            {% set ns = namespace(opts=[]) %}
-            {% if r.assigned_to %}{% set ns.opts = ns.opts + [{"value": r.assigned_to, "label": r.assigned_to, "name": r.assigned_to, "email": r.assigned_to}] %}{% endif %}
-            {% for u in assignees_map.get(r.table, []) if u.email != r.assigned_to %}
-            {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label, "name": u.name, "email": u.email, "role": u.role}] %}
-            {% endfor %}
-            <div class="dqcombo" data-placeholder="Unassigned"
-                 data-empty="No matching users found"
-                 title="Assign this issue to an eligible active user (Data Steward+ within authorized domains) — the assignment is recorded in issue history"
-                 data-options='{{ ns.opts|tojson }}'>
-              <input type="hidden" name="assigned_to" value="{{ r.assigned_to or '' }}">
-              <button type="button" class="dqcombo-btn" aria-label="Assigned To">{{ r.assigned_to or 'Unassigned' }}</button>
-              <div class="dqcombo-drop" hidden>
-                <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search eligible users">
-                <div class="dqcombo-list"></div>
-              </div>
-            </div>
-            <input type="text" name="note" placeholder="Note (optional)" maxlength="200">
-            <button class="btn" type="submit">Save Changes</button>
-          </form>
-          {# Data Steward (URS rank 2): reassignment within authorized domains only
-             — issue status is carried through unchanged via the hidden field.
-             Mirrors the dashboard's can_assign combo (auto-submits on pick). #}
-          {% elif can_assign %}
-          <form method="post" action="/issues/{{ r.monitor_id }}/state" class="issue-form">
-            <input type="hidden" name="status" value="{{ r.status }}">
-            {% set ns = namespace(opts=[]) %}
-            {% if r.assigned_to %}{% set ns.opts = ns.opts + [{"value": r.assigned_to, "label": r.assigned_to, "name": r.assigned_to, "email": r.assigned_to}] %}{% endif %}
-            {% for u in assignees_map.get(r.table, []) if u.email != r.assigned_to %}
-            {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label, "name": u.name, "email": u.email, "role": u.role}] %}
-            {% endfor %}
-            <div class="dqcombo" data-autosubmit="1" data-placeholder="Unassigned"
-                 data-empty="No matching users found"
-                 title="Assign this issue to an eligible active user (Data Steward+ within authorized domains) — the assignment is recorded in issue history"
-                 data-options='{{ ns.opts|tojson }}'>
-              <input type="hidden" name="assigned_to" value="{{ r.assigned_to or '' }}">
-              <button type="button" class="dqcombo-btn" aria-label="Assigned To">{{ r.assigned_to or 'Unassigned' }}</button>
-              <div class="dqcombo-drop" hidden>
-                <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search eligible users">
-                <div class="dqcombo-list"></div>
-              </div>
-            </div>
-          </form>
-          {% else %}
-          <div class="note">lifecycle is managed by Data Ops+</div>
+          {% if can_run or can_assign %}
+          {# One hidden form per row: the status select and assignee combo live
+             in their own columns via the form= attribute; Save Changes opens
+             the shared note modal, which submits this form with the note. #}
+          <form id="frm-{{ r.monitor_id }}" method="post" action="/issues/{{ r.monitor_id }}/state" class="issue-offscreen" hidden></form>
+          <button type="button" class="btn primary issue-save" data-form="frm-{{ r.monitor_id }}" data-monitor="{{ r.monitor_id }}" disabled>Save Changes</button>
           {% endif %}
         </td>
       </tr>
@@ -140,20 +126,115 @@
   </div>
   {% else %}<p class="empty">No issues match the current filters.</p>{% endif %}
 </section>
+
+{% if rows %}
+<div class="modal-backdrop" id="issue-note-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="inm-title">
+    <div class="modal-head">
+      <h3 id="inm-title">Save changes</h3>
+      <button type="button" class="modal-x" onclick="dqccModalClose('issue-note-modal')" aria-label="Close">{{ x(16) }}</button>
+    </div>
+    <div class="modal-body">
+      <p class="note" id="inm-summary"></p>
+      <label class="modal-field" for="inm-note">Note (optional) — recorded in issue history
+        <input type="text" id="inm-note" maxlength="200" placeholder="Add an audit note…">
+      </label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" type="button" onclick="dqccModalClose('issue-note-modal')">Cancel</button>
+      <button class="btn primary" type="button" id="inm-confirm">Save changes</button>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block head %}
 <style>
-  /* Column alignment: fixed widths so every row lines up, cells top-aligned,
-     Actions left-aligned and wide enough for a compact 2-column control grid
-     (status + assignee on one line, note + save on the next) instead of a
-     tall single-file stack. Filter combo matches select sizing. */
+  /* Active Alerts compact rows: one row per alert, controls moved into their
+     own columns (status select, searchable assignee combo), Actions holds
+     only Diagnose + Save Changes. The per-row form is hidden (its inputs use
+     the form= attribute); Save Changes opens the shared note modal. */
   #issues-table { table-layout: fixed; }
-  #issues-table th, #issues-table td { vertical-align: top; }
-  #issues-table th.action-col, #issues-table td.action-col { text-align: left; }
-  .issue-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center; margin: 6px 0 0; }
-  .issue-form select, .issue-form input[type=text] { width: 100%; margin: 0; }
-  .issue-form .dqcombo { min-width: 0; }
+  #issues-table th, #issues-table td { vertical-align: middle; padding: 6px 8px; }
+  #issues-table th.action-col, #issues-table td.action-col { text-align: left; white-space: nowrap; }
+  #issues-table td .note { margin: 2px 0 0; }
+  #issues-table td a.btn, #issues-table td button.btn { margin: 0 6px 0 0; }
+  .issue-status { width: 100%; max-width: 160px; margin: 0; }
+  #issues-table .dqcombo { min-width: 0; max-width: 200px; }
+  .issue-save:disabled { opacity: .5; cursor: not-allowed; }
+  .issue-offscreen { display: none; }
+  .lifecycle-info { cursor: help; border-bottom: 1px dotted var(--muted); }
+  .alert-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .alert-filters label, .alert-filters select { font-size: var(--fs-md); }
   .alert-filters .dqcombo-btn { font-size: var(--fs-md); padding: 4px 8px; }
+  @media (max-width: 900px) {
+    #issues-table { table-layout: auto; }
+    .issue-status { max-width: none; }
+    #issues-table .dqcombo { max-width: none; }
+  }
 </style>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Active Alerts row editing: Save Changes enables only when the status or
+  // assignee differs from the initial value; clicking it opens the shared
+  // note modal whose Confirm submits the row's hidden form (note included
+  // via the form= attribute). Posting keeps the same backend contract:
+  // status, assigned_to and note on /issues/<id>/state.
+  (function () {
+    var modal = document.getElementById('issue-note-modal');
+    if (!modal) return;
+    var note = document.getElementById('inm-note'),
+        confirmBtn = document.getElementById('inm-confirm'),
+        summary = document.getElementById('inm-summary'),
+        title = document.getElementById('inm-title'),
+        pending = null;
+    function changed(f) {
+      var st = f.elements.namedItem('status'),
+          as = f.elements.namedItem('assigned_to'),
+          ch = false;
+      if (st && st.value !== (st.dataset.initial || '')) ch = true;
+      if (as && as.value !== (as.dataset.initial || '')) ch = true;
+      return ch;
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('.issue-save'), function (btn) {
+      var f = document.getElementById(btn.dataset.form);
+      if (!f) return;
+      var st = f.elements.namedItem('status'),
+          as = f.elements.namedItem('assigned_to');
+      if (st) st.addEventListener('change', function () { btn.disabled = !changed(f); });
+      if (as) as.addEventListener('change', function () { btn.disabled = !changed(f); });
+      btn.disabled = !changed(f);
+      btn.addEventListener('click', function () {
+        var st = f.elements.namedItem('status'),
+            as = f.elements.namedItem('assigned_to'),
+            parts = [];
+        if (st && st.value !== (st.dataset.initial || ''))
+          parts.push('Status: ' + (st.dataset.initial || '—') + ' → ' + st.value);
+        if (as && as.value !== (as.dataset.initial || ''))
+          parts.push('Assignee: ' + (as.dataset.initial || 'Unassigned') + ' → ' + (as.value || 'Unassigned'));
+        summary.textContent = parts.join(' · ');
+        title.textContent = 'Save changes — ' + btn.dataset.monitor;
+        note.setAttribute('form', btn.dataset.form);
+        note.value = '';
+        pending = btn;
+        dqccModalOpen('issue-note-modal');
+        setTimeout(function () { note.focus(); }, 0);
+      });
+    });
+    confirmBtn.addEventListener('click', function () {
+      if (!pending) return;
+      var f = document.getElementById(pending.dataset.form);
+      note.value = '';  // clear so the modal dirty-guard never prompts
+      pending = null;
+      dqccModalClose('issue-note-modal');
+      if (f) f.submit();
+    });
+    note.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); confirmBtn.click(); }
+    });
+  })();
+</script>
 {% endblock %}
