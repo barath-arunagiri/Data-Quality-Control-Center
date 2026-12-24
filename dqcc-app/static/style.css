@@ -405,8 +405,10 @@ tr.detail-row > td { background: var(--surface); border-top: 1px dashed var(--li
 .um-matrix-sec, .um-domains-sec { display: grid; gap: 10px; }
 .um-matrix-sec > label, .um-domains-sec > label { font-weight: 500; margin: 0; }
 .um-row-2 { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 16px; align-items: start; }
-.um-status-sec { display: grid; gap: 4px; font-weight: 500; margin: 0; }
-.um-status-sec select { width: 100%; margin-left: 0; }
+.um-status-sec { display: grid; gap: 10px; font-weight: 500; margin: 0; align-self: start; }
+/* Match the chipsel selector in the left column: same box height, radius and
+   text size so both fields sit on one aligned row. */
+.um-status-sec select { width: 100%; margin-left: 0; padding: 6px 10px; border-radius: 8px; font-size: var(--fs-md); height: auto; }
 .role-matrix-wrap { border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; background: #ffffff; }
 .role-matrix { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-md); }
 .role-matrix th, .role-matrix td { border-bottom: 1px solid var(--line); padding: 8px 12px; text-align: center; }
