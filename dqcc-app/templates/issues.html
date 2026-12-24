@@ -55,12 +55,12 @@
   <table class="grid" id="issues-table" data-sortable>
     <colgroup>
       <col style="width: 9%">
-      <col style="width: 20%">
-      <col style="width: 16%">
-      <col style="width: 11%">
-      <col style="width: 12%">
+      <col style="width: 19%">
       <col style="width: 15%">
+      <col style="width: 11%">
+      <col style="width: 13%">
       <col style="width: 17%">
+      <col style="width: 16%">
     </colgroup>
     <thead><tr><th data-sort-key="severity" data-sort-type="rank" title="Sort by severity">Severity {{ sort_ind() }}</th><th data-sort-key="summary" title="Sort by summary">Summary {{ sort_ind() }}</th><th data-sort-key="table" title="Sort by table">Table · Column · Rule {{ sort_ind() }}</th><th data-sort-key="detected" data-sort-type="date" title="Sort by detection date">Detected {{ sort_ind() }}</th><th data-sort-key="state" data-sort-type="rank" title="Sort by issue status">Status {{ sort_ind() }}</th><th data-sort-key="assignee" title="Sort by assignee">Assigned To {{ sort_ind() }}</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
@@ -161,7 +161,10 @@
   #issues-table td .note { margin: 2px 0 0; }
   #issues-table td a.btn, #issues-table td button.btn { margin: 0 6px 0 0; }
   .issue-status { width: 100%; max-width: 160px; margin: 0; }
-  #issues-table .dqcombo { min-width: 0; max-width: 200px; }
+  #issues-table .dqcombo { min-width: 0; max-width: 200px; width: 100%; }
+  #issues-table .dqcombo-btn { width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #issues-table th.action-col, #issues-table td.action-col { padding-left: 16px; }
+  #issues-table td.action-col a.btn { margin: 0; white-space: nowrap; }
   .issue-offscreen { display: none; }
   .lifecycle-info { cursor: help; border-bottom: 1px dotted var(--muted); }
   .alert-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
