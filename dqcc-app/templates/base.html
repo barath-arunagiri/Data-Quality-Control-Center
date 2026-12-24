@@ -670,6 +670,18 @@
       a.addEventListener('mouseleave', cancel);
       a.addEventListener('blur', cancel);
     });
+    // Idle prefetch: warm every sidebar target shortly after page load so the
+    // first click renders from the server's hot caches even without a prior
+    // hover; low priority keeps it out of the user's way.
+    function dqccIdlePrefetch() {
+      Array.prototype.forEach.call(document.querySelectorAll('.side-link'), function (a) {
+        var href = a.getAttribute('href') || '';
+        if (!href || href === location.pathname) return;
+        try { fetch(href, { priority: 'low' }); } catch (e) {}
+      });
+    }
+    if ('requestIdleCallback' in window) requestIdleCallback(dqccIdlePrefetch, { timeout: 4000 });
+    else window.setTimeout(dqccIdlePrefetch, 1500);
   })();
   (function () {
     var links = document.querySelectorAll('.side-link');
