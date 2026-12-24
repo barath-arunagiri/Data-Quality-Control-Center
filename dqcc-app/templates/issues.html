@@ -113,10 +113,10 @@
           <a class="btn" href="/table/{{ r.table }}/diagnose/{{ r.monitor_id }}">Diagnose</a>
           {% if can_run or can_assign %}
           {# One hidden form per row: the status select and assignee combo live
-             in their own columns via the form= attribute; Save Changes opens
-             the shared note modal, which submits this form with the note. #}
+             in their own columns via the form= attribute. Changing either
+             opens the shared note modal directly — its Confirm button is the
+             save action (no separate Save Changes button in the row). #}
           <form id="frm-{{ r.monitor_id }}" method="post" action="/issues/{{ r.monitor_id }}/state" class="issue-offscreen" hidden></form>
-          <button type="button" class="btn primary issue-save" data-form="frm-{{ r.monitor_id }}" data-monitor="{{ r.monitor_id }}" disabled>Save Changes</button>
           {% endif %}
         </td>
       </tr>
@@ -132,7 +132,7 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="inm-title">
     <div class="modal-head">
       <h3 id="inm-title">Save changes</h3>
-      <button type="button" class="modal-x" onclick="dqccModalClose('issue-note-modal')" aria-label="Close">{{ x(16) }}</button>
+      <button type="button" class="modal-x" id="inm-x" aria-label="Close">{{ x(16) }}</button>
     </div>
     <div class="modal-body">
       <p class="note" id="inm-summary"></p>
@@ -141,7 +141,7 @@
       </label>
     </div>
     <div class="modal-actions">
-      <button class="btn" type="button" onclick="dqccModalClose('issue-note-modal')">Cancel</button>
+      <button class="btn" type="button" id="inm-cancel">Cancel</button>
       <button class="btn primary" type="button" id="inm-confirm">Save changes</button>
     </div>
   </div>
@@ -162,7 +162,6 @@
   #issues-table td a.btn, #issues-table td button.btn { margin: 0 6px 0 0; }
   .issue-status { width: 100%; max-width: 160px; margin: 0; }
   #issues-table .dqcombo { min-width: 0; max-width: 200px; }
-  .issue-save:disabled { opacity: .5; cursor: not-allowed; }
   .issue-offscreen { display: none; }
   .lifecycle-info { cursor: help; border-bottom: 1px dotted var(--muted); }
   .alert-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -178,60 +177,73 @@
 
 {% block scripts %}
 <script>
-  // Active Alerts row editing: Save Changes enables only when the status or
-  // assignee differs from the initial value; clicking it opens the shared
-  // note modal whose Confirm submits the row's hidden form (note included
-  // via the form= attribute). Posting keeps the same backend contract:
-  // status, assigned_to and note on /issues/<id>/state.
+  // Active Alerts row editing: changing the status or assignee opens the
+  // shared note modal directly — its Confirm button is the save action and
+  // submits the row's hidden form (note included via the form= attribute);
+  // Cancel / × restores the row to its initial values. Posting keeps the
+  // same backend contract: status, assigned_to, note on /issues/<id>/state.
   (function () {
     var modal = document.getElementById('issue-note-modal');
     if (!modal) return;
     var note = document.getElementById('inm-note'),
         confirmBtn = document.getElementById('inm-confirm'),
+        cancelBtn = document.getElementById('inm-cancel'),
+        closeX = document.getElementById('inm-x'),
         summary = document.getElementById('inm-summary'),
         title = document.getElementById('inm-title'),
         pending = null;
-    function changed(f) {
+    function describe(f) {
       var st = f.elements.namedItem('status'),
           as = f.elements.namedItem('assigned_to'),
-          ch = false;
-      if (st && st.value !== (st.dataset.initial || '')) ch = true;
-      if (as && as.value !== (as.dataset.initial || '')) ch = true;
-      return ch;
+          parts = [];
+      if (st && st.value !== (st.dataset.initial || ''))
+        parts.push('Status: ' + (st.dataset.initial || '—') + ' → ' + st.value);
+      if (as && as.value !== (as.dataset.initial || ''))
+        parts.push('Assignee: ' + (as.dataset.initial || 'Unassigned') + ' → ' + (as.value || 'Unassigned'));
+      return parts;
     }
-    Array.prototype.forEach.call(document.querySelectorAll('.issue-save'), function (btn) {
-      var f = document.getElementById(btn.dataset.form);
-      if (!f) return;
+    function restore(f) {
       var st = f.elements.namedItem('status'),
           as = f.elements.namedItem('assigned_to');
-      if (st) st.addEventListener('change', function () { btn.disabled = !changed(f); });
-      if (as) as.addEventListener('change', function () { btn.disabled = !changed(f); });
-      btn.disabled = !changed(f);
-      btn.addEventListener('click', function () {
-        var st = f.elements.namedItem('status'),
-            as = f.elements.namedItem('assigned_to'),
-            parts = [];
-        if (st && st.value !== (st.dataset.initial || ''))
-          parts.push('Status: ' + (st.dataset.initial || '—') + ' → ' + st.value);
-        if (as && as.value !== (as.dataset.initial || ''))
-          parts.push('Assignee: ' + (as.dataset.initial || 'Unassigned') + ' → ' + (as.value || 'Unassigned'));
-        summary.textContent = parts.join(' · ');
-        title.textContent = 'Save changes — ' + btn.dataset.monitor;
-        note.setAttribute('form', btn.dataset.form);
-        note.value = '';
-        pending = btn;
-        dqccModalOpen('issue-note-modal');
-        setTimeout(function () { note.focus(); }, 0);
-      });
+      if (st) st.value = st.dataset.initial || st.value;
+      if (as) {
+        as.value = as.dataset.initial || '';
+        var cb = as.closest('.dqcombo');
+        if (cb && cb.__setValue) cb.__setValue(as.value);
+      }
+    }
+    function openSave(f) {
+      summary.textContent = describe(f).join(' · ');
+      title.textContent = 'Save changes — ' + f.id.replace(/^frm-/, '');
+      note.setAttribute('form', f.id);
+      note.value = '';
+      pending = f;
+      dqccModalOpen('issue-note-modal');
+      setTimeout(function () { note.focus(); }, 0);
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('form.issue-offscreen'), function (f) {
+      var st = f.elements.namedItem('status'),
+          as = f.elements.namedItem('assigned_to');
+      if (st) st.addEventListener('change', function () { openSave(f); });
+      if (as) as.addEventListener('change', function () { openSave(f); });
     });
     confirmBtn.addEventListener('click', function () {
       if (!pending) return;
-      var f = document.getElementById(pending.dataset.form);
+      var f = pending;
       note.value = '';  // clear so the modal dirty-guard never prompts
       pending = null;
       dqccModalClose('issue-note-modal');
-      if (f) f.submit();
+      f.submit();
     });
+    function cancel() {
+      if (pending) restore(pending);
+      note.value = '';
+      pending = null;
+      modal.hidden = true;
+      dqccModalUnlock();
+    }
+    cancelBtn.addEventListener('click', cancel);
+    closeX.addEventListener('click', cancel);
     note.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); confirmBtn.click(); }
     });
