@@ -54,13 +54,13 @@
   <div class="table-scroll">
   <table class="grid" id="issues-table" data-sortable>
     <colgroup>
-      <col style="width: 9%">
-      <col style="width: 19%">
+      <col style="width: 8%">
+      <col style="width: 18%">
       <col style="width: 15%">
-      <col style="width: 11%">
       <col style="width: 13%">
+      <col style="width: 12%">
       <col style="width: 17%">
-      <col style="width: 16%">
+      <col style="width: 17%">
     </colgroup>
     <thead><tr><th data-sort-key="severity" data-sort-type="rank" title="Sort by severity">Severity {{ sort_ind() }}</th><th data-sort-key="summary" title="Sort by summary">Summary {{ sort_ind() }}</th><th data-sort-key="table" title="Sort by table">Table · Column · Rule {{ sort_ind() }}</th><th data-sort-key="detected" data-sort-type="date" title="Sort by detection date">Detected {{ sort_ind() }}</th><th data-sort-key="state" data-sort-type="rank" title="Sort by issue status">Status {{ sort_ind() }}</th><th data-sort-key="assignee" title="Sort by assignee">Assigned To {{ sort_ind() }}</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
@@ -71,7 +71,8 @@
         <td data-label="Summary" class="finding-cell">{{ r.summary }}</td>
         <td data-label="Table"><a href="/table/{{ r.table }}">{{ r.table }}</a>{% if r.column %} · {{ r.column }}{% endif %}
           <div class="note">{{ r.metric_label }}</div></td>
-        <td data-label="Detected">{{ r.detected_ago }}<div class="note">{{ r.detected_at }}</div></td>
+        <td data-label="Detected"><b>{{ r.detected_ago }}</b>
+          {% if r.detected_at %}<div class="note det-stamp">on {{ r.detected_at[:11] }}at {{ r.detected_at[11:16] }}</div>{% endif %}</td>
         <td data-label="Status">
           {% if can_run %}
           <select name="status" form="frm-{{ r.monitor_id }}" class="issue-status" data-initial="{{ r.status }}"
@@ -159,6 +160,7 @@
   #issues-table th, #issues-table td { vertical-align: middle; padding: 6px 8px; }
   #issues-table th.action-col, #issues-table td.action-col { text-align: left; white-space: nowrap; }
   #issues-table td .note { margin: 2px 0 0; }
+  #issues-table td .det-stamp { white-space: nowrap; }
   #issues-table td a.btn, #issues-table td button.btn { margin: 0 6px 0 0; }
   .issue-status { width: 100%; max-width: 160px; margin: 0; }
   #issues-table .dqcombo { min-width: 0; max-width: 200px; width: 100%; }
