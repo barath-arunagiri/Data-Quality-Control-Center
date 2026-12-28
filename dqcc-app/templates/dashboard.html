@@ -2,7 +2,7 @@
 {% from "_icons.html" import chevron_right, chevron_down, sort_ind, folder, database, x, trophy, circle_check, triangle_alert, bell, clock, arrow_right %}
 {% block content %}
 
-{% if request.args.get('ran') %}<div class="banner ok">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}
+{% if request.args.get('ran') %}<div class="banner ok" id="ran-banner">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}
 {% if request.args.get('error') %}<div class="banner error">{{ request.args.get('error') }}</div>{% endif %}
 {% if request.args.get('registered') %}<div class="banner ok">Registered {{ request.args.get('registered') }} — it now appears under Monitored objects.</div>{% endif %}
 {% if request.args.get('msg') %}<div class="banner ok">{{ request.args.get('msg') }}</div>{% endif %}
@@ -167,6 +167,10 @@
   .trend-side svg { width: 100%; max-width: 640px; height: auto; display: block; margin: 0 auto; }
   .trend-side text { font-size: 10px; fill: #667085; }
   .trend-side .tgrid { stroke: #e8ebf0; stroke-width: 1; }
+  /* Post-run auto-dismiss: the Execution complete block and the
+     "Run … recorded." banner fade out ~8s after completion and ?ran= is
+     cleaned from the URL so a refresh stays clean. */
+  .run-live.fade-out, #ran-banner.fade-out { opacity: 0; transition: opacity .4s ease; }
   @media (max-width: 720px) { .trend-side { flex-basis: 100%; } }
 </style>
 {% endblock %}
@@ -222,6 +226,27 @@
     function stopAll() {
       if (timer) clearInterval(timer); timer = null;
       if (poller) clearTimeout(poller); poller = null;
+    }
+    // A finished run must not linger: ~8s after the Execution complete
+    // summary is shown, fade the block out, drop the "Run … recorded."
+    // banner and clean ?ran= from the URL so a refresh stays clean.
+    function scheduleDismiss() {
+      setTimeout(function () {
+        box.classList.add('fade-out');
+        const ranBanner = document.getElementById('ran-banner');
+        if (ranBanner) ranBanner.classList.add('fade-out');
+        setTimeout(function () {
+          box.hidden = true;
+          if (ranBanner) ranBanner.remove();
+        }, 450);
+        const u = new URL(window.location.href);
+        if (u.searchParams.has('ran')) {
+          u.searchParams.delete('ran');
+          try { window.history.replaceState(null, '',
+                u.pathname + (u.searchParams.toString() ? '?' + u.searchParams.toString() : '') +
+                window.location.hash); } catch (e) {}
+        }
+      }, 8000);
     }
     function reloadRan(rid) {  // preserves filters: URL params + saved filter state
       const u = new URL(window.location.href);
@@ -284,6 +309,7 @@
           setTimeout(function () { reloadRan(rid); }, 1800);
         } else {
           stopAll();
+          scheduleDismiss();
         }
       } else if (j.state === 'error') {  // execution failure ≠ DQ rule failures
         box.hidden = false; box.classList.remove('done'); box.classList.add('error');
