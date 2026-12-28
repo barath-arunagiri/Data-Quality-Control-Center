@@ -66,6 +66,9 @@
              title="Click to expand the Table Inspector in the workspace">
           <span>{{ database(14) }} {{ r.table_name }}</span>
           {% if r.domain %}<span class="note">domain: {{ r.domain }}{% if r.owner %} · owner: {{ r.owner }}{% endif %}{% if r.load_type %} · {{ r.load_type }} load{% endif %}</span>{% endif %}
+          {% set mct = mc[r.table_name] %}
+          <span class="note">{% if r.disabled %}table disabled — checks paused{% if mct.deployed %} ({{ mct.deployed }} attached){% endif %}{% if mct.pending %} · {{ mct.pending }} pending{% endif %}{% else %}{{ mct.deployed }} active check{{ 's' if mct.deployed != 1 }}{% if mct.pending %} · {{ mct.pending }} pending{% endif %}{% endif %}</span>
+          {% if r.disabled %}<span class="badge pending">disabled</span>{% endif %}
           {% set th = health(per_table[r.table_name].score) %}
           <span><span class="pill {{ th[1] }}">{{ th[0] }}</span> · {{ fmt_pct(per_table[r.table_name].score) }}</span>
           <span>{{ per_table[r.table_name].counts['fail'] }} failed checks</span>

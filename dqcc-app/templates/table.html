@@ -52,6 +52,12 @@
         {% if m.monitor_id in results and results[m.monitor_id].status in ('fail', 'warning') %}
           <button class="btn" type="button" onclick="dqccDiagOpen('{{ table }}', '{{ m.monitor_id }}')">Diagnose Issue</button>
         {% endif %}
+        {% if m.status == 'deployed' and can_run %}
+        <form method="post" action="/table/{{ table }}/run-monitor/{{ m.monitor_id }}"
+              title="Run this one check now">
+          <button class="btn">Run</button>
+        </form>
+        {% endif %}
         <button class="btn" type="button" onclick="toggleDetails('det-{{ m.monitor_id }}', this)">View Details</button>
         {% if m.status == 'deployed' and (can_author or can_gate) %}
         <button class="btn" data-mid="{{ m.monitor_id }}" data-metric="{{ m.metric }}"
@@ -99,7 +105,7 @@
   <form method="post" action="/table/{{ table }}/schedule" class="inline-form">
     <label>Schedule:
       <select name="schedule">
-        {% for s in schedules %}<option value="{{ s }}" {% if s == settings.get(table, 'on-demand') %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        {% for s in schedules %}<option value="{{ s }}" {% if s == table_settings.get(table, 'on-demand') %}selected{% endif %}>{{ s }}</option>{% endfor %}
       </select>
     </label>
     <button>Save</button>
@@ -180,6 +186,8 @@
     </label>
     <label>2. Which column(s)? (skip for table-level checks)
       <input class="tree-search" type="text" id="colsearch" placeholder="Filter columns…" oninput="colPaint()">
+      <button type="button" class="btn" onclick="selectAllCompatible()"
+              title="Select every visible column compatible with the chosen check">All compatible columns</button>
       <select name="columns" id="colsel" multiple size="6">
         {% for c in columns %}<option value="{{ c }}">{{ c }}{% if c in column_types %} — {{ column_types[c] }}{% endif %}</option>{% endfor %}
       </select>
@@ -329,6 +337,21 @@
     if (!colsel || !colSearch) return;
     const f = (colSearch.value || '').trim().toLowerCase();
     COL_OPTS.forEach(o => { o.hidden = !!f && !o.value.toLowerCase().includes(f); });
+  }
+  function selectAllCompatible() {
+    if (!colsel || !sel) return;
+    const m = sel.value;
+    if (TABLE_LEVEL.includes(m)) return;
+    const fam = TYPE_COMPAT[m] || 'any';
+    const f = (colSearch && colSearch.value || '').trim().toLowerCase();
+    Array.from(colsel.options).forEach(o => {
+      const t = COLTYPES[o.value] || '';
+      const compatible = fam === 'any' || typeFamily(t) === fam;
+      const visible = !f || o.value.toLowerCase().includes(f);
+      if (visible && compatible) o.selected = true;
+    });
+    syncMetricAvail();
+    refreshFormHints();
   }
   function syncMetricAvail() {
     if (!sel) return;

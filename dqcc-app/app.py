@@ -2824,8 +2824,16 @@ def monitors_page():
                    or (r.get("domain") and r["domain"] in _dom)
                    or (r.get("schema_name") and r["schema_name"] in _dom)]
     reg_by_name = {r["table_name"]: r for r in reg_visible}
+    # disabled tables stay visible in the tree (flagged) instead of hidden
+    reg_all = fetch_registered_tables(True)
+    disabled_visible = {r["table_name"] for r in reg_all
+                        if (r.get("enabled") is False or str(r.get("enabled")).lower() == "false")
+                        and (_dom is None or r["table_name"] in _dom
+                             or bool(r.get("domain") and r["domain"] in _dom)
+                             or bool(r.get("schema_name") and r["schema_name"] in _dom))}
     tables = sorted(set(reg_by_name) |
-                    set(visible_tables({m["table_name"] for m in all_monitors})))
+                    set(visible_tables({m["table_name"] for m in all_monitors}))
+                    | disabled_visible)
     per_table = {}
     for t in tables:
         per_table[t] = compute_scores([m for m in deployed if m["table_name"] == t], results)
@@ -2873,6 +2881,11 @@ def monitors_page():
                              "schema_name": SCHEMA, "domain": "", "owner": "",
                              "load_type": "", "purpose": "", "grain": "",
                              "fqtn": f"{cur_catalog()}.{SCHEMA}.{t}"})
+    reg_all_by_name = {r["table_name"]: r for r in reg_all}
+    for idx, r in enumerate(reg_rows):
+        if r["table_name"] in disabled_visible:
+            real = reg_all_by_name.get(r["table_name"])
+            reg_rows[idx] = {**r, **(real or {}), "disabled": True}
     by_cat = {}
     for r in reg_rows:
         cat = r.get("catalog_name") or cur_catalog()
@@ -2887,8 +2900,14 @@ def monitors_page():
         all_names = [r["table_name"] for s in sch_list for r in s["rows"]]
         tree.append({"name": cat, "schemas": sch_list, "stats": _agg(all_names)})
 
+    # attached-check counts per table: deployed (attached) vs pending
+    mc = {t: {"deployed": sum(1 for m in all_monitors if m["table_name"] == t
+                              and m["status"] == "deployed"),
+              "pending": sum(1 for m in all_monitors if m["table_name"] == t
+                             and m["status"] == "pending")}
+          for t in tables}
     trend = run_history(tables=set(tables))[-10:]
-    return render_template("monitors.html", tree=tree, per_table=per_table,
+    return render_template("monitors.html", tree=tree, per_table=per_table, mc=mc,
                            fresh=fresh, last_ago=last_ago, sla_days=FRESHNESS_SLA_DAYS,
                            trend=trend)
 
@@ -2932,6 +2951,7 @@ def table_page(table):
                                            and m.get("pending_threshold") is not None],
                            results=results, columns=columns, column_types=column_types,
                            settings=fetch_settings(),
+                           table_settings=fetch_settings(),
                            stats=stats, metrics=METRICS, severities=SEVERITIES,
                            schedules=SCHEDULES, sched_info=schedule_info(table, has_deployed=bool(deployed)),
                            fragment=bool(request.args.get("fragment")))
@@ -2956,6 +2976,27 @@ def run_table(table):
         return _after_action(
             table, f"?error={quote('a Run All Checks execution is in progress — try again when it completes')}")
     run_id, _n = run_checks(tables=[table])
+    return _after_action(table, f"?ran={run_id}")
+
+
+@app.route("/table/<table>/run-monitor/<monitor_id>", methods=["POST"])
+def run_monitor(table, monitor_id):
+    """Run a single deployed check on demand. Same rank gate and duplicate-run
+    guard as Run All Checks; pending checks are not executable until deployed."""
+    require_rank(3)
+    _ident_or_404(table)
+    if _run_state().get("state") == "running":
+        return _after_action(
+            table, f"?error={quote('a Run All Checks execution is in progress — try again when it completes')}")
+    if table in _disabled_tables():
+        return _after_action(
+            table, f"?error={quote('this table is disabled — enable it before running checks')}")
+    ms = [m for m in fetch_monitors(table=table)
+          if m["monitor_id"] == monitor_id and m["status"] == "deployed"]
+    if not ms:
+        return _after_action(
+            table, f"?error={quote('check not found or not deployed — pending checks must be deployed first')}")
+    run_id, _n = run_checks(tables=[table], monitors=ms)
     return _after_action(table, f"?ran={run_id}")
 
 
