@@ -55,23 +55,21 @@
   <table class="grid" id="issues-table" data-sortable>
     <colgroup>
       <col style="width: 8%">
-      <col style="width: 22%">
-      <col style="width: 15%">
-      <col style="width: 13%">
+      <col style="width: 25%">
       <col style="width: 12%">
-      <col style="width: 18%">
+      <col style="width: 9%">
+      <col style="width: 12%">
+      <col style="width: 22%">
       <col style="width: 12%">
     </colgroup>
-    <thead><tr><th data-sort-key="severity" data-sort-type="rank" title="Sort by severity">Severity {{ sort_ind() }}</th><th data-sort-key="summary" title="Sort by summary">Summary {{ sort_ind() }}</th><th data-sort-key="table" title="Sort by table">Table · Column · Rule {{ sort_ind() }}</th><th data-sort-key="detected" data-sort-type="date" title="Sort by detection date">Detected {{ sort_ind() }}</th><th data-sort-key="state" data-sort-type="rank" title="Sort by issue status">Status {{ sort_ind() }}</th><th data-sort-key="assignee" title="Sort by assignee">Assigned To {{ sort_ind() }}</th><th class="action-col">Actions</th></tr></thead>
+    <thead><tr><th data-sort-key="severity" data-sort-type="rank" title="Sort by severity">Severity {{ sort_ind() }}</th><th data-sort-key="summary" title="Sort by issue">Issue {{ sort_ind() }}</th><th data-sort-key="table" title="Sort by table">Table {{ sort_ind() }}</th><th data-sort-key="detected" data-sort-type="date" title="Sort by detection date">Detected {{ sort_ind() }}</th><th data-sort-key="state" data-sort-type="rank" title="Sort by issue status">Status {{ sort_ind() }}</th><th data-sort-key="assignee" title="Sort by assignee">Assigned To {{ sort_ind() }}</th><th class="action-col" title="Open AI Diagnosis">Action</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr data-severity="{{ r.severity }}" data-summary="{{ r.summary }}" data-table="{{ r.table }}" data-detected="{{ r.detected_at }}" data-state="{{ r.status }}" data-assignee="{{ r.assigned_to or '' }}">
         <td data-label="Severity"><span class="badge {{ r.severity }}" title="{{ r.priority }} priority{% if r.fail_count and r.fail_count > 1 %} · seen {{ r.fail_count }}× in this episode{% endif %}{% if r.reopened_count %} · reopened {{ r.reopened_count }}× after resolution{% endif %}">{{ 'Critical' if r.severity == 'CRITICAL' else ('Warning' if r.severity == 'WARNING' else 'Info') }}</span></td>
-        <td data-label="Summary" class="finding-cell">{{ r.summary }}</td>
-        <td data-label="Table"><a href="/table/{{ r.table }}">{{ r.table }}</a>{% if r.column %} · {{ r.column }}{% endif %}
-          <div class="note">{{ r.metric_label }}</div></td>
-        <td data-label="Detected"><b>{{ r.detected_ago }}</b>
-          {% if r.detected_at %}<div class="note det-stamp">on {{ r.detected_at[:11] }}at {{ r.detected_at[11:16] }}</div>{% endif %}</td>
+        <td data-label="Issue" class="finding-cell">{{ r.summary }}</td>
+        <td data-label="Table"><a href="/table/{{ r.table }}" class="table-link" title="Column: {{ r.column or '—' }} · Rule: {{ r.metric_label or r.metric }}">{{ r.table }}</a></td>
+        <td data-label="Detected"><span class="det-rel" tabindex="0"{% if r.detected_at %} title="Detected {{ ist(r.detected_at) }}"{% endif %} aria-label="Detected {{ r.detected_ago }}{% if r.detected_at %}, {{ ist(r.detected_at) }}{% endif %}">{{ r.detected_ago }}</span></td>
         <td data-label="Status">
           {% if can_run %}
           <select name="status" form="frm-{{ r.monitor_id }}" class="issue-status" data-initial="{{ r.status }}"
@@ -109,7 +107,7 @@
           {% if r.assigned_to %}<span title="{{ r.assigned_to }}">{{ user_names.get(r.assigned_to, r.assigned_to) }}</span>{% else %}Unassigned{% endif %}
           {% endif %}
         </td>
-        <td data-label="Actions" class="action-col">
+        <td data-label="Action" class="action-col">
           <a class="btn" href="/table/{{ r.table }}/diagnose/{{ r.monitor_id }}">Diagnose</a>
           {% if can_run or can_assign %}
           {# One hidden form per row: the status select and assignee combo live
@@ -151,28 +149,52 @@
 
 {% block head %}
 <style>
-  /* Active Alerts compact rows: one row per alert, controls moved into their
-     own columns (status select, searchable assignee combo), Actions holds
-     only Diagnose + Save Changes. The per-row form is hidden (its inputs use
-     the form= attribute); Save Changes opens the shared note modal. */
+  /* Active Alerts compact enterprise table — UI refinement only: uniform
+     ~52px rows, relative Detected (full IST timestamp on hover/keyboard
+     focus), table name only (column + rule in an accessible tooltip — the
+     Diagnose page keeps the complete detail), and compact, subtle inline
+     selectors for Status and Assigned To. Search, note-modal confirmation
+     and the hidden per-row form contract are unchanged. */
   #issues-table { table-layout: fixed; }
-  #issues-table th, #issues-table td { vertical-align: middle; padding: 6px 8px; }
-  #issues-table th.action-col, #issues-table td.action-col { text-align: left; white-space: nowrap; }
-  #issues-table td .note { margin: 2px 0 0; }
-  #issues-table td .det-stamp { white-space: nowrap; }
-  #issues-table td a.btn, #issues-table td button.btn { margin: 0 6px 0 0; }
-  .issue-status { width: 100%; max-width: 160px; margin: 0; }
-  #issues-table .dqcombo { min-width: 0; max-width: 200px; width: 100%; }
-  #issues-table .dqcombo-btn { width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #issues-table th.action-col, #issues-table td.action-col { padding-left: 16px; }
+  #issues-table th, #issues-table td { vertical-align: middle; padding: 6px 10px; height: 52px; }
+  #issues-table th { height: auto; white-space: nowrap; }
+  #issues-table th.action-col, #issues-table td.action-col { text-align: left; white-space: nowrap; padding-left: 16px; }
   #issues-table td.action-col a.btn { margin: 0; white-space: nowrap; }
+  #issues-table td[data-label="Detected"] { white-space: nowrap; }
+  .det-rel { cursor: default; }
+  .det-rel:focus { outline: none; text-decoration: underline dotted var(--muted); }
+  #issues-table .finding-cell { max-width: none; overflow-wrap: break-word; }
+  #issues-table td[data-label="Table"] { overflow-wrap: break-word; }
+  #issues-table td[data-label="Severity"] { white-space: nowrap; }
+  /* Compact, subtle inline selectors: borderless at rest; border and a
+     light surface appear on hover/focus. Native select + searchable combo
+     behaviour is preserved. */
+  #issues-table .issue-status { width: 100%; max-width: 150px; margin: 0; font-size: var(--fs-md);
+    padding: 3px 6px; border: 1px solid transparent; background: transparent;
+    color: var(--text); border-radius: 6px; }
+  #issues-table .issue-status:hover:not(:disabled), #issues-table .issue-status:focus {
+    background: #ffffff; border-color: var(--line); }
+  #issues-table .issue-status:disabled { color: var(--muted); opacity: .85; }
+  #issues-table .dqcombo { min-width: 0; max-width: 200px; width: 100%; }
+  #issues-table .dqcombo-btn { width: 100%; box-sizing: border-box; font-size: var(--fs-md);
+    padding: 4px 22px 4px 6px; border: 1px solid transparent; background: transparent;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #issues-table .dqcombo-btn:hover, #issues-table .dqcombo-btn:focus {
+    background: #ffffff; border-color: var(--line); }
   .issue-offscreen { display: none; }
   .lifecycle-info { cursor: help; border-bottom: 1px dotted var(--muted); }
+  /* Filters: one clean horizontal toolbar, consistent 32px control heights */
   .alert-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .alert-filters label, .alert-filters select { font-size: var(--fs-md); }
-  .alert-filters .dqcombo-btn { font-size: var(--fs-md); padding: 4px 8px; }
+  .alert-filters label { font-size: var(--fs-md); color: var(--muted); }
+  .alert-filters select { margin-left: 0; font-size: var(--fs-md); padding: 4px 8px;
+    height: 32px; box-sizing: border-box; }
+  .alert-filters .dqcombo { min-width: 150px; }
+  .alert-filters .dqcombo-btn { font-size: var(--fs-md); padding: 4px 22px 4px 8px;
+    height: 32px; box-sizing: border-box; }
+  .alert-filters .btn { height: 32px; box-sizing: border-box; }
   @media (max-width: 900px) {
     #issues-table { table-layout: auto; }
+    #issues-table th, #issues-table td { height: auto; }
     .issue-status { max-width: none; }
     #issues-table .dqcombo { max-width: none; }
   }
