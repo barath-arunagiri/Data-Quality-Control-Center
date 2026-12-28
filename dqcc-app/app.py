@@ -852,6 +852,25 @@ def ago_str(ts):
     return f"{int(secs // 86400)} d ago"
 
 
+def ist_str(ts):
+    """Dashboard display helper: convert a stored 'YYYY-MM-DD HH:MM:SS'
+    UTC timestamp into a readable IST string ('Wed 24 Dec 2026,
+    10:37 AM IST') — same shape as the next-cycle display. Storage stays
+    UTC; this is display-only. Falls back to the raw value when the
+    timestamp can't be parsed or converted."""
+    try:
+        dt = datetime.strptime(str(ts)[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        if ZoneInfo is not None:
+            dt = dt.astimezone(ZoneInfo("Asia/Kolkata"))
+            return f"{dt.strftime('%a %d %b %Y')}, {_fmt_clock(dt.hour, dt.minute)} IST"
+    except Exception:
+        pass
+    return str(ts)
+
+
+app.jinja_env.globals["ist"] = ist_str
+
+
 def alert_states_table():
     return f"{cur_catalog()}.dqcc_config.alert_states"
 

@@ -22,16 +22,16 @@
     <h1>Welcome to DQCC</h1>
     <p class="hero-tag">Monitor. Analyze. Ensure Data Quality.</p>
   </div>
-  <span class="upd-pill" id="upd-pill" title="Page loaded at (browser time)">{{ clock(14) }}<span id="upd-txt">Dashboard updated: …</span></span>
+  <span class="upd-pill" id="upd-pill" title="Page loaded at (IST)">{{ clock(14) }}<span id="upd-txt">Dashboard updated: …</span></span>
 </div>
 
 <section class="kpis">
   <div class="kpi tint-blue">
-    <div class="kpi-top"><span class="kpi-ic blue">{{ trophy(16) }}</span><span class="label">Overall DQ score</span></div>
+    <div class="kpi-top"><span class="kpi-ic blue">{{ trophy(16) }}</span><span class="label" title="Weighted DQ score = earned weight ÷ total weight × 100 — a pass earns its full weight, a warning half, a failure none.">Overall DQ score</span></div>
     <div class="value">{{ fmt_pct(overall.score) }}</div>
     {% set hl = health(overall.score) %}
     <div class="sub"><span class="pill {{ hl[1] }}">{{ hl[0] }}</span></div>
-    <div class="sub">{% if score_diff is not none %}{{ '%+.1f'|format(score_diff) }} pts vs previous run{% else %}no previous run yet{% endif %} · 7-day avg: {{ fmt_pct(week_avg) }} · earned weight / total weight × 100</div>
+    <div class="sub">{% if score_diff %}{{ '%+.1f'|format(score_diff) }} pts vs previous run{% elif score_diff is not none %}No change{% else %}no previous run yet{% endif %} · 7-day avg: {{ fmt_pct(week_avg) }}</div>
   </div>
   <div class="kpi tint-green">
     <div class="kpi-top"><span class="kpi-ic green">{{ circle_check(16) }}</span><span class="label">Healthy checks</span></div>
@@ -51,18 +51,18 @@
   <div class="kpi tint-blue">
     <div class="kpi-top"><span class="kpi-ic blue">{{ database(14) }}</span><span class="label">Tables monitored</span></div>
     <div class="value">{{ tables|length }}</div>
-    <div class="sub">{{ evaluated_n }} evaluated · {{ not_evaluated_n }} not yet evaluated · {{ checks_24h }} checks run in 24h</div>
+    <div class="sub">{{ evaluated_n }} evaluated · {{ not_evaluated_n }} pending · {{ checks_24h }} checks in 24h</div>
   </div>
   <div class="kpi tint-blue">
     <div class="kpi-top"><span class="kpi-ic blue">{{ clock(16) }}</span><span class="label">Freshness SLA ({{ sla_days }}d)</span></div>
     <div class="value {% if fresh %}{{ 'ok' if fresh_ok else 'breach' }}{% endif %}">{% if fresh %}{{ fresh_pct }}%{% else %}N/A{% endif %}</div>
-    <div class="sub">{{ fresh_within|length }} of {{ fresh|length }} evaluated tables within SLA{% for t, d in fresh.items() %} · {{ t }}: {{ d }}d{% endfor %}</div>
+    <div class="sub" title="{% for t, d in fresh.items() %}{{ t }}: {{ d }} day{{ '' if d == 1 else 's' }} since last observed{% if not loop.last %} · {% endif %}{% endfor %}">{{ fresh_within|length }} of {{ fresh|length }} within SLA</div>
   </div>
 </section>
 
 <section class="panel">
   <div class="panel-head">
-    <h2>Quality checks — latest run ({{ latest_run_at or 'no runs yet' }})</h2>
+    <h2>Quality checks — latest run ({{ ist(latest_run_at) if latest_run_at else 'no runs yet' }})</h2>
     {% if can_run %}
     <form method="post" action="/run-all" id="run-all-form">
       <button class="primary" id="run-all-btn"><span class="spin sm" id="run-all-spin" hidden></span><span id="run-all-label">Run All Checks</span></button>
@@ -296,7 +296,7 @@
           if (ft && !isNaN(ft)) {
             stamp.hidden = false;
             stamp.textContent = 'Checks completed successfully at ' +
-              ft.toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'medium'});
+              ft.toLocaleString('en-IN', {timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'medium'}) + ' IST';
           } else { stamp.hidden = true; }  // no timestamp recorded — none invented
         }
         if (j.error) setNote(j.error, 'err');
@@ -388,6 +388,6 @@
   // Hero "Dashboard updated" pill: filled with the page-load time from the
   // browser clock — display only, no backend change.
   var upd = document.getElementById('upd-txt');
-  if (upd) upd.textContent = 'Dashboard updated: ' + new Date().toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  if (upd) upd.textContent = 'Dashboard updated: ' + new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' IST';
 </script>
 {% endblock %}

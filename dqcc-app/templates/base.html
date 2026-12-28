@@ -130,7 +130,7 @@
   <div class="appbar-status">
     <span class="sys-pill" title="Application connected — data refreshes via Sync Now and scheduled runs"><span class="sys-dot" aria-hidden="true"></span>System Online</span>
     <span class="env-label" title="Last quality check execution (on demand or scheduled)">last check run {{ nav_last_ago or '—' }}</span>
-    <span class="env-label" title="Last Sync Now cache refresh (catalog, registration and domain data — never runs checks)">last sync {{ nav_sync_ago or '—' }}</span>
+    <span class="env-label" title="Last Sync Now cache refresh (catalog, registration and domain data — never runs checks)">last sync {{ nav_sync_ago or 'Not synced yet' }}</span>
     <span class="env-label" title="Tables with a stored schedule (reference only — runs are on demand or via the pipeline)">{{ nav_sched }} scheduled</span>
     <span class="env-label" title="Next scheduled run of the quality cycle — from the Job's actual schedule (read-only Jobs API)">next cycle {{ nav_next_run or 'unavailable' }}</span>
     <form method="post" action="/sync" class="inline-form" title="Refresh cached catalog, registration and domain data — never runs checks">
