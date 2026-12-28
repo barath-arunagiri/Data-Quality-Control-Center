@@ -454,6 +454,9 @@
       function paintBtn() {
         var l = labelOf(hidden.value);
         btn.textContent = l || (hidden.value ? hidden.value : (cb.dataset.placeholder || 'Select…'));
+        btn.title = '';  // user combos: show the full email address on hover
+        var _o = optOf(hidden.value);
+        if (_o && _o.email && _o.email !== btn.textContent) btn.title = _o.email;
         btn.classList.toggle('placeholder', !l && !hidden.value);
       }
       function paint() {
@@ -467,6 +470,7 @@
           b.type = 'button';
           b.className = 'dqcombo-opt' + (o.value === hidden.value ? ' selm' : '');
           b.textContent = o.label;
+          if (o.email && o.email !== o.label) b.title = o.email;  // full address on hover
           b.onclick = function () { pick(o.value); };
           list.appendChild(b);
           shown += 1;

@@ -34,14 +34,14 @@
        form and Apply button work unchanged. #}
     {% set ns_f = namespace(opts=[{"value": "", "label": "Anyone"}]) %}
     {% for a in assignees_seen %}
-    {% set ns_f.opts = ns_f.opts + [{"value": a, "label": a, "name": a, "email": a}] %}
+    {% set ns_f.opts = ns_f.opts + [{"value": a, "label": user_names.get(a, a), "name": user_names.get(a, a), "email": a}] %}
     {% endfor %}
     <div class="dqcombo" data-placeholder="Anyone"
          data-empty="No matching users found"
          data-options='{{ ns_f.opts|tojson }}'
          title="Filter issues by assignee — searches name or email">
       <input type="hidden" id="flt-a" name="assignee" value="{{ f_assignee }}">
-      <button type="button" class="dqcombo-btn" aria-label="Assignee filter">{{ f_assignee or 'Anyone' }}</button>
+      <button type="button" class="dqcombo-btn" aria-label="Assignee filter">{{ user_names.get(f_assignee, f_assignee) if f_assignee else 'Anyone' }}</button>
       <div class="dqcombo-drop" hidden>
         <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search assignees">
         <div class="dqcombo-list"></div>
@@ -55,19 +55,18 @@
   <table class="grid" id="issues-table" data-sortable>
     <colgroup>
       <col style="width: 8%">
-      <col style="width: 18%">
+      <col style="width: 22%">
       <col style="width: 15%">
       <col style="width: 13%">
       <col style="width: 12%">
-      <col style="width: 17%">
-      <col style="width: 17%">
+      <col style="width: 18%">
+      <col style="width: 12%">
     </colgroup>
     <thead><tr><th data-sort-key="severity" data-sort-type="rank" title="Sort by severity">Severity {{ sort_ind() }}</th><th data-sort-key="summary" title="Sort by summary">Summary {{ sort_ind() }}</th><th data-sort-key="table" title="Sort by table">Table · Column · Rule {{ sort_ind() }}</th><th data-sort-key="detected" data-sort-type="date" title="Sort by detection date">Detected {{ sort_ind() }}</th><th data-sort-key="state" data-sort-type="rank" title="Sort by issue status">Status {{ sort_ind() }}</th><th data-sort-key="assignee" title="Sort by assignee">Assigned To {{ sort_ind() }}</th><th class="action-col">Actions</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr data-severity="{{ r.severity }}" data-summary="{{ r.summary }}" data-table="{{ r.table }}" data-detected="{{ r.detected_at }}" data-state="{{ r.status }}" data-assignee="{{ r.assigned_to or '' }}">
-        <td data-label="Severity"><span class="badge {{ r.severity }}">{{ 'Critical' if r.severity == 'CRITICAL' else ('Warning' if r.severity == 'WARNING' else 'Info') }}</span>
-          <div class="note">{{ r.priority }} priority{% if r.reopened_count %} · reopened {{ r.reopened_count }}×{% endif %}</div></td>
+        <td data-label="Severity"><span class="badge {{ r.severity }}" title="{{ r.priority }} priority{% if r.fail_count and r.fail_count > 1 %} · seen {{ r.fail_count }}× in this episode{% endif %}{% if r.reopened_count %} · reopened {{ r.reopened_count }}× after resolution{% endif %}">{{ 'Critical' if r.severity == 'CRITICAL' else ('Warning' if r.severity == 'WARNING' else 'Info') }}</span></td>
         <td data-label="Summary" class="finding-cell">{{ r.summary }}</td>
         <td data-label="Table"><a href="/table/{{ r.table }}">{{ r.table }}</a>{% if r.column %} · {{ r.column }}{% endif %}
           <div class="note">{{ r.metric_label }}</div></td>
@@ -91,7 +90,7 @@
         <td data-label="Assigned To">
           {% if can_run or can_assign %}
           {% set ns = namespace(opts=[]) %}
-          {% if r.assigned_to %}{% set ns.opts = ns.opts + [{"value": r.assigned_to, "label": r.assigned_to, "name": r.assigned_to, "email": r.assigned_to}] %}{% endif %}
+          {% if r.assigned_to %}{% set _an = user_names.get(r.assigned_to, r.assigned_to) %}{% set ns.opts = ns.opts + [{"value": r.assigned_to, "label": _an, "name": _an, "email": r.assigned_to}] %}{% endif %}
           {% for u in assignees_map.get(r.table, []) if u.email != r.assigned_to %}
           {% set ns.opts = ns.opts + [{"value": u.email, "label": u.label, "name": u.name, "email": u.email, "role": u.role}] %}
           {% endfor %}
@@ -100,14 +99,14 @@
                title="Assign this issue to an eligible active user (Data Steward+ within authorized domains) — the assignment is recorded in issue history"
                data-options='{{ ns.opts|tojson }}'>
             <input type="hidden" name="assigned_to" value="{{ r.assigned_to or '' }}" form="frm-{{ r.monitor_id }}" data-initial="{{ r.assigned_to or '' }}">
-            <button type="button" class="dqcombo-btn" aria-label="Assigned To">{{ r.assigned_to or 'Unassigned' }}</button>
+            <button type="button" class="dqcombo-btn" aria-label="Assigned To">{{ user_names.get(r.assigned_to, r.assigned_to) if r.assigned_to else 'Unassigned' }}</button>
             <div class="dqcombo-drop" hidden>
               <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search eligible users">
               <div class="dqcombo-list"></div>
             </div>
           </div>
           {% else %}
-          {{ r.assigned_to or 'Unassigned' }}
+          {% if r.assigned_to %}<span title="{{ r.assigned_to }}">{{ user_names.get(r.assigned_to, r.assigned_to) }}</span>{% else %}Unassigned{% endif %}
           {% endif %}
         </td>
         <td data-label="Actions" class="action-col">

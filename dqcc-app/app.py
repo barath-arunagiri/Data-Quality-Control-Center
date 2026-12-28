@@ -927,9 +927,17 @@ def ensure_issue_support():
     q(f"CREATE TABLE IF NOT EXISTS {issues_table()} (monitor_id STRING, table_name STRING, "
       f"metric STRING, column_name STRING, severity STRING, summary STRING, status STRING, "
       f"assigned_to STRING, detected_at STRING, last_fail_at STRING, last_pass_at STRING, "
-      f"resolved_at STRING, reopened_count INT, updated_at STRING, updated_by STRING)")
+      f"resolved_at STRING, reopened_count INT, fail_count INT, updated_at STRING, updated_by STRING)")
     q(f"CREATE TABLE IF NOT EXISTS {issue_history_table()} (monitor_id STRING, changed_at STRING, "
       f"from_status STRING, to_status STRING, actor STRING, note STRING, run_id STRING)")
+    # Column evolution: fail_count (occurrence count of a recurring open
+    # incident — Active Alerts) postdates the first deployment. ADD COLUMN IF
+    # NOT EXISTS is rejected on this warehouse, so check information_schema
+    # and issue a plain ADD COLUMN once per process per catalog.
+    if not q(f"SELECT 1 FROM `{cat}`.information_schema.columns "
+             f"WHERE table_schema = 'dqcc_config' AND table_name = 'quality_issues' "
+             f"AND column_name = 'fail_count' LIMIT 1"):
+        q(f"ALTER TABLE {issues_table()} ADD COLUMN fail_count INT")
     _ISSUE_SUPPORT_ENSURED.add(cat)
 
 
@@ -966,10 +974,14 @@ def _latest_issue_results():
 
 def fetch_issues():
     """monitor_id -> issue row from quality_issues."""
+    try:  # self-heal the schema first: the diagnose route reaches this
+        ensure_issue_support()  # without another ensure-protected path having
+    except Exception:  # run — failures degrade exactly as the SELECT below
+        pass
     try:
         rows = q(f"SELECT monitor_id, table_name, metric, column_name, severity, summary, "
                  f"status, assigned_to, detected_at, last_fail_at, last_pass_at, resolved_at, "
-                 f"reopened_count, updated_at, updated_by FROM {issues_table()}")
+                 f"reopened_count, fail_count, updated_at, updated_by FROM {issues_table()}")
     except Exception:  # table not created yet
         return {}
     out = {}
@@ -979,7 +991,8 @@ def fetch_issues():
                          "column_name": r[3], "severity": r[4], "summary": r[5], "status": r[6],
                          "assigned_to": r[7], "detected_at": r[8], "last_fail_at": r[9],
                          "last_pass_at": r[10], "resolved_at": r[11],
-                         "reopened_count": int(r[12] or 0), "updated_at": r[13], "updated_by": r[14]}
+                         "reopened_count": int(r[12] or 0), "fail_count": int(r[13] or 0),
+                         "updated_at": r[14], "updated_by": r[15]}
     return out
 
 
@@ -1018,21 +1031,32 @@ def sync_issues(force=False):
             if existing is None:
                 q(f"INSERT INTO {issues_table()} (monitor_id, table_name, metric, column_name, "
                   f"severity, summary, status, assigned_to, detected_at, last_fail_at, last_pass_at, "
-                  f"resolved_at, reopened_count, updated_at, updated_by) VALUES "
+                  f"resolved_at, reopened_count, fail_count, updated_at, updated_by) VALUES "
                   f"('{esc(mid)}', '{esc(m['table_name'])}', '{esc(m['metric'])}', "
                   f"'{esc(m.get('column_name') or '')}', '{esc(sev)}', '{summ}', 'Open', '', "
-                  f"'{at}', '{at}', NULL, NULL, 0, '{now}', 'system')")
+                  f"'{at}', '{at}', NULL, NULL, 0, 1, '{now}', 'system')")
                 _issue_history(mid, "", "Open", "system", "check failed", rid)
             elif existing["status"] in ("Resolved", "Pending Revalidation"):
                 q(f"UPDATE {issues_table()} SET status = 'Open', severity = '{esc(sev)}', "
                   f"summary = '{summ}', last_fail_at = '{at}', resolved_at = NULL, "
-                  f"reopened_count = {existing['reopened_count'] + 1}, updated_at = '{now}', "
+                  f"reopened_count = {existing['reopened_count'] + 1}, "
+                  f"fail_count = {existing['fail_count'] + 1}, updated_at = '{now}', "
                   f"updated_by = 'system' WHERE monitor_id = '{esc(mid)}'")
                 _issue_history(mid, existing["status"], "Open", "system", "reopened: check failed again", rid)
             else:
-                q(f"UPDATE {issues_table()} SET severity = '{esc(sev)}', summary = '{summ}', "
-                  f"last_fail_at = '{at}', updated_at = '{now}', updated_by = 'system' "
-                  f"WHERE monitor_id = '{esc(mid)}'")
+                # Recurring unresolved incident: bump the occurrence count
+                # (fail_count) and refresh last_fail_at only when this fail is
+                # newer than the stored one, so re-syncing the same result
+                # never double-counts. Assignment, status, comments and
+                # history columns are left untouched.
+                if at > str(existing.get("last_fail_at") or ""):
+                    q(f"UPDATE {issues_table()} SET severity = '{esc(sev)}', summary = '{summ}', "
+                      f"last_fail_at = '{at}', fail_count = {existing['fail_count'] + 1}, "
+                      f"updated_at = '{now}', updated_by = 'system' WHERE monitor_id = '{esc(mid)}'")
+                else:
+                    q(f"UPDATE {issues_table()} SET severity = '{esc(sev)}', summary = '{summ}', "
+                      f"updated_at = '{now}', updated_by = 'system' "
+                      f"WHERE monitor_id = '{esc(mid)}'")
         elif st == "pass" and existing is not None:
             q(f"UPDATE {issues_table()} SET last_pass_at = '{at}', updated_at = '{now}', "
               f"updated_by = 'system' WHERE monitor_id = '{esc(mid)}'")
@@ -2320,9 +2344,9 @@ def eligible_assignees(table):
         toks = None if g == "all" else {t.strip() for t in str(grant or "").split(",") if t.strip()}
         if toks is None or not doms or (toks & doms):
             out.append({"email": email,
-                        "name": email,
+                        "name": (name or "").strip() or email,
                         "role": role,
-                        "label": email})
+                        "label": (name or "").strip() or email})
     return out
 
 
@@ -2612,7 +2636,11 @@ def issues_page():
         if f_assignee and (i["assigned_to"] or "").lower() != f_assignee.lower():
             continue
         m = mons.get(i["monitor_id"])
-        if m is None:
+        # Dashboard parity: the DEFAULT (active) view counts the same issues
+        # the dashboard counts — a removed monitor's stale issue is not an
+        # open alert. The record is preserved and stays reachable under an
+        # explicit status filter or All statuses (audit view).
+        if m is None or (not f_status and m["status"] != "deployed"):
             continue
         w = m.get("weight") or 5
         rows.append({"monitor_id": i["monitor_id"], "table": i["table_name"],
@@ -2623,6 +2651,7 @@ def issues_page():
                     "detected_ago": ago_str(i["detected_at"]) if i["detected_at"] else "—",
                     "detected_at": i["detected_at"], "last_fail_at": i["last_fail_at"],
                     "reopened_count": i["reopened_count"],
+                    "fail_count": i["fail_count"],
                     "priority": ("High" if w >= 15 else "Medium" if w >= 8 else "Low"),
                     "passing_now": passing_map.get(i["monitor_id"]) == "pass"})
     sev_order = {"CRITICAL": 0, "WARNING": 1, "INFO": 2}
@@ -2634,8 +2663,14 @@ def issues_page():
             assignees_map[t] = eligible_assignees(t)
     except Exception:
         pass
+    try:  # employee display names for assignees — the email remains the
+        # stored identity everywhere; this is display-only
+        user_names = {u[0]: (u[1] or u[0]) for u in _active_users()}
+    except Exception:
+        user_names = {}
     return render_template("issues.html", rows=rows, issue_statuses=ISSUE_STATUSES,
                            tables_seen=sorted(tables_seen), assignees_seen=sorted(assignees_seen),
+                           user_names=user_names,
                            assignees_map=assignees_map,
                            f_table=f_table, f_sev=f_sev, f_status=f_status, f_assignee=f_assignee,
                            msg=request.args.get("msg"), error=request.args.get("error"))
