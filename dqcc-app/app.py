@@ -3645,6 +3645,20 @@ def _govern_remediation(parsed, safety):
     if not isinstance(parsed, dict) or not isinstance(safety, dict):
         return parsed
     verdict = str(safety.get("final") or "")
+    if verdict == "NOT_APPLICABLE":
+        # The check does not concern duplicate keys: duplicate-removal guidance
+        # is never relevant to this metric type. It is suppressed and recorded
+        # for transparency; metric-relevant remediation passes through unchanged.
+        dedup_only = ("duplicat", "dedup")
+        acts = [str(a) for a in (parsed.get("recommended_actions") or [])]
+        kept = [a for a in acts if not any(d in a.lower() for d in dedup_only)]
+        if len(kept) == len(acts):
+            return parsed
+        out = dict(parsed)
+        out["recommended_actions"] = kept
+        out["suppressed_actions"] = [a for a in acts if a not in kept]
+        out["remediation_governed"] = verdict
+        return out
     if verdict not in ("REQUIRES_VERIFICATION", "NOT_REQUIRED"):
         return parsed
     destructive = ("delete", "remove", "merge", "cleanup", "clean up", "dedup",
@@ -4010,8 +4024,9 @@ def build_diagnosis_prompt(m, r, ctx, history, ev_blocks, alerts):
         "these keys:\n"
         '{"classification": one of DATA_QUALITY_ISSUE, NORMAL_DATA_BEHAVIOUR, '
         'INCORRECT_MONITOR_CONFIGURATION, REQUIRES_REVIEW,\n'
-        ' "issue_summary": string - what happened, in plain business language; at most 2 '
-        'short sentences,\n'
+        ' "issue_summary": string - what this result means for the business in plain '
+        'language; at most 2 short sentences; do NOT restate the observed value, the '
+        'affected counts or the check rule - the Issue Summary already displays them,\n'
         ' "supporting_evidence": [at most 3 strings - the most important verified facts, taken '
         'ONLY from the collected evidence above; never invent records],\n'
         ' "data_and_business_context": string - at most 2 sentences: the registered grain, keys '
@@ -4029,7 +4044,9 @@ def build_diagnosis_prompt(m, r, ctx, history, ev_blocks, alerts):
          'cannot ground in the evidence],\n'
         ' "diagnostic_sql": [at most 2 strings - single read-only SELECT statements],\n'
         ' "missing_context": [at most 3 strings - one short line each]}\n'
-        "Rules: keep the monitor status (pass/fail) separate from the classification. If the "
+        "Rules: keep the monitor status (pass/fail) separate from the classification. Recommended "
+        "actions must fit THIS metric type - duplicate-removal guidance is valid only when the "
+        "check concerns duplicate keys. If the "
         "table grain says the checked key legitimately repeats, classify "
         "INCORRECT_MONITOR_CONFIGURATION rather than recommending deduplication. If business "
         "context is missing or ambiguous, prefer REQUIRES_REVIEW and list what is missing. "

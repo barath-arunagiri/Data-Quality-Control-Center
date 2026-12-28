@@ -43,27 +43,39 @@
     {% else %}<p class="empty">No possible causes suggested.</p>{% endif %}
   </div>
 
-  {# 5 — Remediation Safety: deterministic verdict governs; the AI cannot override #}
+  {# 5 — Remediation Safety: deterministic verdict governs; the AI cannot override.
+     Shown only for duplicate-key checks; hidden for every other metric type,
+     where duplicate-removal safety is irrelevant. #}
+  {% if dedup_relevant %}
   <div class="diag-sec">
     <h2 class="diag-sec-h">Remediation Safety</h2>
-    {% if dedup_relevant %}
     <p class="diag-plain"><span class="badge {{ safety.klass }}">{{ verdict_label(safety.final) }}</span>
       {% if d.remediation_governed %}{{ d.remediation_note }}
       {% else %}Deduplication is not recommended yet — the deterministic verdict above rules the AI advice.{% endif %}</p>
-    {% else %}
-    <p class="diag-plain">No duplicate-removal risk for this check type — standard remediation applies.</p>
-    {% endif %}
   </div>
+  {% endif %}
 
   {# 6 — Recommended Actions (max three, consolidated, safety steps lead; grounded
      in the verified numbers above so they reference the actual evidence) #}
   <div class="diag-sec diag-span-2">
     <h2 class="diag-sec-h">Recommended Actions</h2>
-    <p class="note">Steps are grounded in the verified evidence for this run - see View technical details for the numbers.</p>
+    <p class="note">Steps are grounded in the verified evidence for this run - see the verified evidence below for the numbers.</p>
     {% if d.recommended_actions %}
     <ol class="diag-list diag-steps">{% for b in d.recommended_actions %}<li>{{ b }}</li>{% endfor %}</ol>
     {% else %}<p class="empty">No recommended actions available.</p>{% endif %}
   </div>
+
+  {# 6b - Verified evidence: the most important verified facts, selected by the AI only
+     from the collected read-only evidence (never invented); sample values are masked
+     where restricted. Collapsed by default per the compact layout. #}
+  {% if d.supporting_evidence %}
+  <div class="diag-sec diag-span-2">
+    <details class="sqlitem diag-ev"><summary class="disc">{{ chevron_right(14, 'disc-chev') }} Verified evidence from this run</summary>
+      <p class="note">Facts queried read-only from the current data at diagnosis time; sample values are masked where restricted.</p>
+      <ul class="diag-list">{% for e in d.supporting_evidence %}<li>{{ e }}</li>{% endfor %}</ul>
+    </details>
+  </div>
+  {% endif %}
 
   {# 7 — Issue Ownership and Comments (read-only; changes happen in the issues list) #}
   {% if issue %}
