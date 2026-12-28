@@ -1449,6 +1449,7 @@ def _execute_run_all(run_id, started_ts, mons, catalog=None):
 
 
 _HEADER_CACHE = {"at": 0.0, "last": None, "sched": 0}
+_LAST_SYNC = {"ts": None}  # real time of the last Sync Now cache refresh (process-local)
 
 
 def _header_info():
@@ -1503,6 +1504,20 @@ def inject_globals():
             last_ago = ago_str(hi["last"]) if hi["last"] else None
         except Exception:
             last_ago = None
+        # next scheduled cycle from the Job's real schedule (read-only Jobs
+        # API, cached); "cycle paused" when the Job is paused, "" when the
+        # schedule cannot be read — never assumed or hardcoded
+        _job = _scheduled_job_info()
+        _cyc = _cycle_fields(_job)
+        if _job and _job.get("paused"):
+            nav_next_run = "cycle paused"
+        else:
+            nav_next_run = (_cyc or {}).get("next_run") or ""
+        # real last Sync Now cache refresh — distinct from check executions
+        try:
+            nav_sync_ago = ago_str(_LAST_SYNC["ts"]) if _LAST_SYNC["ts"] else None
+        except Exception:
+            nav_sync_ago = None
         # preserve all_domains() ordering (schema-level domains first) while
         # deduping — no alphabetical sort, so retail_raw leads the nav options
         _seen, nav_pool = set(), []
@@ -1511,7 +1526,8 @@ def inject_globals():
                 _seen.add(d)
                 nav_pool.append(d)
         ctx.update(nav_domains=nav_pool, nav_sel=session.get("sel_domains"),
-                   nav_last_ago=last_ago, nav_sched=hi["sched"])
+                   nav_last_ago=last_ago, nav_sched=hi["sched"],
+                   nav_next_run=nav_next_run, nav_sync_ago=nav_sync_ago)
     return ctx
 
 
@@ -2335,6 +2351,10 @@ def dashboard():
     reg_by_name = {r["table_name"]: r for r in reg_visible}
     tables = sorted(set(reg_by_name) |
                     set(visible_tables({m["table_name"] for m in all_monitors})))
+    # evaluated = visible tables with at least one recorded latest result
+    _ev = {m["table_name"] for m in deployed if results.get(m["monitor_id"])}
+    evaluated_n = sum(1 for t in tables if t in _ev)
+    not_evaluated_n = len(tables) - evaluated_n
     # Persistent issue lifecycle (PRD §13/§14): "Issues Requiring Attention" is
     # sourced from quality_issues — statuses, assignees and reopens persist
     # across runs. Execution errors never appear here.
@@ -2386,6 +2406,12 @@ def dashboard():
     week = [r["score"] for r in runs if r["executed_at"] >= week_cut and r["score"] is not None]
     week_avg = round(sum(week) / len(week), 1) if week else None
 
+    # DQ score difference vs the previous comparable (domain-scoped) execution
+    _scored = [r["score"] for r in runs if r["score"] is not None]
+    score_prev = _scored[-2] if len(_scored) >= 2 else None
+    score_diff = (round(overall["score"] - score_prev, 1)
+                  if overall["score"] is not None and score_prev is not None else None)
+
     fresh = {}
     for m in deployed:
         if m["metric"] == "freshness":
@@ -2395,6 +2421,10 @@ def dashboard():
                 cur = fresh.get(m["table_name"])
                 fresh[m["table_name"]] = d if cur is None else min(cur, d)
     fresh_ok = all(v <= FRESHNESS_SLA_DAYS for v in fresh.values()) if fresh else None
+    # Freshness SLA as a percentage over evaluated (available) freshness
+    # results only — N/A when no eligible result exists (fresh is empty).
+    fresh_within = [t for t, d in fresh.items() if d <= FRESHNESS_SLA_DAYS]
+    fresh_pct = round(100 * len(fresh_within) / len(fresh), 1) if fresh else None
 
     # 14-day trend chart: daily average of the overall score (wireframe: "last 14 days")
     by_day = {}
@@ -2407,6 +2437,9 @@ def dashboard():
                            alerts=alerts, checks_24h=checks_24h,
                            week_avg=week_avg, fresh=fresh,
                            fresh_ok=fresh_ok, sla_days=FRESHNESS_SLA_DAYS,
+                           fresh_pct=fresh_pct, fresh_within=fresh_within,
+                           evaluated_n=evaluated_n, not_evaluated_n=not_evaluated_n,
+                           score_diff=score_diff,
                            latest_run_at=max((r["executed_at"] for r in results.values()), default=None),
                            chart=chart, donut=donut, sel=sel)
 
@@ -2499,6 +2532,7 @@ def sync_now():
     _REG_LOC_CACHE.update({"at": 0.0, "map": None})
     _ALL_DOMAINS_CACHE.update({"at": 0.0, "v": None})
     _HEADER_CACHE.update({"at": 0.0, "last": None, "sched": 0})
+    _LAST_SYNC["ts"] = now_str()
     back = _safe_back()
     sep = "&" if "?" in back else "?"
     return redirect(back + sep + "synced=1")

@@ -22,7 +22,7 @@
     <h1>Welcome to DQCC</h1>
     <p class="hero-tag">Monitor. Analyze. Ensure Data Quality.</p>
   </div>
-  <span class="upd-pill" id="upd-pill" title="Page loaded at (browser time)">{{ clock(14) }}<span id="upd-txt">Last Updated: …</span></span>
+  <span class="upd-pill" id="upd-pill" title="Page loaded at (browser time)">{{ clock(14) }}<span id="upd-txt">Dashboard updated: …</span></span>
 </div>
 
 <section class="kpis">
@@ -31,7 +31,7 @@
     <div class="value">{{ fmt_pct(overall.score) }}</div>
     {% set hl = health(overall.score) %}
     <div class="sub"><span class="pill {{ hl[1] }}">{{ hl[0] }}</span></div>
-    <div class="sub">7-day avg: {{ fmt_pct(week_avg) }} · earned weight / total weight × 100</div>
+    <div class="sub">{% if score_diff is not none %}{{ '%+.1f'|format(score_diff) }} pts vs previous run{% else %}no previous run yet{% endif %} · 7-day avg: {{ fmt_pct(week_avg) }} · earned weight / total weight × 100</div>
   </div>
   <div class="kpi tint-green">
     <div class="kpi-top"><span class="kpi-ic green">{{ circle_check(16) }}</span><span class="label">Healthy checks</span></div>
@@ -46,17 +46,17 @@
   <div class="kpi tint-red">
     <div class="kpi-top"><span class="kpi-ic red">{{ bell(16) }}</span><span class="label">Open alerts</span></div>
     <div class="value">{{ alerts|length }}</div>
-    <div class="sub">{{ alerts|selectattr('severity','equalto','CRITICAL')|list|length }} critical · {{ alerts|selectattr('severity','equalto','WARNING')|list|length }} warning</div>
+    <div class="sub">{{ alerts|selectattr('severity','equalto','CRITICAL')|list|length }} critical · {{ alerts|selectattr('severity','equalto','WARNING')|list|length }} warning · {{ alerts|selectattr('severity','equalto','INFO')|list|length }} info</div>
   </div>
   <div class="kpi tint-blue">
     <div class="kpi-top"><span class="kpi-ic blue">{{ database(14) }}</span><span class="label">Tables monitored</span></div>
     <div class="value">{{ tables|length }}</div>
-    <div class="sub">{{ catalog }}.{{ schema }} · {{ checks_24h }} checks run in 24h</div>
+    <div class="sub">{{ evaluated_n }} evaluated · {{ not_evaluated_n }} not yet evaluated · {{ checks_24h }} checks run in 24h</div>
   </div>
   <div class="kpi tint-blue">
     <div class="kpi-top"><span class="kpi-ic blue">{{ clock(16) }}</span><span class="label">Freshness SLA ({{ sla_days }}d)</span></div>
-    <div class="value {% if fresh %}{{ 'ok' if fresh_ok else 'breach' }}{% endif %}">{% if fresh %}{{ 'OK' if fresh_ok else 'BREACH' }}{% else %}—{% endif %}</div>
-    <div class="sub">{% for t, d in fresh.items() %}{{ t }}: {{ d }}d{% if not loop.last %} · {% endif %}{% endfor %}</div>
+    <div class="value {% if fresh %}{{ 'ok' if fresh_ok else 'breach' }}{% endif %}">{% if fresh %}{{ fresh_pct }}%{% else %}N/A{% endif %}</div>
+    <div class="sub">{{ fresh_within|length }} of {{ fresh|length }} evaluated tables within SLA{% for t, d in fresh.items() %} · {{ t }}: {{ d }}d{% endfor %}</div>
   </div>
 </section>
 
@@ -120,8 +120,8 @@
       {% if loop.last %}{% set ns.lastx = x %}{% endif %}
     {% endfor %}
     <div class="trend-side">
-      <div class="trend-side-head">DQ score trend <span>last {{ chart|length }} days · daily average</span></div>
-      <svg viewBox="0 0 520 140" role="img" aria-label="Daily average overall DQ score trend for the last {{ chart|length }} days">
+      <div class="trend-side-head">DQ score trend <span>daily average · last {{ chart|length }} days with runs</span></div>
+      <svg viewBox="0 0 520 140" role="img" aria-label="Daily average overall DQ score trend for the last {{ chart|length }} days with runs">
         <line x1="36" x2="512" y1="8" y2="8" class="tgrid"/>
         <line x1="36" x2="512" y1="64" y2="64" class="tgrid"/>
         <line x1="36" x2="512" y1="120" y2="120" class="tgrid"/>
@@ -359,9 +359,9 @@
     }
   })();
 
-  // Hero "Last Updated" pill: filled with the page-load time from the
+  // Hero "Dashboard updated" pill: filled with the page-load time from the
   // browser clock — display only, no backend change.
   var upd = document.getElementById('upd-txt');
-  if (upd) upd.textContent = 'Last Updated: ' + new Date().toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  if (upd) upd.textContent = 'Dashboard updated: ' + new Date().toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 </script>
 {% endblock %}
