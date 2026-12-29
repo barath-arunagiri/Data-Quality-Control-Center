@@ -342,6 +342,8 @@ def _meta_cache_invalidate():
     try:
         _REG_LOC_CACHE.update({"at": 0.0, "map": None})
         _ALL_DOMAINS_CACHE.update({"at": 0.0, "v": None})
+        _GRANT_CACHE.update({"rows": {}})
+        _USER_ROW_CACHE.update({"rows": {}})
     except NameError:  # module still initialising
         pass
 
@@ -1606,7 +1608,26 @@ def user_workspace_client():
         return None
 
 
+_WS_ADMIN_CACHE = {"v": {}}  # email -> (ts, bool); the admin check hits the
+                             # control plane twice — cache the verdict 120s
+
+
 def is_workspace_admin():
+    who = None
+    try:
+        who = session.get("user") or current_identity()[0] or "?"
+    except Exception:
+        who = "?"
+    ent = _WS_ADMIN_CACHE["v"].get(who)
+    now = time.time()
+    if ent and now - ent[0] < 120.0:
+        return ent[1]
+    result = _is_workspace_admin_uncached()
+    _WS_ADMIN_CACHE["v"][who] = (now, result)
+    return result
+
+
+def _is_workspace_admin_uncached():
     """True when the logged-in user can manage this workspace. Verified with
     Databricks itself via the forwarded user token (permission summary, SCIM
     groups as fallback) — the app never decides on its own. Any failure falls
@@ -1636,14 +1657,15 @@ def ensure_platform_admin_grant(email):
     """Persist a Platform Admin grant in app_users for a verified workspace
     admin (granted_by='workspace-admin-auto'). Never downgrades, deactivates
     or resurrects: an existing row keeps its grantor/grant date and domain,
-    and a row deactivated by an admin is never auto-reactivated."""
+    and a row deactivated by an admin is never auto-reactivated.
+    Returns the effective (role, domain) so the login route never re-queries."""
     try:
         ensure_app_users_columns()
         row = fetch_user_row(email)
         if row and row["status"] != "active":
-            return  # deactivated by an admin — never auto-resurrect
+            return (None, None)  # deactivated by an admin — never auto-resurrect
         if row and row["role"] == "Platform Admin":
-            return
+            return ("Platform Admin", row["domain"] or "all")
         now = now_str()
         if row:
             q(f"UPDATE {APP_USERS_TABLE} SET role = 'Platform Admin', updated_at = '{now}' "
@@ -1652,16 +1674,32 @@ def ensure_platform_admin_grant(email):
             q(f"INSERT INTO {APP_USERS_TABLE} (email, user_name, role, granted_by, granted_at, status, domain, updated_at) "
               f"VALUES ('{esc(email)}', '', 'Platform Admin', 'workspace-admin-auto', "
               f"'{now}', 'active', 'all', '{now}')")
+        return ("Platform Admin", "all")
     except Exception:
-        pass
+        return (None, None)
+
+
+_GRANT_CACHE = {"rows": {}}     # email -> (ts, (role, domain) or (None, None))
+_USER_ROW_CACHE = {"rows": {}}  # email -> (ts, row dict or None)
+_USER_CACHE_TTL = 60.0  # logins repeat within minutes; any app_users write
+                        # clears both (via _meta_cache_invalidate) so grant
+                        # changes made under Users stay immediately effective
 
 
 def fetch_grant(email):
-    """(role, domain) of the latest active grant, or (None, None)."""
+    """(role, domain) of the latest active grant, or (None, None).
+    Cached 60s per email — the login path runs this repeatedly; app_users
+    writes invalidate the cache so new grants take effect at once."""
+    ent = _GRANT_CACHE["rows"].get(email)
+    now = time.time()
+    if ent and now - ent[0] < _USER_CACHE_TTL:
+        return ent[1]
     rows = q(f"SELECT role, COALESCE(domain, 'all') FROM {APP_USERS_TABLE} "
              f"WHERE lower(email) = '{esc(email)}' AND status = 'active' "
              f"ORDER BY granted_at DESC LIMIT 1")
-    return (rows[0][0], rows[0][1]) if rows and rows[0] else (None, None)
+    out = (rows[0][0], rows[0][1]) if rows and rows[0] else (None, None)
+    _GRANT_CACHE["rows"][email] = (now, out)
+    return out
 
 
 _APP_USERS_COLS_ENSURED = set()
@@ -1687,16 +1725,24 @@ def ensure_app_users_columns():
 
 
 def fetch_user_row(email):
-    """Latest app_users row for the email regardless of status, or None."""
+    """Latest app_users row for the email regardless of status, or None.
+    Cached 60s per email (same store and invalidation as fetch_grant)."""
+    ent = _USER_ROW_CACHE["rows"].get(email)
+    now = time.time()
+    if ent and now - ent[0] < _USER_CACHE_TTL:
+        return ent[1]
     rows = q(f"SELECT email, COALESCE(user_name, ''), role, status, "
              f"COALESCE(domain, 'all'), granted_by, granted_at, "
              f"COALESCE(updated_at, granted_at) FROM {APP_USERS_TABLE} "
              f"WHERE lower(email) = '{esc(email)}' ORDER BY granted_at DESC LIMIT 1")
     if not rows:
-        return None
-    r = rows[0]
-    return {"email": r[0], "user_name": r[1], "role": r[2], "status": r[3],
-            "domain": r[4], "granted_by": r[5], "granted_at": r[6], "updated_at": r[7]}
+        row = None
+    else:
+        r = rows[0]
+        row = {"email": r[0], "user_name": r[1], "role": r[2], "status": r[3],
+               "domain": r[4], "granted_by": r[5], "granted_at": r[6], "updated_at": r[7]}
+    _USER_ROW_CACHE["rows"][email] = (now, row)
+    return row
 
 
 _INACTIVE_CACHE = {"at": 0.0, "emails": set()}
@@ -2159,8 +2205,9 @@ def login():
         # workspace admins get the Platform Admin grant automatically — the
         # admin status is verified by Databricks via the forwarded user token,
         # and the grant is persisted in app_users like any manual grant.
-        ensure_platform_admin_grant(email)
-        g2, d2 = fetch_grant(email)
+        g2, d2 = ensure_platform_admin_grant(email)  # returns the effective
+        # grant — no second fetch_grant round-trip (workspace admins keep
+        # the ("Platform Admin", "all") fallback when no row exists)
         granted, granted_domain = (g2, d2) if g2 else ("Platform Admin", "all")
     catalogs = dqcc_catalogs()
     error = None
