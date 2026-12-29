@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=27">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=28">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -21,13 +21,12 @@
     .navdom-panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 70; }
     .navdom-panel .navdom-sel { display: flex; gap: 6px; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: 340px; }
     .navdom-panel .navdom-sel .chipsel { flex: 0 1 360px; min-width: 200px; }
-    .modal-head-right { display: flex; gap: 8px; align-items: center; }
     @media (max-width: 640px) {
       .navdom-panel { position: fixed; left: 12px; right: 12px; top: 60px; }
       .navdom-panel .navdom-sel { min-width: 0; flex-wrap: wrap; width: 100%; }
       .navdom-panel .navdom-sel .chipsel { min-width: 0; flex: 1 1 100%; }
     }
-    .inline-form { display: inline; }
+    .sync-form { display: inline; }
   </style>
   {% block head %}{% endblock %}
 </head>
@@ -89,7 +88,7 @@
          role, role details and Sign Out. All values come from the
          authenticated session; nothing is hardcoded. #}
       <div class="prof-wrap">
-        <button type="button" class="prof-btn" id="prof-btn" onclick="dqccProfToggle(event)"
+        <button type="button" class="prof-btn" id="prof-btn" onclick="dqccProfToggle(event)" aria-label="Account menu"
                 aria-expanded="false" aria-controls="prof-drop"
                 title="Account — signed in as {{ current_user }}">
           <span class="prof-avatar">{{ (current_user_name or '?')[0]|upper }}</span>
@@ -131,7 +130,8 @@
     <span class="sys-pill" title="Application connected — data refreshes via Sync Now and scheduled runs"><span class="sys-dot" aria-hidden="true"></span>System Online</span>
     <span class="env-label" title="Last quality check execution (on demand or scheduled)">last check run {{ nav_last_ago or '—' }}</span>
     <span class="env-label" title="Next scheduled run of the quality cycle — from the Job's actual schedule (read-only Jobs API)">next cycle {{ nav_next_run or 'unavailable' }}</span>
-    <form method="post" action="/sync" class="inline-form" title="Refresh cached catalog, registration and domain data — never runs checks">
+    <form method="post" action="/sync" class="sync-form" title="Refresh cached catalog, registration and domain data — never runs checks"
+          onsubmit="var b = this.querySelector('button[type=submit]'); if (b.disabled) return false; b.disabled = true; b.textContent = 'Syncing…';">
       <input type="hidden" name="back" value="{{ request.path }}">
       <button class="btn" type="submit">Sync Now</button>
     </form>
@@ -150,7 +150,7 @@
     </ul>
     <span class="note">Open your profile icon in the top-right corner any time to see this again.</span>
   </div>
-  <a class="banner-x" href="{{ request.path }}" aria-label="Dismiss welcome banner">{{ x(14) }}</a>
+  <a class="banner-x" href="{{ request.path }}" aria-label="Dismiss welcome banner" onclick="event.preventDefault(); this.closest('.banner').remove(); return false;">{{ x(14) }}</a>
 </div>
 {% endif %}
 {% if request.args.get('synced') %}<div class="banner ok" id="sync-banner">Cached catalog, registration and domain data refreshed.</div>
@@ -197,7 +197,15 @@
   function dqccFilter(input, selector) {
     const v = input.value.trim().toLowerCase();
     document.querySelectorAll(selector).forEach(function (row) {
+      // Detail rows are synced to their parent row below — they carry no
+      // standalone text to filter on, so they never orphan.
+      if (row.classList.contains('detail-row')) return;
       row.style.display = row.textContent.toLowerCase().indexOf(v) !== -1 ? '' : 'none';
+    });
+    document.querySelectorAll('.detail-row').forEach(function (d) {
+      let p = d.previousElementSibling;
+      while (p && p.classList.contains('detail-row')) p = p.previousElementSibling;
+      if (p) d.style.display = p.style.display;
     });
   }
 
@@ -290,8 +298,9 @@
     const el = document.getElementById(b.dataset.target);
     if (!el) return;
     navigator.clipboard.writeText(el.textContent).then(function () {
+      if (!b.dataset.origText) b.dataset.origText = b.textContent;
       b.textContent = 'Copied';
-      setTimeout(function () { b.textContent = 'Copy'; }, 1500);
+      setTimeout(function () { b.textContent = b.dataset.origText || 'Copy'; }, 1500);
     });
   });
 
@@ -316,9 +325,11 @@
       // (dqccChipSet) and the initial paint never submit.
       function commit() {
         sync();
-        if (cs.dataset.autosubmit && cs.__ready) {
+        // One auto-submit per change: while a domain-filter POST is on its
+        // way, further rapid picks must not fire a second POST.
+        if (cs.dataset.autosubmit && cs.__ready && !cs.__busy) {
           const f = cs.closest('form');
-          if (f) f.submit();
+          if (f) { cs.__busy = true; f.submit(); }
         }
       }
       function sync() {
@@ -517,8 +528,29 @@
           if (f) f.submit();
         }
       }
-      function open() { drop.hidden = false; search.value = ''; paint(); setTimeout(function () { search.focus(); }, 0); }
-      function close() { drop.hidden = true; kb = -1; }
+      // Portal the option list to <body> while open: overflow containers
+      // (.table-scroll, .modal-body, .panel) can never clip it. The list
+      // repositions on any scroll/resize while it is open, and returns to
+      // its combo on close so the markup stays where it is authored.
+      var portaled = false;
+      function portalPos() {
+        var r = btn.getBoundingClientRect();
+        drop.style.position = 'fixed';
+        drop.style.left = r.left + 'px';
+        drop.style.top = (r.bottom + 4) + 'px';
+        drop.style.minWidth = r.width + 'px';
+        drop.style.zIndex = 900;
+      }
+      function open() {
+        if (!portaled) { document.body.appendChild(drop); portaled = true; }
+        portalPos();
+        drop.hidden = false;
+        btn.setAttribute('aria-expanded', 'true');
+        search.value = ''; paint(); setTimeout(function () { search.focus(); }, 0); }
+      function close() {
+        drop.hidden = true; kb = -1;
+        btn.setAttribute('aria-expanded', 'false');
+        if (portaled) { cb.appendChild(drop); portaled = false; drop.style.cssText = ''; } }
       btn.addEventListener('click', function () { drop.hidden ? open() : close(); });
       search.addEventListener('input', paint);
       search.addEventListener('keydown', function (e) {
@@ -537,7 +569,11 @@
           close();
         }
       });
-      document.addEventListener('click', function (e) { if (!cb.contains(e.target)) close(); });
+      document.addEventListener('click', function (e) {
+        if (!cb.contains(e.target) && !(portaled && drop.contains(e.target))) close();
+      });
+      document.addEventListener('scroll', function () { if (portaled && !drop.hidden) portalPos(); }, true);
+      window.addEventListener('resize', function () { if (portaled && !drop.hidden) portalPos(); });
       // dynamic option population (Add Table catalog → schema cascade)
       cb.__setOptions = function (newOpts, keepValue) {
         var prev = keepValue ? hidden.value : '';
@@ -546,6 +582,8 @@
         paintBtn();
       };
       cb.__setValue = function (v) { hidden.value = v; paintBtn(); };
+      btn.setAttribute('aria-haspopup', 'listbox');
+      btn.setAttribute('aria-expanded', 'false');
       paintBtn();
     });
   }
@@ -620,16 +658,32 @@
   function dqccDiagOpen(table, mid) {
     var bd = document.getElementById('diag-backdrop');
     var mo = document.getElementById('diag-modal');
+    // In-flight guard: while a diagnosis view is open or loading, further
+    // Diagnose clicks must not re-fire the AI diagnosis.
+    if (mo && !mo.hidden) return;
     if (bd && bd.hidden) { bd.hidden = false; dqccModalLock(); }
-    if (mo) mo.hidden = false;
+    if (mo) { mo.hidden = false; mo.setAttribute('aria-busy', 'true'); }
     document.getElementById('diag-title').textContent = 'Data Quality Diagnosis — ' + mid;
     var body = document.getElementById('diag-body');
-    body.innerHTML = '<p class="note">Investigating — re-querying live evidence and running the AI diagnosis…</p>';
-    dqccLoad('/table/' + encodeURIComponent(table) + '/diagnose/' + encodeURIComponent(mid) + '?fragment=1', body, function () {
-      var t = body.querySelector('[data-diag-title]');
-      if (t) document.getElementById('diag-title').textContent = t.getAttribute('data-diag-title') || t.textContent;
-    })
-      .catch(function () { body.innerHTML = '<p class="empty">Diagnosis could not be loaded.</p>'; });
+    body.innerHTML = '<div class="nav-loading" role="status" aria-live="polite"><span class="spin"></span><span class="nav-loading-label">Investigating — re-querying live evidence and running the AI diagnosis…</span></div>';
+    var url = '/table/' + encodeURIComponent(table) + '/diagnose/' + encodeURIComponent(mid) + '?fragment=1';
+    fetch(url, { credentials: 'same-origin' })
+      .then(function (r) {
+        // A login redirect means the session expired — follow it properly
+        // instead of rendering the login page inside the diagnosis view.
+        if (r.redirected && /\/login\/?$/.test(new URL(r.url, location.origin).pathname)) { location.assign('/login'); return null; }
+        return r.text();
+      })
+      .then(function (html) {
+        if (html === null) return;
+        body.innerHTML = html;
+        dqccRunScripts(body);
+        dqccTagForms(body);
+        var t = body.querySelector('[data-diag-title]');
+        if (t) document.getElementById('diag-title').textContent = t.getAttribute('data-diag-title') || t.textContent;
+      })
+      .catch(function () { body.innerHTML = '<p class="empty">Diagnosis could not be loaded.</p>'; })
+      .then(function () { if (mo) mo.removeAttribute('aria-busy'); });
   }
   function dqccDiagClose() {
     var bd = document.getElementById('diag-backdrop');
@@ -723,6 +777,15 @@
       if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       // Same-page hash links do not reload — no loading state.
       if ((btn.getAttribute('href') || '').split('#')[0] === location.pathname) return;
+      // Reflect the navigation immediately: the clicked link takes the
+      // active highlight and aria-current now, instead of waiting for the
+      // next page's server-rendered state.
+      Array.prototype.forEach.call(links, function (l) {
+        l.classList.remove('active');
+        l.removeAttribute('aria-current');
+      });
+      btn.classList.add('active');
+      btn.setAttribute('aria-current', 'page');
       if (saved) return; // loading state already active
       saved = document.createDocumentFragment();
       while (main.firstChild) saved.appendChild(main.firstChild);
@@ -746,6 +809,19 @@
   // (Phase 1) role responsibilities now live inside the profile dropdown.
   // Restore workspace state after a POST redirect or reload: re-expand the
   // inspector (?table=).
+  // Disable-on-submit guard (workspace pages only — /users, /login and
+  // /logout forms keep their existing behaviour): once a POST is on its
+  // way, its submit button is disabled so a double-click cannot fire the
+  // same action twice. Runs in bubble phase AFTER inline onsubmit confirm()
+  // handlers — a cancelled confirm leaves the button untouched.
+  document.addEventListener('submit', function (e) {
+    var f = e.target;
+    if (e.defaultPrevented || !(f && f.action)) return;
+    if (f.action.indexOf('/users') !== -1 || f.action.indexOf('/login') !== -1 || f.action.indexOf('/logout') !== -1) return;
+    var b = e.submitter || f.querySelector('button:not([disabled]), input[type=submit]:not([disabled])');
+    if (!b) return;
+    b.disabled = true;
+  });
   document.addEventListener('DOMContentLoaded', function () {
     dqccChipInit(document);
     dqccComboInit(document);

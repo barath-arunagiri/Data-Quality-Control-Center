@@ -20,10 +20,10 @@
     <h2>Quality checks · DQ score {{ fmt_pct(stats.score) }} ({{ stats.earned_weight }}/{{ stats.total_weight }} weight)
       {% set sh = health(stats.score) %}<span class="pill {{ sh[1] }}">{{ sh[0] }}</span></h2>
     <div class="row-actions">
-      {% if can_author %}<button class="primary" type="button" onclick="openAddModal()">Add Monitor</button>{% endif %}
+      {% if can_author %}<button class="btn primary" type="button" onclick="openAddModal()">Add Monitor</button>{% endif %}
       {% if can_run %}
       <form method="post" action="/table/{{ table }}/run">
-        <button class="primary">Run All Checks</button>
+        <button class="btn">Run All Checks</button>
       </form>
       {% endif %}
     </div>
@@ -35,16 +35,16 @@
     <tbody>
     {% for m in monitors %}
     <tr data-check="{{ metric_label(m.metric) }}" data-column="{{ m.column_name or '' }}" data-priority="{{ m.weight }}" data-health="{{ results[m.monitor_id].status if m.monitor_id in results else ('pending' if m.status == 'pending' else 'err') }}">
-      <td class="qc-cell">{{ metric_label(m.metric) }}<div class="note">{{ m.monitor_id }}</div></td>
+      <td class="qc-cell" title="Monitor ID: {{ m.monitor_id }}">{{ metric_label(m.metric) }}</td>
       <td>{{ m.column_name or '—' }}{% if m.column_name and m.column_name in column_types %}<div class="note">{{ column_types[m.column_name] }}</div>{% endif %}</td>
       <td class="finding-cell">{{ finding(m, results.get(m.monitor_id)) }}
         {% if m.status == 'pending' %}<div class="note"><span class="badge pending">pending — not scored until an engineer deploys it</span></div>
         {% elif m.pending_threshold is not none %}<div class="note"><span class="badge pending">edit pending</span></div>{% endif %}</td>
-      <td>{% if m.weight >= 15 %}High{% elif m.weight >= 8 %}Medium{% else %}Low{% endif %} ({{ m.weight }})<div class="note">severity: {{ m.severity }}</div></td>
+      <td title="severity: {{ m.severity }}">{% if m.weight >= 15 %}High{% elif m.weight >= 8 %}Medium{% else %}Low{% endif %} ({{ m.weight }})</td>
       <td>
         {% if m.monitor_id in results %}
         <span class="badge {{ klasses[results[m.monitor_id].status] }}">{{ results[m.monitor_id].status }}</span>
-        <div class="note">{% if results[m.monitor_id].observed_value is not none %}last observed {{ fmt_obs(m.metric, results[m.monitor_id].observed_value) }}{% else %}no value recorded{% endif %} · limit {{ fmt_obs(m.metric, m.threshold) }}</div>
+        <div class="note">{% if results[m.monitor_id].observed_value is not none %}last observed {{ fmt_obs(m.metric, results[m.monitor_id].observed_value) }}{% else %}no value recorded{% endif %}</div>
         {% else %}<span class="badge err">not run yet</span>{% endif %}
       </td>
       <td class="action-col">
@@ -70,7 +70,7 @@
         {% if m.status == 'deployed' and can_gate %}
         <form method="post" action="/table/{{ table }}/remove/{{ m.monitor_id }}"
               onsubmit="return confirm('Remove {{ m.monitor_id }}? It stops scoring but stays stored for audit.')">
-          <button class="danger">Remove</button>
+          <button class="btn danger">Remove</button>
         </form>
         {% endif %}
         </div>
@@ -82,20 +82,21 @@
           <div><span class="ro-label">Monitor ID</span><span>{{ m.monitor_id }}</span></div>
           <div><span class="ro-label">Check</span><span>{{ metric_label(m.metric) }} ({{ m.metric }})</span></div>
           <div><span class="ro-label">Column</span><span>{{ m.column_name or '(table-level)' }}</span></div>
-          <div><span class="ro-label">Config</span><span>{{ m.status }}{% if m.pending_threshold is not none %} · edit proposed by {{ m.proposed_by }} at {{ m.proposed_at }}{% endif %}</span></div>
+          <div><span class="ro-label">Config</span><span>{{ m.status }}{% if m.pending_threshold is not none %} · edit proposed by {{ m.proposed_by }} at {{ ist(m.proposed_at) }}{% endif %}</span></div>
           <div><span class="ro-label">Limit</span><span>{{ fmt_obs(m.metric, m.threshold) }} · weight {{ m.weight }} · severity {{ m.severity }}</span></div>
+          <div><span class="ro-label">Last observed</span><span>{% if m.monitor_id in results and results[m.monitor_id].observed_value is not none %}{{ fmt_obs(m.metric, results[m.monitor_id].observed_value) }}{% else %}no value recorded{% endif %}</span></div>
           <div><span class="ro-label">Parameters</span><span>{{ m.params }}</span></div>
         </div>
-        <pre class="config-json">{{ m.sql }}</pre>
       </td>
     </tr>
     {% endfor %}
+    {% if not monitors %}<tr><td colspan="6" class="empty">No checks configured for this table yet{% if can_author %} — use Add Monitor to create the first one{% endif %}.</td></tr>{% endif %}
     </tbody>
   </table>
   </div>
   <details class="sqlbox">
-    <summary class="disc">{{ chevron_right(14, 'disc-chev') }} Read-only: generated SQL for each monitor</summary>
-    {% for m in monitors %}
+    <summary class="disc">{{ chevron_right(14, 'disc-chev') }} Read-only: generated SQL for each deployed monitor</summary>
+    {% for m in monitors if m.status != 'pending' %}
       <div class="sqlitem"><strong>{{ m.monitor_id }}</strong>
         <button class="btn copy-sql" data-target="sql-{{ m.monitor_id }}">Copy</button>
         <pre id="sql-{{ m.monitor_id }}">{{ m.sql }}</pre></div>
@@ -108,7 +109,7 @@
         {% for s in schedules %}<option value="{{ s }}" {% if s == table_settings.get(table, 'on-demand') %}selected{% endif %}>{{ s }}</option>{% endfor %}
       </select>
     </label>
-    <button>Save</button>
+    <button class="btn">Save</button>
     <span class="note">In-app runs stay manual; the stored schedule is reference metadata — the scheduled cycle below runs deployed monitors automatically.</span>
   </form>
   {% endif %}
@@ -144,7 +145,7 @@
   {% if pending_edits %}
   {% for m in pending_edits %}
   <div class="pending-card">
-    <div class="pending-head"><strong>{{ m.monitor_id }}</strong> — {{ m.metric }} on {{ m.column_name or 'table' }} · proposed by {{ m.proposed_by }} at {{ m.proposed_at }}</div>
+    <div class="pending-head"><strong>{{ m.monitor_id }}</strong> — {{ m.metric }} on {{ m.column_name or 'table' }} · proposed by {{ m.proposed_by }} at {{ ist(m.proposed_at) }}</div>
     <table class="grid edit-diff">
       <thead><tr><th>Setting</th><th>Active (current)</th><th>Proposed</th></tr></thead>
       <tbody>
@@ -157,12 +158,12 @@
       {% if can_gate %}
       <form method="post" action="/table/{{ table }}/deploy-edit/{{ m.monitor_id }}"
             onsubmit="return confirm('Deploy the proposed changes for {{ m.monitor_id }}? They become active and the DQ score recomputes on the next run.')">
-        <button class="primary">Deploy</button>
+        <button class="btn primary">Deploy</button>
       </form>
       {% endif %}
       <form method="post" action="/table/{{ table }}/discard-edit/{{ m.monitor_id }}"
             onsubmit="return confirm('Discard the proposed changes for {{ m.monitor_id }}? The active configuration stays unchanged.')">
-        <button class="danger">Discard</button>
+        <button class="btn danger">Discard</button>
       </form>
     </div>
   </div>
@@ -188,7 +189,7 @@
       <input class="tree-search" type="text" id="colsearch" placeholder="Filter columns…" oninput="colPaint()">
       <button type="button" class="btn" onclick="selectAllCompatible()"
               title="Select every visible column compatible with the chosen check">All compatible columns</button>
-      <select name="columns" id="colsel" multiple size="6">
+      <select name="columns" id="colsel" multiple size="8">
         {% for c in columns %}<option value="{{ c }}">{{ c }}{% if c in column_types %} — {{ column_types[c] }}{% endif %}</option>{% endfor %}
       </select>
     </label>
@@ -224,7 +225,7 @@
     <div class="rule-preview" id="rule-preview" aria-live="polite"></div>
     <div class="modal-actions">
       <button type="button" class="btn" onclick="closeAddModal()">Cancel</button>
-      <button class="primary">Add as pending</button>
+      <button class="btn primary">Add as pending</button>
     </div>
   </form>
   </div>
@@ -255,13 +256,13 @@
     <div class="inline-form pending-actions">
       <form method="post" action="/table/{{ table }}/deploy/{{ m.monitor_id }}"
             onsubmit="return confirm('Deploy {{ m.monitor_id }}? It becomes active and scored on the next run.')">
-        <button class="primary">Deploy</button>
+        <button class="btn primary">Deploy</button>
       </form>
       <form method="post" action="/table/{{ table }}/cancel/{{ m.monitor_id }}"
             onsubmit="return confirm('Cancel and delete pending monitor {{ m.monitor_id }}?')">
-        <button class="danger">Cancel</button>
+        <button class="btn danger">Cancel</button>
       </form>
-      <button onclick="navigator.clipboard.writeText(document.getElementById('cfg-{{ m.monitor_id }}').textContent)">Copy config</button>
+      <button class="btn" onclick="var b=this; navigator.clipboard.writeText(document.getElementById('cfg-{{ m.monitor_id }}').textContent).then(function(){ b.textContent='Copied'; setTimeout(function(){ b.textContent='Copy config'; }, 1500); })">Copy config</button>
     </div>
   </div>
   {% endfor %}
@@ -299,7 +300,7 @@
       </div>
       <div class="modal-actions">
         <button type="button" class="btn" onclick="closeEditModal()">Cancel</button>
-        <button type="submit" class="primary">Save Changes</button>
+        <button type="submit" class="btn primary">Save Changes</button>
       </div>
     </form>
   </div>

@@ -46,7 +46,7 @@
   </div>
   <div class="tree" id="mon-objects">
     {% for cat in tree %}
-    <details class="tree-cat" open>
+    <details class="tree-cat" open data-tkey="{{ cat.name }}">
       <summary class="tree-node disc">{{ chevron_right(14, 'disc-chev') }} {{ folder(14) }} {{ cat.name }}
         <span class="note">{{ cat.stats.tables }} table{{ 's' if cat.stats.tables != 1 }}</span>
         {% if cat.stats.score is not none %}{% set ch = health(cat.stats.score) %}<span class="pill {{ ch[1] }}">{{ fmt_pct(cat.stats.score) }}</span>{% else %}<span class="pill err">Not yet scored</span>{% endif %}
@@ -54,7 +54,7 @@
         {% if cat.stats.sla_pct is not none %}<span class="note">freshness SLA {{ fmt_pct(cat.stats.sla_pct) }}</span>{% endif %}
       </summary>
       {% for sch in cat.schemas %}
-      <details class="tree-schema" open>
+      <details class="tree-schema" open data-tkey="{{ cat.name }}.{{ sch.name }}">
         <summary class="tree-node indent disc">{{ chevron_right(14, 'disc-chev') }} {{ folder(14) }} {{ sch.name }}
           <span class="note">{{ sch.stats.tables }} table{{ 's' if sch.stats.tables != 1 }}</span>
           {% if sch.stats.score is not none %}{% set sh2 = health(sch.stats.score) %}<span class="pill {{ sh2[1] }}">{{ fmt_pct(sch.stats.score) }}</span>{% else %}<span class="note">not yet scored</span>{% endif %}
@@ -72,7 +72,7 @@
           <span><span class="pill {{ th[1] }}">{{ th[0] }}</span> · {{ fmt_pct(per_table[r.table_name].score) }}</span>
           <span>{{ per_table[r.table_name].counts['fail'] }} failed checks</span>
           <span>{% if r.table_name in fresh %}{{ fresh[r.table_name] }}d · <span class="chip {{ 'ok' if fresh[r.table_name] <= sla_days else 'bad' }}">{{ 'Within SLA' if fresh[r.table_name] <= sla_days else 'SLA breach' }}</span>{% else %}freshness n/a{% endif %}</span>
-          <span class="note">{% if r.table_name in last_ago %}last run {{ last_ago[r.table_name] }}{% else %}no runs yet{% endif %} · inspect {{ chevron_down(12) }}</span>
+          <span class="note">{% if r.table_name in last_ago %}last run {{ last_ago[r.table_name] }}{% if r.table_name in last_ats %} · {{ ist(last_ats[r.table_name]) }}{% endif %}{% else %}no runs yet{% endif %} · inspect {{ chevron_down(12) }}</span>
         </div>
         <div class="inspector-slot" id="insp-{{ r.table_name }}" hidden></div>
         {% endfor %}
@@ -90,8 +90,8 @@
   {% if trend %}
   <div class="table-scroll">
   <table class="grid">
-    <thead><tr><th>Run</th><th>Executed at (UTC)</th><th>Overall score</th></tr></thead>
-    <tbody>{% for r in trend %}<tr><td>{{ r.run_id }}</td><td>{{ r.executed_at }}</td><td>{{ fmt_pct(r.score) }}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th>Executed at</th><th>Overall score</th></tr></thead>
+    <tbody>{% for r in trend %}<tr title="Run {{ r.run_id }}"><td>{{ ist(r.executed_at) }}</td><td>{{ fmt_pct(r.score) }}</td></tr>{% endfor %}</tbody>
   </table>
   </div>
   {% else %}<p class="empty">No runs recorded yet — use “Run all checks” on the Dashboard.</p>{% endif %}
@@ -106,13 +106,40 @@
   .insp-picker { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
   .insp-picker label { margin: 0; font-size: 13px; color: var(--muted); white-space: nowrap; }
   .insp-picker select { margin-left: 0; font-family: monospace; font-size: 13px; min-width: 280px; }
+  /* Header action buttons (Expand/Collapse All, Add Table) keep the full
+     .btn size — the compact 3px row-action padding must not shrink them. */
+  .panel-head .row-actions .btn, .panel-head .row-actions button { padding: 7px 16px; font-size: var(--fs-md); }
   /* Per-table rows as a fixed 7-column grid (2026-12-28): every row keeps the
      same column positions — long values ellipsize inside their column instead
      of wrapping the row onto two lines (products / not-yet-scored rows). The
      domain cell is always rendered (empty when unset) and the disabled badge
      lives inside the checks cell so the column count never changes. */
-  .tree-row { display: grid; grid-template-columns: minmax(140px, 1.2fr) minmax(150px, 1.35fr) minmax(150px, 1.3fr) minmax(135px, 1.1fr) minmax(105px, .9fr) minmax(125px, 1fr) minmax(160px, 1.15fr); gap: 14px; align-items: center; }
+  .tree-row { display: grid; grid-template-columns: minmax(110px, 1.2fr) minmax(120px, 1.35fr) minmax(120px, 1.3fr) minmax(105px, 1.1fr) minmax(90px, .9fr) minmax(100px, 1fr) minmax(130px, 1.15fr); gap: 12px; align-items: center; }
   .tree-row > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   @media (max-width: 900px) { .tree-row { display: flex; flex-wrap: wrap; } .tree-row > span { white-space: normal; } }
 </style>
+<script>
+  // Tree expand/collapse persistence: catalog/schema open state survives
+  // page loads; the inspector pick follows the restored inspector table.
+  document.addEventListener('DOMContentLoaded', function () {
+    var KEY = 'dqccTreeOpen';
+    var sel = document.querySelectorAll('#mon-objects details[data-tkey]');
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
+    if (saved) sel.forEach(function (d) { d.open = saved.indexOf(d.dataset.tkey) !== -1; });
+    sel.forEach(function (d) {
+      d.addEventListener('toggle', function () {
+        try {
+          var open = [];
+          sel.forEach(function (x) { if (x.open) open.push(x.dataset.tkey); });
+          localStorage.setItem(KEY, JSON.stringify(open));
+        } catch (e) {}
+      });
+    });
+    var pick = document.getElementById('insp-pick');
+    var t = null;
+    try { t = localStorage.getItem('dqccOpenTable'); } catch (e) {}
+    if (t && pick) pick.value = t;
+  });
+</script>
 {% endblock %}

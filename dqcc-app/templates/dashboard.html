@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import chevron_right, chevron_down, sort_ind, folder, database, x, trophy, circle_check, triangle_alert, bell, clock, arrow_right %}
+{% from "_icons.html" import database, trophy, circle_check, triangle_alert, bell, clock %}
 {% block content %}
 
 {% if request.args.get('ran') %}<div class="banner ok" id="ran-banner">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}

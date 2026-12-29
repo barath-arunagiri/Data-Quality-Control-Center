@@ -3092,7 +3092,7 @@ def monitors_page():
     trend = run_history(tables=set(tables))[-10:]
     return render_template("monitors.html", tree=tree, per_table=per_table, mc=mc,
                            fresh=fresh, last_ago=last_ago, sla_days=FRESHNESS_SLA_DAYS,
-                           trend=trend)
+                           last_ats=last_run, trend=trend)
 
 
 @app.route("/discover")
@@ -4329,11 +4329,12 @@ def diagnose(table, monitor_id):
     # What to do next): while removal is not established, only read-only,
     # evidence-gathering and business-verification steps may be shown.
     parsed = _govern_remediation(parsed, safety)
+    user_names = {u[0]: (u[1] or u[0]) for u in _active_users()}
     return render_template("diagnose.html", table=table, m=m, r=r, d=parsed, raw=raw,
                            model=AI_MODEL, metric_desc=METRICS.get(m["metric"], ""),
                            dedup_relevant=m["metric"] in DEDUP_METRICS, safety=safety,
                            dup=dup_facts, history=history, issue=fetch_issues().get(monitor_id),
-                           comments=comments, fragment=frag)
+                           comments=comments, user_names=user_names, fragment=frag)
 
 
 if __name__ == "__main__":

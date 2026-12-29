@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import chevron_right, sort_ind, x %}
+{% from "_icons.html" import sort_ind, x %}
 {% block content %}
 {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
 {% if error %}<div class="banner error">{{ error }}</div>{% endif %}
@@ -47,12 +47,12 @@
         <div class="dqcombo-list"></div>
       </div>
     </div>
-    <button class="btn" type="submit">Apply</button>
+    <button class="btn primary" type="submit">Apply</button>
     <a class="btn" href="/issues">Clear</a>
   </form>
   {% if rows %}
   <div class="table-scroll">
-  <table class="grid" id="issues-table" data-sortable>
+  <table class="grid alerts-table" id="issues-table" data-sortable>
     <colgroup>
       <col style="width: 8%">
       <col style="width: 25%">
@@ -65,7 +65,7 @@
     <thead><tr><th data-sort-key="severity" data-sort-type="rank" title="Sort by severity">Severity {{ sort_ind() }}</th><th data-sort-key="summary" title="Sort by issue">Issue {{ sort_ind() }}</th><th data-sort-key="table" title="Sort by table">Table {{ sort_ind() }}</th><th data-sort-key="detected" data-sort-type="date" title="Sort by detection date">Detected {{ sort_ind() }}</th><th data-sort-key="state" data-sort-type="rank" title="Sort by issue status">Status {{ sort_ind() }}</th><th data-sort-key="assignee" title="Sort by assignee">Assigned To {{ sort_ind() }}</th><th class="action-col" title="Open AI Diagnosis">Action</th></tr></thead>
     <tbody>
     {% for r in rows %}
-      <tr data-severity="{{ r.severity }}" data-summary="{{ r.summary }}" data-table="{{ r.table }}" data-detected="{{ r.detected_at }}" data-state="{{ r.status }}" data-assignee="{{ r.assigned_to or '' }}">
+      <tr class="alert-item" data-severity="{{ r.severity }}" data-summary="{{ r.summary }}" data-table="{{ r.table }}" data-detected="{{ r.detected_at }}" data-state="{{ r.status }}" data-assignee="{{ r.assigned_to or '' }}">
         <td data-label="Severity"><span class="badge {{ r.severity }}" title="{{ r.priority }} priority{% if r.fail_count and r.fail_count > 1 %} · seen {{ r.fail_count }}× in this episode{% endif %}{% if r.reopened_count %} · reopened {{ r.reopened_count }}× after resolution{% endif %}">{{ 'Critical' if r.severity == 'CRITICAL' else ('Warning' if r.severity == 'WARNING' else 'Info') }}</span></td>
         <td data-label="Issue" class="finding-cell">{{ r.summary }}</td>
         <td data-label="Table"><a href="/table/{{ r.table }}" class="table-link" title="Column: {{ r.column or '—' }} · Rule: {{ r.metric_label or r.metric }}">{{ r.table }}</a></td>
@@ -108,7 +108,7 @@
           {% endif %}
         </td>
         <td data-label="Action" class="action-col">
-          <a class="btn" href="/table/{{ r.table }}/diagnose/{{ r.monitor_id }}">Diagnose</a>
+          <button type="button" class="btn" onclick="dqccDiagOpen('{{ r.table }}', '{{ r.monitor_id }}')">Diagnose</button>
           {% if can_run or can_assign %}
           {# One hidden form per row: the status select and assignee combo live
              in their own columns via the form= attribute. Changing either
@@ -159,7 +159,7 @@
   #issues-table th, #issues-table td { vertical-align: middle; padding: 6px 10px; height: 52px; }
   #issues-table th { height: auto; white-space: nowrap; }
   #issues-table th.action-col, #issues-table td.action-col { text-align: left; white-space: nowrap; padding-left: 16px; }
-  #issues-table td.action-col a.btn { margin: 0; white-space: nowrap; }
+  #issues-table td.action-col .btn { margin: 0; white-space: nowrap; }
   #issues-table td[data-label="Detected"] { white-space: nowrap; }
   .det-rel { cursor: default; }
   .det-rel:focus { outline: none; text-decoration: underline dotted var(--muted); }
@@ -240,7 +240,7 @@
     }
     function openSave(f) {
       summary.textContent = describe(f).join(' · ');
-      title.textContent = 'Save changes — ' + f.id.replace(/^frm-/, '');
+      title.textContent = 'Save changes';
       note.setAttribute('form', f.id);
       note.value = '';
       pending = f;
@@ -258,6 +258,7 @@
       var f = pending;
       note.value = '';  // clear so the modal dirty-guard never prompts
       pending = null;
+      confirmBtn.disabled = true;
       dqccModalClose('issue-note-modal');
       f.submit();
     });
