@@ -2618,12 +2618,11 @@ def dashboard():
     fresh_within = [t for t, d in fresh.items() if d <= FRESHNESS_SLA_DAYS]
     fresh_pct = round(100 * len(fresh_within) / len(fresh), 1) if fresh else None
 
-    # 14-day trend chart: daily average of the overall score (wireframe: "last 14 days")
-    by_day = {}
-    for r in runs:
-        if r["score"] is not None and r["executed_at"]:
-            by_day.setdefault(str(r["executed_at"])[:10], []).append(r["score"])
-    chart = [{"day": d, "score": round(sum(v) / len(v), 1)} for d, v in sorted(by_day.items())][-14:]
+    # Trend chart: per-run overall score (run-id basis, oldest first) — each
+    # point is one execution's real score, so partial runs no longer hide
+    # inside a daily average and the last point always matches the donut.
+    chart = [{"day": str(r["executed_at"])[:10], "time": str(r["executed_at"])[11:16], "score": r["score"]}
+             for r in runs if r["score"] is not None and r["executed_at"]][-14:]
 
     return render_template("dashboard.html", overall=overall, tables=tables,
                            alerts=alerts, checks_24h=checks_24h,
