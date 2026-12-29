@@ -333,11 +333,23 @@ _REG_TABLES_CACHE = {"at": 0.0, "rows": None, "cat": None}
 _SETTINGS_CACHE = {"at": 0.0, "rows": None, "cat": None}
 _MONITORS_CACHE = {"at": 0.0, "rows": None, "cat": None}
 _ACTIVE_USERS_CACHE = {"at": 0.0, "rows": None, "cat": None}
+# Result-side caches (Phase 4 cold-load performance): raw result rows cached
+# 30s per catalog. Every write through q() drops them (see _maybe_invalidate),
+# and these tables are only written in-app (Run All, monitor edits, issue
+# state changes) — the scheduled Lakeflow cycle writes scheduled_monitor_results,
+# which none of these queries read, so no stale data can be shown. Dicts are
+# rebuilt from the cached raw rows on every call, so callers can never mutate
+# the cache, and user/domain filtering stays per-request, after the shared
+# read — access isolation is unchanged.
+_LATEST_RESULTS_CACHE = {"at": 0.0, "rows": None, "cat": None}
+_RUN_HISTORY_CACHE = {"at": 0.0, "rows": None, "cat": None}
+_ISSUES_CACHE = {"at": 0.0, "rows": None, "cat": None}
 
 
 def _meta_cache_invalidate():
     """Drop every metadata cache (called after any successful write)."""
-    for c in (_REG_TABLES_CACHE, _SETTINGS_CACHE, _MONITORS_CACHE, _ACTIVE_USERS_CACHE):
+    for c in (_REG_TABLES_CACHE, _SETTINGS_CACHE, _MONITORS_CACHE, _ACTIVE_USERS_CACHE,
+              _LATEST_RESULTS_CACHE, _RUN_HISTORY_CACHE, _ISSUES_CACHE):
         c.update({"at": 0.0, "rows": None, "cat": None})
     try:
         _REG_LOC_CACHE.update({"at": 0.0, "map": None})
@@ -410,6 +422,23 @@ def sqlval(v):
 _MONITOR_EDIT_ENSURED = set()
 
 
+def _table_columns(cat, *tables):
+    """Column names of one or more dqcc_config tables in a SINGLE
+    information_schema read — replaces the former one-query-per-column probes
+    in the ensure_* migrations, where every probe cost a full statement round
+    trip on every cold page load. Returns {table: set(column_names)}, or None
+    when the read fails so callers can fall back to the original probes."""
+    try:
+        names = ", ".join(f"'{t}'" for t in tables)
+        out = {t: set() for t in tables}
+        for t, col in q(f"SELECT table_name, column_name FROM `{cat}`.information_schema.columns "
+                        f"WHERE table_schema = 'dqcc_config' AND table_name IN ({names})"):
+            out[t].add(str(col))
+        return out
+    except Exception:
+        return None
+
+
 def monitor_edit_history_table():
     return f"{cur_catalog()}.dqcc_config.monitor_edit_history"
 
@@ -421,21 +450,32 @@ def ensure_monitor_edit_support():
     cat = cur_catalog()
     if cat in _MONITOR_EDIT_ENSURED:
         return
-    for col, typ in (("pending_threshold", "DOUBLE"), ("pending_weight", "INT"),
-                     ("pending_severity", "STRING"), ("proposed_by", "STRING"),
-                     ("proposed_at", "STRING")):
-        # Databricks SQL rejects ADD COLUMN IF NOT EXISTS (PARSE_SYNTAX_ERROR);
-        # check information_schema and add only missing columns (idempotent).
-        have = q(f"SELECT 1 FROM `{cat}`.information_schema.columns "
-                 f"WHERE table_schema = 'dqcc_config' AND table_name = 'monitors' "
-                 f"AND column_name = '{col}' LIMIT 1")
-        if not have:
-            q(f"ALTER TABLE {cat}.dqcc_config.monitors ADD COLUMN {col} {typ}")
-    q(f"CREATE TABLE IF NOT EXISTS {monitor_edit_history_table()} ("
-      f"monitor_id STRING, table_name STRING, action STRING, "
-      f"prev_threshold STRING, prev_weight STRING, prev_severity STRING, "
-      f"new_threshold STRING, new_weight STRING, new_severity STRING, "
-      f"actor STRING, at STRING)")
+    # Databricks SQL rejects ADD COLUMN IF NOT EXISTS (PARSE_SYNTAX_ERROR);
+    # check information_schema and add only missing columns (idempotent).
+    # One batched information_schema read covers the five pending-edit columns
+    # AND the audit table's existence: a current deployment pays a single
+    # statement here instead of six (five per-column probes + CREATE).
+    cols = _table_columns(cat, "monitors", "monitor_edit_history")
+    pending_cols = (("pending_threshold", "DOUBLE"), ("pending_weight", "INT"),
+                    ("pending_severity", "STRING"), ("proposed_by", "STRING"),
+                    ("proposed_at", "STRING"))
+    if cols is None:
+        for col, typ in pending_cols:
+            have = q(f"SELECT 1 FROM `{cat}`.information_schema.columns "
+                     f"WHERE table_schema = 'dqcc_config' AND table_name = 'monitors' "
+                     f"AND column_name = '{col}' LIMIT 1")
+            if not have:
+                q(f"ALTER TABLE {cat}.dqcc_config.monitors ADD COLUMN {col} {typ}")
+    else:
+        for col, typ in pending_cols:
+            if col not in cols["monitors"]:
+                q(f"ALTER TABLE {cat}.dqcc_config.monitors ADD COLUMN {col} {typ}")
+    if cols is None or not cols["monitor_edit_history"]:
+        q(f"CREATE TABLE IF NOT EXISTS {monitor_edit_history_table()} ("
+          f"monitor_id STRING, table_name STRING, action STRING, "
+          f"prev_threshold STRING, prev_weight STRING, prev_severity STRING, "
+          f"new_threshold STRING, new_weight STRING, new_severity STRING, "
+          f"actor STRING, at STRING)")
     _MONITOR_EDIT_ENSURED.add(cat)
 
 
@@ -747,19 +787,34 @@ def ensure_table_settings_extended():
     cat = cur_catalog()
     if cat in _SETTINGS_EXT_ENSURED:
         return
-    for col, typ in _SETTINGS_EXT:
-        have = q(f"SELECT 1 FROM `{cat}`.information_schema.columns "
-                 f"WHERE table_schema = 'dqcc_config' AND table_name = 'table_settings' "
-                 f"AND column_name = '{col}' LIMIT 1")
-        if not have:
-            q(f"ALTER TABLE {cat}.dqcc_config.table_settings ADD COLUMN {col} {typ}")
-    for t in ("customers", "products", "sales"):  # idempotent; user edits preserved
-        if q(f"SELECT 1 FROM {cat}.dqcc_config.table_settings WHERE table_name = '{t}' LIMIT 1"):
-            q(f"UPDATE {cat}.dqcc_config.table_settings SET "
-              f"catalog_name = COALESCE(catalog_name, '{cat}'), "
-              f"schema_name = COALESCE(schema_name, '{SCHEMA}'), "
-              f"domain = COALESCE(domain, table_name), "
-              f"enabled = COALESCE(enabled, true) WHERE table_name = '{t}'")
+    # One batched information_schema read replaces the ten per-column probes;
+    # the original probe loop stays as the fallback when that read fails.
+    cols = _table_columns(cat, "table_settings")
+    if cols is None:
+        for col, typ in _SETTINGS_EXT:
+            have = q(f"SELECT 1 FROM `{cat}`.information_schema.columns "
+                     f"WHERE table_schema = 'dqcc_config' AND table_name = 'table_settings' "
+                     f"AND column_name = '{col}' LIMIT 1")
+            if not have:
+                q(f"ALTER TABLE {cat}.dqcc_config.table_settings ADD COLUMN {col} {typ}")
+    else:
+        for col, typ in _SETTINGS_EXT:
+            if col not in cols["table_settings"]:
+                q(f"ALTER TABLE {cat}.dqcc_config.table_settings ADD COLUMN {col} {typ}")
+    # POC migration (idempotent; user edits preserved): backfill only rows that
+    # still have NULL identity columns. One read replaces the former probe per
+    # table, and the UPDATE runs only when a row actually needs backfilling —
+    # an already-migrated deployment issues no writes here at all (this used
+    # to fire three UPDATE statements on every cold page load).
+    for (t,) in q(f"SELECT table_name FROM {cat}.dqcc_config.table_settings "
+                  f"WHERE table_name IN ('customers', 'products', 'sales') "
+                  f"AND (catalog_name IS NULL OR schema_name IS NULL "
+                  f"OR domain IS NULL OR enabled IS NULL)"):
+        q(f"UPDATE {cat}.dqcc_config.table_settings SET "
+          f"catalog_name = COALESCE(catalog_name, '{cat}'), "
+          f"schema_name = COALESCE(schema_name, '{SCHEMA}'), "
+          f"domain = COALESCE(domain, table_name), "
+          f"enabled = COALESCE(enabled, true) WHERE table_name = '{t}'")
     _SETTINGS_EXT_ENSURED.add(cat)
 
 
@@ -926,6 +981,14 @@ def ensure_issue_support():
     cat = cur_catalog()
     if cat in _ISSUE_SUPPORT_ENSURED:
         return
+    # Fast path: one batched information_schema read proves both tables exist
+    # with the current column set — a current deployment skips the two CREATE
+    # round trips and the fail_count probe entirely (this used to cost three
+    # statements on every cold dashboard/issues/diagnose load).
+    cols = _table_columns(cat, "quality_issues", "issue_history")
+    if cols is not None and "fail_count" in cols["quality_issues"] and cols["issue_history"]:
+        _ISSUE_SUPPORT_ENSURED.add(cat)
+        return
     q(f"CREATE TABLE IF NOT EXISTS {issues_table()} (monitor_id STRING, table_name STRING, "
       f"metric STRING, column_name STRING, severity STRING, summary STRING, status STRING, "
       f"assigned_to STRING, detected_at STRING, last_fail_at STRING, last_pass_at STRING, "
@@ -936,9 +999,13 @@ def ensure_issue_support():
     # incident — Active Alerts) postdates the first deployment. ADD COLUMN IF
     # NOT EXISTS is rejected on this warehouse, so check information_schema
     # and issue a plain ADD COLUMN once per process per catalog.
-    if not q(f"SELECT 1 FROM `{cat}`.information_schema.columns "
-             f"WHERE table_schema = 'dqcc_config' AND table_name = 'quality_issues' "
-             f"AND column_name = 'fail_count' LIMIT 1"):
+    if cols is None:
+        have = q(f"SELECT 1 FROM `{cat}`.information_schema.columns "
+                 f"WHERE table_schema = 'dqcc_config' AND table_name = 'quality_issues' "
+                 f"AND column_name = 'fail_count' LIMIT 1")
+    else:
+        have = "fail_count" in cols["quality_issues"]
+    if not have:
         q(f"ALTER TABLE {issues_table()} ADD COLUMN fail_count INT")
     _ISSUE_SUPPORT_ENSURED.add(cat)
 
@@ -980,12 +1047,19 @@ def fetch_issues():
         ensure_issue_support()  # without another ensure-protected path having
     except Exception:  # run — failures degrade exactly as the SELECT below
         pass
-    try:
-        rows = q(f"SELECT monitor_id, table_name, metric, column_name, severity, summary, "
-                 f"status, assigned_to, detected_at, last_fail_at, last_pass_at, resolved_at, "
-                 f"reopened_count, fail_count, updated_at, updated_by FROM {issues_table()}")
-    except Exception:  # table not created yet
-        return {}
+    cat = cur_catalog()
+    now = time.time()
+    if _ISSUES_CACHE["rows"] is None or _ISSUES_CACHE["cat"] != cat \
+            or now - _ISSUES_CACHE["at"] > _META_TTL:
+        try:
+            _ISSUES_CACHE.update({
+                "at": now, "cat": cat,
+                "rows": q(f"SELECT monitor_id, table_name, metric, column_name, severity, summary, "
+                          f"status, assigned_to, detected_at, last_fail_at, last_pass_at, resolved_at, "
+                          f"reopened_count, fail_count, updated_at, updated_by FROM {issues_table()}")})
+        except Exception:  # table not created yet
+            return {}
+    rows = _ISSUES_CACHE["rows"]
     out = {}
     for r in rows:
         if r and r[0]:
@@ -1055,13 +1129,22 @@ def sync_issues(force=False):
                     q(f"UPDATE {issues_table()} SET severity = '{esc(sev)}', summary = '{summ}', "
                       f"last_fail_at = '{at}', fail_count = {existing['fail_count'] + 1}, "
                       f"updated_at = '{now}', updated_by = 'system' WHERE monitor_id = '{esc(mid)}'")
-                else:
+                elif (sev != existing.get("severity")
+                      or str(issue_summary(m, r)[:480]) != str(existing.get("summary") or "")):
+                    # Derived display fields changed (e.g. an edited threshold):
+                    # propagate them. An unchanged recurring fail no longer
+                    # rewrites the row — this UPDATE used to fire once per open
+                    # issue on every sync cycle, churning updated_at/updated_by.
                     q(f"UPDATE {issues_table()} SET severity = '{esc(sev)}', summary = '{summ}', "
                       f"updated_at = '{now}', updated_by = 'system' "
                       f"WHERE monitor_id = '{esc(mid)}'")
         elif st == "pass" and existing is not None:
-            q(f"UPDATE {issues_table()} SET last_pass_at = '{at}', updated_at = '{now}', "
-              f"updated_by = 'system' WHERE monitor_id = '{esc(mid)}'")
+            # Record the pass only when it is newer than the stored one —
+            # re-syncing the same result must not rewrite unchanged rows (nor
+            # overwrite a newer last_pass_at with an older one).
+            if at > str(existing.get("last_pass_at") or ""):
+                q(f"UPDATE {issues_table()} SET last_pass_at = '{at}', updated_at = '{now}', "
+                  f"updated_by = 'system' WHERE monitor_id = '{esc(mid)}'")
             if existing["status"] == "Pending Revalidation":
                 q(f"UPDATE {issues_table()} SET status = 'Resolved', resolved_at = '{at}', "
                   f"updated_at = '{now}', updated_by = 'system' WHERE monitor_id = '{esc(mid)}'")
@@ -1102,12 +1185,17 @@ def _latest_result_status(mid):
 def latest_results():
     """monitor_id -> latest result row (by executed_at)."""
     cols = ", ".join(f"r.{c}" for c in RESULT_COLS)
-    rt = f"{cur_catalog()}.dqcc_results.monitor_results"
+    cat = cur_catalog()
+    rt = f"{cat}.dqcc_results.monitor_results"
     sql = (f"SELECT {cols} FROM {rt} r "
            f"JOIN (SELECT monitor_id, MAX(executed_at) AS mx FROM {rt} "
            f"GROUP BY monitor_id) x ON r.monitor_id = x.monitor_id AND r.executed_at = x.mx")
+    now = time.time()
+    if _LATEST_RESULTS_CACHE["rows"] is None or _LATEST_RESULTS_CACHE["cat"] != cat \
+            or now - _LATEST_RESULTS_CACHE["at"] > _META_TTL:
+        _LATEST_RESULTS_CACHE.update({"at": now, "cat": cat, "rows": q(sql)})
     out = {}
-    for row in q(sql):
+    for row in _LATEST_RESULTS_CACHE["rows"]:
         d = dict(zip(RESULT_COLS, row))
         d["observed_value"] = float(d["observed_value"]) if d["observed_value"] is not None else None
         d["threshold"] = float(d["threshold"]) if d["threshold"] is not None else None
@@ -1139,8 +1227,15 @@ def run_history(tables=None):
     """Per-run overall scores (optionally restricted to the given table set),
     oldest first (FR-11 run history). Domain selection filters this history."""
     by_run = {}
-    for run_id, tname, status, weight, executed_at in q(
-            f"SELECT run_id, table_name, status, weight, executed_at FROM {cur_catalog()}.dqcc_results.monitor_results"):
+    cat = cur_catalog()
+    now = time.time()
+    if _RUN_HISTORY_CACHE["rows"] is None or _RUN_HISTORY_CACHE["cat"] != cat \
+            or now - _RUN_HISTORY_CACHE["at"] > _META_TTL:
+        _RUN_HISTORY_CACHE.update({
+            "at": now, "cat": cat,
+            "rows": q(f"SELECT run_id, table_name, status, weight, executed_at "
+                      f"FROM {cat}.dqcc_results.monitor_results")})
+    for run_id, tname, status, weight, executed_at in _RUN_HISTORY_CACHE["rows"]:
         if tables is not None and tname not in tables:
             continue
         v = by_run.setdefault(run_id, {"executed_at": executed_at, "total": 0, "earned": 0.0})
@@ -1713,12 +1808,19 @@ def ensure_app_users_columns():
     if CATALOG in _APP_USERS_COLS_ENSURED:
         return
     try:
-        for col, typ in (("user_name", "STRING"), ("updated_at", "STRING")):
-            have = q(f"SELECT 1 FROM `{CATALOG}`.information_schema.columns "
-                     f"WHERE table_schema = 'dqcc_config' AND table_name = 'app_users' "
-                     f"AND column_name = '{col}' LIMIT 1")
-            if not have:
-                q(f"ALTER TABLE {APP_USERS_TABLE} ADD COLUMN {col} {typ}")
+        # One batched information_schema read replaces the two per-column probes.
+        cols = _table_columns(CATALOG, "app_users")
+        if cols is None:
+            for col, typ in (("user_name", "STRING"), ("updated_at", "STRING")):
+                have = q(f"SELECT 1 FROM `{CATALOG}`.information_schema.columns "
+                         f"WHERE table_schema = 'dqcc_config' AND table_name = 'app_users' "
+                         f"AND column_name = '{col}' LIMIT 1")
+                if not have:
+                    q(f"ALTER TABLE {APP_USERS_TABLE} ADD COLUMN {col} {typ}")
+        else:
+            for col, typ in (("user_name", "STRING"), ("updated_at", "STRING")):
+                if col not in cols["app_users"]:
+                    q(f"ALTER TABLE {APP_USERS_TABLE} ADD COLUMN {col} {typ}")
         _APP_USERS_COLS_ENSURED.add(CATALOG)
     except Exception:
         pass
@@ -3412,12 +3514,22 @@ def ensure_table_context():
     cat = cur_catalog()
     if cat in _TABLE_CONTEXT_ENSURED:
         return
-    q(f"CREATE TABLE IF NOT EXISTS {table_context_table()} ("
-      "table_name STRING, grain STRING, purpose STRING, pk_columns STRING, "
-      "fk_notes STRING, business_rules STRING, updated_at STRING)")
+    # One read replaces the CREATE round trip and the three per-table seed
+    # probes: an existing table seeds only names missing from the row list
+    # itself, and the CREATE runs only when the table cannot be read (first
+    # deployment). Seeds never overwrite user-edited rows.
+    try:
+        seeded = {str(r[0]) for r in q(f"SELECT table_name FROM {table_context_table()}")}
+    except Exception:
+        seeded = None
+    if seeded is None:
+        q(f"CREATE TABLE IF NOT EXISTS {table_context_table()} ("
+          "table_name STRING, grain STRING, purpose STRING, pk_columns STRING, "
+          "fk_notes STRING, business_rules STRING, updated_at STRING)")
+        seeded = set()
     now = now_str()
     for name, (grain, purpose, pk, fk, rules) in _TABLE_CONTEXT_SEED.items():
-        if not q(f"SELECT 1 FROM {table_context_table()} WHERE table_name = '{esc(name)}' LIMIT 1"):
+        if name not in seeded:
             q(f"INSERT INTO {table_context_table()} VALUES ('{esc(name)}', '{esc(grain)}', "
               f"'{esc(purpose)}', '{esc(pk)}', '{esc(fk)}', '{esc(rules)}', '{now}')")
     _TABLE_CONTEXT_ENSURED.add(cat)
