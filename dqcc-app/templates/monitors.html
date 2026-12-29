@@ -65,10 +65,9 @@
              onkeydown="if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); dqccInspect('{{ r.table_name }}'); }"
              title="Click to expand the Table Inspector in the workspace">
           <span>{{ database(14) }} {{ r.table_name }}</span>
-          {% if r.domain %}<span class="note">domain: {{ r.domain }}{% if r.owner %} · owner: {{ r.owner }}{% endif %}{% if r.load_type %} · {{ r.load_type }} load{% endif %}</span>{% endif %}
+          <span class="note">{% if r.domain %}domain: {{ r.domain }}{% if r.owner %} · owner: {{ r.owner }}{% endif %}{% if r.load_type %} · {{ r.load_type }} load{% endif %}{% endif %}</span>
           {% set mct = mc[r.table_name] %}
-          <span class="note">{% if r.disabled %}table disabled — checks paused{% if mct.deployed %} ({{ mct.deployed }} attached){% endif %}{% if mct.pending %} · {{ mct.pending }} pending{% endif %}{% else %}{{ mct.deployed }} active check{{ 's' if mct.deployed != 1 }}{% if mct.pending %} · {{ mct.pending }} pending{% endif %}{% endif %}</span>
-          {% if r.disabled %}<span class="badge pending">disabled</span>{% endif %}
+          <span class="note">{% if r.disabled %}table disabled — checks paused{% if mct.deployed %} ({{ mct.deployed }} attached){% endif %}{% if mct.pending %} · {{ mct.pending }} pending{% endif %} <span class="badge pending">disabled</span>{% else %}{{ mct.deployed }} active check{{ 's' if mct.deployed != 1 }}{% if mct.pending %} · {{ mct.pending }} pending{% endif %}{% endif %}</span>
           {% set th = health(per_table[r.table_name].score) %}
           <span><span class="pill {{ th[1] }}">{{ th[0] }}</span> · {{ fmt_pct(per_table[r.table_name].score) }}</span>
           <span>{{ per_table[r.table_name].counts['fail'] }} failed checks</span>
@@ -107,5 +106,13 @@
   .insp-picker { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
   .insp-picker label { margin: 0; font-size: 13px; color: var(--muted); white-space: nowrap; }
   .insp-picker select { margin-left: 0; font-family: monospace; font-size: 13px; min-width: 280px; }
+  /* Per-table rows as a fixed 7-column grid (2026-12-28): every row keeps the
+     same column positions — long values ellipsize inside their column instead
+     of wrapping the row onto two lines (products / not-yet-scored rows). The
+     domain cell is always rendered (empty when unset) and the disabled badge
+     lives inside the checks cell so the column count never changes. */
+  .tree-row { display: grid; grid-template-columns: minmax(140px, 1.2fr) minmax(150px, 1.35fr) minmax(150px, 1.3fr) minmax(135px, 1.1fr) minmax(105px, .9fr) minmax(125px, 1fr) minmax(160px, 1.15fr); gap: 14px; align-items: center; }
+  .tree-row > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 900px) { .tree-row { display: flex; flex-wrap: wrap; } .tree-row > span { white-space: normal; } }
 </style>
 {% endblock %}
