@@ -3,8 +3,11 @@
 {% block content %}
 <div class="login-wrap">
   <div class="login-logo" aria-hidden="true">
-    <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 1.6 2.4 6.4 12 11.2l9.6-4.8L12 1.6Z" fill="#FF3621"/><path d="M2.4 9.2 12 14l9.6-4.8v3.1L12 17.1l-9.6-4.8V9.2Z" fill="#FF3621"/><path d="M2.4 14.8 12 19.6l9.6-4.8v3.1L12 22.7l-9.6-4.8v-3.1Z" fill="#FF3621"/></svg>
-    <span class="login-logo-word">databricks</span>
+    <span class="login-logo-tile">D</span>
+    <span class="login-logo-text">
+      <span class="login-logo-word">DQCC</span>
+      <span class="login-logo-sub">Data Quality Control Center</span>
+    </span>
   </div>
   <div class="login-card">
     <h1>Welcome back</h1>
@@ -50,8 +53,8 @@
 
 {% block head %}
 <style>
-  /* Databricks account-picker style login (2026-12-28): full-page light gray
-     canvas, red brand mark above a single white rounded card, muted SSO
+  /* Databricks account-picker style login (2026-12-29): full-page light gray
+     canvas, DQCC navy brand mark above a single white rounded card, muted SSO
      footer. Scoped to body.page-login — no other page is affected. The
      identity comes from the workspace SSO headers; the action continues the
      existing role flow (Continue as <granted role>, or self-select cards). */
@@ -59,20 +62,23 @@
   body.page-login .sidebar { display: none; }
   body.page-login .mainbar > main { display: flex; align-items: center; justify-content: center; min-height: 100vh; max-width: none; margin: 0; padding: 24px; }
   .login-wrap { width: 100%; max-width: 500px; margin: 0; }
-  .login-logo { display: flex; align-items: center; justify-content: center; gap: 9px; margin: 0 0 26px; }
-  .login-logo svg { width: 33px; height: 33px; }
-  .login-logo-word { font-size: 27px; font-weight: 600; color: #1b3139; letter-spacing: -.2px; }
+  /* DQCC navy brand above the card — same navy gradient as the sidebar. */
+  .login-logo { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 0 26px; }
+  .login-logo-tile { width: 46px; height: 46px; border-radius: 12px; background: linear-gradient(180deg, var(--navy) 0%, #0a1f47 100%); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 700; }
+  .login-logo-text { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+  .login-logo-word { font-size: 27px; font-weight: 700; color: var(--navy); letter-spacing: -.2px; line-height: 1.05; }
+  .login-logo-sub { font-size: 12px; color: #5c6f77; }
   .login-card { background: #ffffff; border: none; border-radius: 12px; box-shadow: 0 10px 34px rgba(20,32,38,.10), 0 2px 6px rgba(20,32,38,.05); padding: 34px 32px 30px; }
-  .login-card h1 { font-size: 28px; font-weight: 600; color: #1b3139; margin: 0 0 6px; }
+  .login-card h1 { font-size: 28px; font-weight: 600; color: var(--navy); margin: 0 0 6px; }
   .login-sub { margin: 0 0 20px; color: #5c6f77; font-size: 15px; }
   .identity-card { display: flex; gap: 14px; align-items: center; background: #ffffff; border: none; border-radius: 8px; padding: 8px 6px; margin: 0 0 16px; }
-  .identity-avatar { width: 44px; height: 44px; border-radius: 10px; background: #eef0f2; color: #1b3139; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 600; flex-shrink: 0; }
+  .identity-avatar { width: 44px; height: 44px; border-radius: 10px; background: linear-gradient(180deg, var(--navy) 0%, #0a1f47 100%); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 600; flex-shrink: 0; }
   .identity-meta { flex: 1; min-width: 0; }
-  .identity-name { font-weight: 600; color: #1b3139; }
+  .identity-name { font-weight: 600; color: var(--navy); }
   .identity-email { color: #5c6f77; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .identity-kebab { color: #99a5ad; font-size: 20px; padding: 0 6px; user-select: none; }
-  .login-alt-btn { width: 100%; padding: 12px 16px; border: 1px solid #c9cdd4; border-radius: 8px; background: #ffffff; color: #1b3139; font-size: 15px; font-weight: 500; cursor: pointer; }
-  .login-alt-btn:hover { border-color: #9aa5ad; background: #f7f8f8; }
+  .login-alt-btn { width: 100%; padding: 12px 16px; border: 1px solid #c9cdd4; border-radius: 8px; background: #ffffff; color: var(--navy); font-size: 15px; font-weight: 500; cursor: pointer; }
+  .login-alt-btn:hover { border-color: var(--navy); background: #f2f5fa; }
   .login-foot { margin: 22px 0 0; text-align: center; color: #5c6f77; font-size: 13px; }
   @media (max-width: 560px) { .login-card { padding: 26px 20px 24px; } }
 </style>
