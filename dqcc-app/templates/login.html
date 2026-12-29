@@ -19,7 +19,6 @@
         {% if granted %}<div class="identity-name">{{ granted }}</div>{% endif %}
         <div class="identity-email">{{ email or 'Unknown account' }}</div>
       </div>
-      <span class="identity-kebab" aria-hidden="true">&#8942;</span>
     </div>
     {% if not granted %}
     <div class="grant-note">No access grant on file. Choose a self-select role below; Data Ops, Data Engineer and Platform Admin are granted by a Platform Admin.</div>
@@ -63,7 +62,9 @@
   .login-wrap { width: 100%; max-width: 500px; margin: 0; }
   /* DQCC navy brand above the card — same navy gradient as the sidebar. */
   .login-logo { display: flex; align-items: center; justify-content: center; gap: 11px; margin: 0 0 22px; }
-  .login-logo-tile { width: 40px; height: 40px; border-radius: 10px; background: linear-gradient(180deg, var(--navy) 0%, #0a1f47 100%); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 700; }
+  /* Existing app blue (--accent) on the marks — the navy gradient read as
+     near-black at small sizes; both marks are exact squares. */
+  .login-logo-tile { width: 40px; height: 40px; border-radius: 8px; background: linear-gradient(180deg, var(--accent) 0%, #1d4ed8 100%); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 700; flex: none; }
   .login-logo-text { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
   .login-logo-word { font-size: 24px; font-weight: 700; color: var(--navy); letter-spacing: -.2px; line-height: 1.05; }
   .login-logo-sub { font-size: 11px; color: #5c6f77; }
@@ -71,13 +72,12 @@
   .login-card h1 { font-size: 28px; font-weight: 600; color: var(--navy); margin: 0 0 6px; }
   .login-sub { margin: 0 0 20px; color: #5c6f77; font-size: 15px; }
   .identity-card { display: flex; gap: 12px; align-items: center; background: #ffffff; border: none; border-radius: 8px; padding: 6px 4px; margin: 0 0 14px; }
-  .identity-avatar { width: 38px; height: 38px; border-radius: 9px; background: linear-gradient(180deg, var(--navy) 0%, #0a1f47 100%); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600; flex-shrink: 0; }
+  .identity-avatar { width: 38px; height: 38px; border-radius: 8px; background: linear-gradient(180deg, var(--accent) 0%, #1d4ed8 100%); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 600; flex-shrink: 0; }
   .identity-meta { flex: 1; min-width: 0; }
   .identity-name { font-weight: 600; color: var(--navy); }
   .identity-email { color: #5c6f77; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .identity-kebab { color: #99a5ad; font-size: 18px; padding: 0 6px; user-select: none; }
-  .login-alt-btn { width: 100%; padding: 9px 14px; border: 1px solid #c9cdd4; border-radius: 8px; background: #ffffff; color: var(--navy); font-size: 14px; font-weight: 500; cursor: pointer; }
-  .login-alt-btn:hover { border-color: var(--navy); background: #f2f5fa; }
+  .login-alt-btn { width: 100%; padding: 9px 14px; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent); color: #ffffff; font-size: 14px; font-weight: 500; cursor: pointer; }
+  .login-alt-btn:hover { border-color: #1d4ed8; background: #1d4ed8; }
   @media (max-width: 560px) { .login-card { padding: 26px 20px 24px; } }
 </style>
 {% endblock %}
