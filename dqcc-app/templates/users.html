@@ -122,12 +122,11 @@
             <td>{{ u.updated_at }}</td>
             <td class="action-col">
               <div class="row-actions">
+                {# Deactivate/Reactivate lives inside Edit User now: the Status
+                   select in the modal is the single Active/Inactive control.
+                   The /users/status endpoint stays (API-compatible) but the
+                   row form is gone — records are never deleted. #}
                 <button type="button" class="btn" onclick="umEdit(this)">Edit</button>
-                <form method="post" action="/users/status" onsubmit="return confirm('{{ 'Reactivate' if u.status == 'inactive' else 'Deactivate' }} {{ u.email }}?')">
-                  <input type="hidden" name="email" value="{{ u.email }}">
-                  <input type="hidden" name="status" value="{{ 'active' if u.status == 'inactive' else 'inactive' }}">
-                  <button class="{{ 'btn' if u.status == 'inactive' else 'danger' }}">{{ 'Reactivate' if u.status == 'inactive' else 'Deactivate' }}</button>
-                </form>
               </div>
             </td>
           </tr>
@@ -137,7 +136,7 @@
         </tbody>
       </table>
     </div>
-    <p class="note">Deactivating a user blocks sign-in — records are kept for audit and never deleted.</p>
+    <p class="note">Active/Inactive is set in Edit User — deactivating a user blocks sign-in; records are kept for audit and never deleted.</p>
   </div>
 </div>
 <script>
@@ -214,6 +213,11 @@
       }
     });
   }
+  // The row's original status before Edit opened — drives the deactivation
+  // confirm below (replaces the removed row-level Deactivate button's
+  // confirm; the backend self-deactivation guard still applies). Kept on
+  // window (not let) because the workspace panel re-executes this script
+  // and a let redeclaration would throw.
   // A role must be picked explicitly (no default selection) and an empty
   // domain selection never grants unrestricted access — reject both here too.
   function umValidate() {
@@ -230,11 +234,20 @@
       err.hidden = false;
       return false;
     }
+    // Deactivation through Edit User: confirm an active → inactive change
+    // before it is saved (reactivation needs no confirm; self-deactivation
+    // is additionally blocked server-side).
+    const orig = document.getElementById('um-orig').value;
+    const st = document.getElementById('um-status');
+    if (orig && st.value === 'inactive' && window.umOrigStatus !== 'inactive') {
+      if (!confirm('Deactivate ' + orig + '? They will be blocked from signing in — records are kept for audit.')) return false;
+    }
     err.hidden = true;
     return true;
   }
   function umReset() {
     const f = document.getElementById('um-form');
+    window.umOrigStatus = null;
     f.action = '/users/add';
     document.getElementById('um-form-title').textContent = 'Add User';
     document.getElementById('um-submit').textContent = 'Add User';
@@ -255,6 +268,7 @@
     document.getElementById('um-orig').value = r.dataset.email;
     f.user_name.value = r.dataset.name === '—' ? '' : r.dataset.name;
     f.email.value = r.dataset.email; f.status.value = r.dataset.status;
+    window.umOrigStatus = r.dataset.status;
     umPick(r.dataset.role);
     dqccChipSet('um-domains-chipsel', r.dataset.domains);
     umTab('add');

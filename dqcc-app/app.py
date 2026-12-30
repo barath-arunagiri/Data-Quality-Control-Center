@@ -57,13 +57,16 @@ VERDICT_LABELS = {"REQUIRED": "Required", "NOT_REQUIRED": "Not required", "REQUI
                   "NOT_APPLICABLE": "Not applicable"}
 DEDUP_METRICS = ("duplicate_count", "uniqueness", "duplicate_percent")
 
-# In-app login roles (DQCC_05 sections 1, 2 and 6) — aligned with the URS
+# Role catalogue (DQCC_05 sections 1, 2 and 6) — aligned with the URS
 # roles matrix (Viewer / Data Steward / Data Ops / Data Engineer, plus a
-# Platform Admin for grants). Rank orders authority; self-select roles need
-# no grant, gated roles require an active grant in app_users.
-# NOTE: capability checks are NOT purely rank-based — proposing monitors and
-# editing weights belong to the AUTHOR roles (steward/engineer/admin) while
-# Data Ops outranks the steward but must not author monitors (URS matrix).
+# Platform Admin for grants). Rank orders authority. With native Databricks
+# Apps authentication every role requires an active grant in app_users:
+# /login resolves the forwarded workspace identity's grant and redirects
+# straight to the Dashboard; unregistered identities get the blocked page
+# (no auto-grant). NOTE: capability checks are NOT purely rank-based —
+# proposing monitors and editing weights belong to the AUTHOR roles
+# (steward/engineer/admin) while Data Ops outranks the steward but must not
+# author monitors (URS matrix).
 ROLES = {
     "Viewer": {
         "rank": 1, "self_select": True,
@@ -74,8 +77,8 @@ ROLES = {
                     "View run history", "Trigger advisory Data Quality Diagnosis"],
         "restricted": ["Run checks", "Manage schedules", "Add, edit, deploy or remove monitors",
                        "Assign or manage issues", "Manage users and grants"],
-        "scope": "Authorized domains (a self-select login sees all)",
-        "approval": "Self-select at login — no grant required",
+        "scope": "Authorized domains (an unrestricted grant sees all)",
+        "approval": "Granted by a Platform Admin — required before first sign-in",
     },
     "Data Steward": {
         "rank": 2, "self_select": True,
@@ -90,7 +93,7 @@ ROLES = {
         "restricted": ["Change deployed thresholds", "Run checks", "Manage schedules",
                        "Deploy or remove monitors", "Manage users and grants"],
         "scope": "Assigned domains only (grant-scoped)",
-        "approval": "Self-select at login — visibility limited to granted domains",
+        "approval": "Granted by a Platform Admin — visibility limited to granted domains",
     },
     "Data Ops": {
         "rank": 3, "self_select": False,
@@ -2871,8 +2874,13 @@ def register_tables():
         domain = ident(request.form.get("domain", "").strip())
         purpose = request.form.get("purpose", "").strip()[:500]
         owner = request.form.get("owner", "").strip()[:200]
+        # load_type: optional reference metadata. The registration form no
+        # longer collects it (Add Table is a 4-step workflow: catalog, schema,
+        # table, tags); no execution path reads it — build_sql/run_checks and
+        # the SDP pipeline ignore it. The column and existing values are kept
+        # for backward compatibility, and API callers may still send it.
         load_type = request.form.get("load_type", "").strip()
-        if load_type not in LOAD_TYPES:
+        if load_type and load_type not in LOAD_TYPES:
             raise ValueError("load type must be incremental, full or static")
         grain = request.form.get("grain", "").strip()[:500]
         granted = allowed_domain()
@@ -2901,11 +2909,12 @@ def register_tables():
                              (f" ({first_err})" if first_err else ""))
         now = now_str()
         actor = session.get("user") or "unknown"
+        load_val = f"'{esc(load_type)}'" if load_type else "NULL"  # absent → NULL
         for n in names:
             q(f"INSERT INTO {SETTINGS_TABLE} (table_name, catalog_name, schema_name, domain, "
               f"purpose, owner, load_type, grain, enabled, registered_by, registered_at, updated_at) "
               f"VALUES ('{esc(n)}', '{esc(catalog)}', '{esc(schema)}', '{esc(domain)}', "
-              f"'{esc(purpose)}', '{esc(owner)}', '{esc(load_type)}', '{esc(grain)}', "
+              f"'{esc(purpose)}', '{esc(owner)}', {load_val}, '{esc(grain)}', "
               f"true, '{esc(actor)}', '{now}', '{now}')")
         _REG_LOC_CACHE["at"] = 0.0  # the engine resolves the new locations immediately
         return redirect(f"/monitors?registered={quote(f'{len(names)} table(s) from {catalog}.{schema}')}")

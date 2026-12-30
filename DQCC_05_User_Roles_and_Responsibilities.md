@@ -8,8 +8,8 @@ Defines who interacts with the Data Quality Control Center (DQCC), what each rol
 
 | Role | URS matrix role | Who | Can execute |
 | --- | --- | --- | --- |
-| **Viewer** | Viewer | Any workspace user with app access (self-select) | View scores & alerts · Inspect results, evidence and generated SQL · Review run history · AI auto-diagnose |
-| **Data Steward** | Steward | Domain owners of `customers`, `products`, `sales` (self-select; domain-scoped when granted) | Everything a Viewer can · Propose monitors (pending) · Change monitor **weight** only · Sees **own domain only** · AI auto-diagnose |
+| **Viewer** | Viewer | Workspace users granted the Viewer role by a Platform Admin | View scores & alerts · Inspect results, evidence and generated SQL · Review run history · AI auto-diagnose |
+| **Data Steward** | Steward | Domain owners of `customers`, `products`, `sales` (grant-scoped) | Everything a Viewer can · Propose monitors (pending) · Change monitor **weight** only · Sees **own domain only** · AI auto-diagnose |
 | **Data Ops** | Data Ops | Operations team (grant required) | Everything a Viewer can · Run all checks on demand · Manage schedules · AI auto-diagnose · **cannot author or modify monitors** |
 | **Data Engineer** | Data Engineer | DQ platform team (grant required) | See all tables · Deploy / cancel / remove monitors · Change weight **and** threshold · Own catalogue & scoring scheme · AI auto-diagnose |
 | **Platform Admin** | — (extends the matrix) | Workspace admin (seeded from the workspace `admins` group) | Everything the Data Engineer can · Grant/revoke in-app roles and domains (Users page, section 6) · App deployment (Git), UC grants, warehouse management |
@@ -142,23 +142,23 @@ R = Responsible · A = Accountable · C = Consulted · I = Informed
 
 ---
 
-## 6. In-app login & access granting (v1.2, 2026-12-07)
+## 6. Authentication & access granting (v1.3, 2026-12-30 — native Databricks Apps authentication)
 
-The app now has a login page. **No passwords anywhere**: identity is the Databricks workspace login — the app reads `X-Forwarded-Email` / `X-Forwarded-User` from the headers Databricks Apps forwards with every request, so only users who can already open the app in the workspace reach the login page at all.
+The app has **no login page**. Identity is the Databricks workspace login: the app reads `X-Forwarded-Email` / `X-Forwarded-Preferred-Username` from the headers Databricks Apps forwards with every request. `/login` resolves that identity's DQCC grant (role, name, authorized domains come from `app_users` — never from a form) and redirects straight to the Dashboard. Unregistered identities get a blocked page (HTTP 200, so the platform healthcheck keeps the app RUNNING) with a request to ask a Platform Admin for access — **no role or domain is ever auto-granted**, including for workspace admins. Deactivated identities (see §6.2) get the same blocked page until reactivated.
 
-### 6.1 Roles at login
+### 6.1 Roles
 
 | Role | Rank | How it is obtained | Authority |
 | --- | --- | --- | --- |
-| **Viewer** | 1 | self-select | view scores, alerts, run history, generated SQL · AI auto-diagnose |
-| **Data Steward** | 2 | self-select (grant adds domain scoping) | + propose monitors (pending only), change monitor weight only, own-domain visibility |
+| **Viewer** | 1 | grant required | view scores, alerts, run history, generated SQL · AI auto-diagnose |
+| **Data Steward** | 2 | grant required (grant scopes domains) | + propose monitors (pending only), change monitor weight only, own-domain visibility |
 | **Data Ops** | 3 | grant required | + run checks on demand, manage schedules; cannot author monitors |
 | **Data Engineer** | 4 | grant required | + deploy/cancel/remove gate, weight & threshold changes, catalogue ownership |
-| **Platform Admin** | 5 | grant required — workspace admins only | + everything, and in-app user access management (Users page) |
+| **Platform Admin** | 5 | grant required | + everything, and in-app user access management (Users page) |
 
 ### 6.2 Granting and revoking
 
-Grants live in `dqcc.dqcc_config.app_users` (email, role, domain, granted_by, granted_at, status). The **domain** column scopes a Data Steward's visibility — `all`, or a comma-separated table list such as `customers,sales` — set when granting; every other role sees all tables regardless. The two workspace admins are seeded as Platform Admin (`granted_by = workspace-admins-seed`). A Platform Admin grants or revokes roles from the in-app **Users** page; every grant records who made it (audit trail). At sign-in, the granted role is offered directly — a single "Continue as <role>" button, no role cards. Users without a grant see only the two self-select roles (Viewer, Data Steward) plus a note that Data Ops, Data Engineer and Platform Admin are granted by a Platform Admin; selecting a gated role without a grant is refused server-side.
+Grants live in `dqcc.dqcc_config.app_users` (email, user_name, role, domain, granted_by, granted_at, status, updated_at). The **domain** column scopes a Data Steward's visibility — `all`, or a comma-separated table list such as `customers,sales` — set when granting; every other role sees all tables regardless. A Platform Admin grants or changes roles from the in-app **Users** page; every grant records who made it (audit trail). **Activation is a status, not a delete**: users are never deleted — a deactivated user (`status = inactive`) is blocked at `/login` ("Access deactivated") and any live session is cleared on their next request; only a Platform Admin can reactivate. The Active/Inactive control lives in the Edit User workflow (`/users/edit`); the `/users/status` endpoint remains API-compatible.
 
 ### 6.3 Enforcement
 
@@ -166,8 +166,8 @@ Every route is gated by rank with role-based capability checks (URS matrix): vie
 
 ### 6.4 Responsibilities display
 
-The login page shows only the roles available to the user. Self-select role cards carry a one-line summary (full responsibilities live in section 2 of this document); granted users continue straight in as their granted role with no cards at all. The header shows the signed-in user and active role with a sign-out link.
+The top navigation bar shows the signed-in user's avatar (their initial), display name and assigned role; the account menu expands the full responsibilities card for that role (purpose, allowed / not allowed, access basis, authorized domains). There is no sign-out — identity arrives with every request from the Databricks Apps authentication, so clearing the session would just sign the same user back in on their next click.
 
-### 6.5 Catalog selection (session environment)
+### 6.5 Session environment
 
-The login page also carries a **DQCC catalog selector**: it lists every catalog visible to the app that contains a DQCC deployment (a `dqcc_config` schema — discovered via `SHOW CATALOGS`, cached 10 minutes), defaulting to the app's configured `DQCC_CATALOG`. The chosen catalog is stored in the session and binds everything the user sees: monitors config, results, generated SQL targets, the table inspector's schema lookups, and the header environment label. Sign out resets to the default. Selecting a catalog without a DQCC deployment is refused at login. Role grants (`app_users`) remain app-level (default catalog) so a user keeps their granted rank in every environment.
+The session catalog is the app's configured `DQCC_CATALOG`, bound at login; the top bar's environment label (`catalog.schema`) shows it. Role grants (`app_users`) are app-level, so a user keeps their granted rank in every environment.

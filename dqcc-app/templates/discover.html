@@ -16,7 +16,7 @@
   </div>
   <div id="at-error" class="banner error" hidden></div>
   <div class="at-grid">
-    <label class="modal-field">Catalog *
+    <label class="modal-field"><span class="at-step">Step 1 · Select catalog</span>Catalog *
       <div class="dqcombo" id="at-catalog-combo" data-onpick="atSchemas" data-placeholder="Select a catalog…"
            data-options='{{ [{"value": "", "label": "Loading…"}]|tojson }}'>
         <input type="hidden" id="at-catalog" value="">
@@ -27,7 +27,7 @@
         </div>
       </div>
     </label>
-    <label class="modal-field">Schema *
+    <label class="modal-field"><span class="at-step">Step 2 · Select schema</span>Schema *
       <div class="dqcombo" id="at-schema-combo" data-onpick="atTables" data-placeholder="Pick a catalog first"
            data-options='{{ [{"value": "", "label": "Pick a catalog first"}]|tojson }}'>
         <input type="hidden" id="at-schema" value="">
@@ -39,24 +39,18 @@
       </div>
     </label>
   </div>
-  <label class="modal-field">Tables *
+  <label class="modal-field"><span class="at-step">Step 3 · Select table</span>Tables *
+    <div class="at-step" id="at-ctx" hidden></div>
     <input type="text" id="at-search" class="tree-search" placeholder="Filter tables…" disabled>
     <select id="at-tables" size="8" multiple disabled><option value="">Pick a schema first</option></select>
   </label>
-  <div class="at-grid at-grid-3">
+  <div class="at-step">Step 4 · Apply tags — business domain and table owner</div>
+  <div class="at-grid">
     <label class="modal-field">Business domain *
       <input type="text" id="at-domain" placeholder="e.g. sales" required>
     </label>
     <label class="modal-field">Table owner
       <input type="text" id="at-owner" placeholder="e.g. data-eng-orders">
-    </label>
-    <label class="modal-field">Load type *
-      <select id="at-load">
-        <option value="" selected disabled>Select load type…</option>
-        <option value="incremental">Incremental Load</option>
-        <option value="full">Full Load</option>
-        <option value="static">Static / Reference</option>
-      </select>
     </label>
   </div>
   <div class="at-grid">
@@ -80,12 +74,14 @@
      enough for the page to fit the viewport. Single column under 720px. */
   .discover-panel { max-width: none; }
   .at-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
-  .at-grid-3 { grid-template-columns: 1fr 1fr 1fr; }
+  .at-step { display: block; font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase;
+    letter-spacing: var(--ls-caps); color: var(--muted); margin-bottom: 4px; }
+  .at-step#at-ctx { font-weight: 500; text-transform: none; letter-spacing: 0; margin: 2px 0 4px; }
   #at-tables { width: 100%; min-height: 110px; margin: 0; }
   .discover-panel .modal-field input, .discover-panel .modal-field select { box-sizing: border-box; }
   .discover-panel .actions { margin-top: 4px; }
   .discover-panel .dqcombo { max-width: none; }
-  @media (max-width: 720px) { .at-grid, .at-grid-3 { grid-template-columns: 1fr; } }
+  @media (max-width: 720px) { .at-grid { grid-template-columns: 1fr; } }
 </style>
 {% endblock %}
 
@@ -118,6 +114,7 @@
     const ts = document.getElementById('at-tables');
     ts.innerHTML = '<option value="">Pick a schema first</option>'; ts.disabled = true;
     const se = document.getElementById('at-search'); if (se) se.disabled = true;
+    const ctx = document.getElementById('at-ctx'); if (ctx) { ctx.hidden = true; ctx.textContent = ''; }
   }
   async function atCatalogs() {
     atCombo('at-catalog-combo', [{value: '', label: 'Loading…'}], false);
@@ -159,6 +156,8 @@
       const j = await atJson('/api/tables?catalog=' + encodeURIComponent(csel.value) +
                              '&schema=' + encodeURIComponent(ssel.value));
       AT_TABLES = j.tables || []; AT_REG = j.registered || [];
+      const ctx = document.getElementById('at-ctx');
+      if (ctx) { ctx.hidden = false; ctx.textContent = 'Registering under: ' + csel.value + '.' + ssel.value + '.<table>'; }
       atPaintTables();
       if (AT_RESTORE && AT_RESTORE.tables && AT_RESTORE.tables.length) {
         const want = AT_RESTORE.tables; AT_RESTORE.tables = null;
@@ -184,13 +183,12 @@
     const sel = document.getElementById('at-tables');
     const picked = Array.from(sel.selectedOptions).filter(o => !o.disabled).map(o => o.value);
     const domain = document.getElementById('at-domain').value.trim();
-    const load = document.getElementById('at-load').value;
     if (!document.getElementById('at-catalog').value || !document.getElementById('at-schema').value) {
       atErr('Select a catalog and a schema first.'); return;
     }
-    if (!picked.length) { atErr('Select at least one table to register.'); return; }
+    if (!picked.length) { atErr('Select at least one table to register.'); return;
+    }
     if (!domain) { atErr('Business domain is required.'); return; }
-    if (!load) { atErr('Select the load type — it is never assumed automatically.'); return; }
     atErr('');
     try {
       localStorage.setItem('atCascade', JSON.stringify({
@@ -200,8 +198,7 @@
         domain: domain,
         owner: document.getElementById('at-owner').value,
         purpose: document.getElementById('at-purpose').value,
-        grain: document.getElementById('at-grain').value,
-        load: load
+        grain: document.getElementById('at-grain').value
       }));
     } catch (e) {}
     document.getElementById('at-submit').disabled = true;
@@ -219,7 +216,6 @@
     add('owner', document.getElementById('at-owner').value);
     add('purpose', document.getElementById('at-purpose').value);
     add('grain', document.getElementById('at-grain').value);
-    add('load_type', load);
     document.body.appendChild(f);
     f.submit();
   }
@@ -232,7 +228,7 @@
     const isErr = /[?&]error=/.test(location.search);
     if (!isErr) { try { localStorage.removeItem('atCascade'); } catch (e) {} }
     else if (AT_RESTORE) {
-      ['at-domain', 'at-owner', 'at-purpose', 'at-grain', 'at-load'].forEach(function (id) {
+      ['at-domain', 'at-owner', 'at-purpose', 'at-grain'].forEach(function (id) {
         const el = document.getElementById(id);
         const k = id.replace('at-', '');
         if (el && AT_RESTORE[k] != null) el.value = AT_RESTORE[k];

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=29">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=30">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -190,6 +190,46 @@
 
 <script>
   // DQCC shared UI helpers (wireframe fits: live filter + copy-to-clipboard)
+
+  // Shared data-tip tooltip: one floating popup element, positioned on hover
+  // and keyboard focus of any element carrying data-tip. position:fixed means
+  // it is never clipped by .table-scroll containers. Native title attributes
+  // remain the no-JS fallback; elements upgraded to data-tip drop title so
+  // the two never stack.
+  (function () {
+    var tip = document.createElement('div');
+    tip.className = 'dqcc-tip';
+    tip.setAttribute('role', 'tooltip');
+    tip.hidden = true;
+    document.body.appendChild(tip);
+    var cur = null;
+    function show(el) {
+      cur = el;
+      tip.textContent = el.getAttribute('data-tip') || '';
+      tip.hidden = false;
+      var r = el.getBoundingClientRect();
+      tip.style.left = '0px'; tip.style.top = '0px';
+      var tw = tip.offsetWidth, th = tip.offsetHeight;
+      var x = Math.max(8, Math.min(window.innerWidth - tw - 8, r.left + r.width / 2 - tw / 2));
+      var y = r.top - th - 8;
+      if (y < 8) y = r.bottom + 8;   // not enough room above — flip below
+      tip.style.left = x + 'px'; tip.style.top = y + 'px';
+    }
+    function hide() { tip.hidden = true; cur = null; }
+    document.addEventListener('mouseover', function (e) {
+      var el = e.target.closest('[data-tip]');
+      if (el) { if (cur !== el) show(el); }
+      else if (cur) hide();
+    });
+    document.addEventListener('focusin', function (e) {
+      var el = e.target.closest('[data-tip]');
+      if (el) show(el);
+    });
+    document.addEventListener('focusout', function () { hide(); });
+    window.addEventListener('scroll', hide, true);
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') hide(); });
+  })();
+
   function dqccFilter(input, selector) {
     const v = input.value.trim().toLowerCase();
     document.querySelectorAll(selector).forEach(function (row) {

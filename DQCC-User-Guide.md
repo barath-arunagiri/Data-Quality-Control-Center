@@ -9,7 +9,7 @@ DQCC is a **no-code data-quality monitoring application** that runs natively on 
 
 | Capability | Summary |
 | --- | --- |
-| **Table registration** | Register Unity Catalog tables into monitoring scope with business context (domain, owner, purpose, grain, load type) |
+| **Table registration** | Register Unity Catalog tables into monitoring scope with business context (domain, owner, purpose, grain) — a 4-step workflow: catalog → schema → table → apply tags |
 | **No-code monitors** | Configure column/table-level quality checks through forms — no SQL required |
 | **Weighted scoring** | Every table gets a 0–100 DQ score computed from deployed monitors' weights, thresholds and severities |
 | **Active alerts & issue tracking** | Failed checks become trackable issues with assignment, lifecycle states and full audit history |
@@ -28,7 +28,7 @@ Access is enforced **in the backend on every action** — the UI only hides what
 | | Viewer | Data Steward | Data Ops | Data Engineer | Platform Admin |
 | --- | --- | --- | --- | --- | --- |
 | Rank | 1 | 2 | 3 | 4 | 5 |
-| Login | Self-select | Self-select | Explicit grant | Explicit grant | Explicit grant |
+| Login | Explicit grant | Explicit grant | Explicit grant | Explicit grant | Explicit grant |
 | Scope | Authorized domains | **Assigned domains only** | All domains (or granted) | All workspace tables | All domains |
 | View dashboards, scores, alerts, results | ✔ | ✔ (own domain) | ✔ | ✔ | ✔ |
 | Trigger AI diagnosis | ✔ | ✔ | ✔ | ✔ | ✔ |
@@ -56,21 +56,20 @@ Notes
 ## 3. Getting started
 
 ### Sign in
-1. Open the app URL. Authentication is your **Databricks workspace login (SSO)** — no passwords or tokens exist in the app.
-2. Choose your catalog and role:
-   * **Viewer** and **Data Steward** can self-select at login (Steward visibility is limited to granted domains).
-   * **Data Ops**, **Data Engineer**, **Platform Admin** require an explicit grant from a Platform Admin.
-3. First login lands on a welcome banner explaining your role's purpose and allowed responsibilities; the role badge shows it any time.
+1. Open the app URL — Databricks Apps handles authentication with your **workspace login (SSO)**; the app has no login page and no passwords or tokens exist anywhere in it.
+2. Your role, display name and authorized domains come from your DQCC grant (`app_users`), resolved from the forwarded identity on first request. If you are not registered yet, you get a blocked page asking you to request access from a Platform Admin — nothing is granted automatically.
+3. Once granted, you land directly on the Dashboard; the top bar shows your avatar initial, name and role, and the account menu expands the full responsibilities card.
 
 If your intended role needs a grant, ask a Platform Admin to add you under **Users** (they pick the role, domain(s), and see a permission preview before confirming).
 
-### Add a table (register)
+### Add a table (register — 4-step workflow)
 Who: Data Steward (own domains), Data Engineer, Platform Admin.
-1. Click **Add Table** on the dashboard.
-2. Browse **catalog → schema** (live from Unity Catalog) and select one or more tables (search box available; already-registered tables are disabled).
-3. Enter metadata: **business domain** (required), **load type** (incremental / full / static — never assumed), optional **owner**, **purpose**, and **grain** (what one row represents).
-4. The app validates: your domain grant covers the chosen domain, table-name uniqueness across catalogs, and that the app's service principal can actually read each table (else it names the missing `GRANT SELECT`).
-5. Registration only writes the table's settings/context — **no monitors are created and nothing runs yet**.
+1. Open **Data Discovery** (Add Table).
+2. **Step 1 — Select catalog**, then **Step 2 — Select schema** (live from Unity Catalog).
+3. **Step 3 — Select table**: pick one or more tables (search box available; already-registered tables are disabled). The page shows the full `catalog.schema.<table>` identity being registered — tables are always identified fully qualified, never by bare name.
+4. **Step 4 — Apply tags**: **business domain** (required) and **table owner**; optional **purpose** and **grain** (what one row represents).
+5. The app validates server-side: your domain grant covers the chosen domain, table-name uniqueness across catalogs, and that the app's service principal can actually read each table (else it names the missing `GRANT SELECT`).
+6. Registration only writes the table's settings/context — **no monitors are created and nothing runs yet**.
 
 ### Configure monitors (no-code)
 Open the table's page and add checks per column or table:
@@ -124,7 +123,7 @@ Data Ops/Engineer/Admin can set per-table schedules for recurring checks. The da
 | Object | Purpose |
 | --- | --- |
 | `dqcc_config.monitors` | Monitor definitions (metric, column, threshold, weight, severity, params, status) |
-| `dqcc_config.table_settings` | Registered tables + business context (domain, purpose, owner, load type, grain) |
+| `dqcc_config.table_settings` | Registered tables + business context (domain, purpose, owner, grain — plus load_type for earlier registrations; no longer collected at registration) |
 | `dqcc_results.monitor_results` | On-demand check results with evidence |
 | `dqcc_results.scheduled_monitor_results` | Scheduled check results (same schema) |
 | `dqcc_config.app_users` | In-app user registry (email, role, domain, status, granted_by/at) |

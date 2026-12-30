@@ -1,5 +1,5 @@
 {% extends "_bare.html" if fragment else "base.html" %}
-{% from "_icons.html" import arrow_left, chevron_right, sort_ind, clock, x %}
+{% from "_icons.html" import arrow_left, chevron_right, sort_ind, clock, eye, play, stethoscope, x %}
 {% block content %}
 
 {% if not fragment %}<h1 class="table-title">{{ table }} <a class="back" href="/" title="Back to the Dashboard">{{ arrow_left(16) }} Dashboard</a></h1>{% endif %}
@@ -50,15 +50,19 @@
       <td class="action-col">
         <div class="row-actions">
         {% if m.monitor_id in results and results[m.monitor_id].status in ('fail', 'warning') %}
-          <button class="btn" type="button" onclick="dqccDiagOpen('{{ table }}', '{{ m.monitor_id }}')">Diagnose Issue</button>
+          <button type="button" class="btn-icon" onclick="dqccDiagOpen('{{ table }}', '{{ m.monitor_id }}')"
+                  aria-label="Diagnose issue on check {{ m.monitor_id }} — open AI Diagnosis"
+                  data-tip="AI Diagnosis — root cause, impact and remediation">{{ stethoscope(16) }}</button>
         {% endif %}
         {% if m.status == 'deployed' and can_run %}
-        <form method="post" action="/table/{{ table }}/run-monitor/{{ m.monitor_id }}"
-              title="Run this one check now">
-          <button class="btn">Run</button>
+        <form method="post" action="/table/{{ table }}/run-monitor/{{ m.monitor_id }}">
+          <button type="submit" class="btn-icon" aria-label="Run check {{ m.monitor_id }} now"
+                  data-tip="Run this one check now">{{ play(16) }}</button>
         </form>
         {% endif %}
-        <button class="btn" type="button" onclick="toggleDetails('det-{{ m.monitor_id }}', this)">View Details</button>
+        <button type="button" class="btn-icon" onclick="toggleDetails('det-{{ m.monitor_id }}', this)"
+                aria-label="View details for check {{ m.monitor_id }}" aria-expanded="false"
+                data-tip="Monitor configuration, last observed value and generated SQL">{{ eye(16) }}</button>
         {% if m.status == 'deployed' and (can_author or can_gate) %}
         <button class="btn" data-mid="{{ m.monitor_id }}" data-metric="{{ m.metric }}"
                 data-col="{{ m.column_name or '' }}" data-thr="{{ m.threshold }}" data-wt="{{ m.weight }}"
@@ -93,6 +97,11 @@
     {% if not monitors %}<tr><td colspan="6" class="empty">No checks configured for this table yet{% if can_author %} — use Add Monitor to create the first one{% endif %}.</td></tr>{% endif %}
     </tbody>
   </table>
+  </div>
+  <div class="icon-legend" aria-label="Icon legend">
+    <span class="lg-item">{{ stethoscope(14) }} AI Diagnosis (failed checks)</span>
+    <span class="lg-item">{{ play(14) }} Run this check now</span>
+    <span class="lg-item">{{ eye(14) }} View details</span>
   </div>
   <details class="sqlbox">
     <summary class="disc">{{ chevron_right(14, 'disc-chev') }} Read-only: generated SQL for each deployed monitor</summary>
@@ -448,7 +457,14 @@
     const row = document.getElementById(id);
     if (!row) return;
     row.hidden = !row.hidden;
-    if (btn) btn.textContent = row.hidden ? 'View Details' : 'Hide Details';
+    // Icon-only button: never touch textContent (it would wipe the SVG) —
+    // swap the accessible state instead.
+    if (btn) {
+      btn.setAttribute('aria-expanded', String(!row.hidden));
+      const open = !row.hidden;
+      btn.setAttribute('aria-label', open ? 'Hide details' : 'View details');
+      btn.dataset.tip = open ? 'Hide details' : 'Monitor configuration, last observed value and generated SQL';
+    }
   }
 
   // Edit Monitor modal: read-only identity fields; changes are saved as a

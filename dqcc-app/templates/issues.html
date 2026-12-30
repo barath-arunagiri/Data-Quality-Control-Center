@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import sort_ind, x %}
+{% from "_icons.html" import sort_ind, stethoscope, x %}
 {% block content %}
 {% if msg %}<div class="banner ok">{{ msg }}</div>{% endif %}
 {% if error %}<div class="banner error">{{ error }}</div>{% endif %}
@@ -7,7 +7,7 @@
 <section class="panel">
   <div class="panel-head">
     <h2>Active Alerts</h2>
-    <span class="note lifecycle-info" tabindex="0" title="Issue lifecycle: Open → Assigned → In Progress → Pending Revalidation → Resolved — a resolved issue reopens if the check fails again.">Lifecycle info</span>
+    <span class="note lifecycle-info" tabindex="0" data-tip="Issue lifecycle: Open → Assigned → In Progress → Pending Revalidation → Resolved — a resolved issue reopens if the check fails again.">Lifecycle info</span>
   </div>
   <form method="get" action="/issues" class="alert-filters">
     <label for="flt-t">Table</label>
@@ -55,21 +55,21 @@
   <table class="grid alerts-table" id="issues-table" data-sortable>
     <colgroup>
       <col style="width: 8%">
-      <col style="width: 25%">
+      <col style="width: 26%">
       <col style="width: 12%">
-      <col style="width: 9%">
-      <col style="width: 12%">
-      <col style="width: 22%">
-      <col style="width: 12%">
+      <col style="width: 11%">
+      <col style="width: 14%">
+      <col style="width: 21%">
+      <col style="width: 8%">
     </colgroup>
     <thead><tr><th data-sort-key="severity" data-sort-type="rank" title="Sort by severity">Severity {{ sort_ind() }}</th><th data-sort-key="summary" title="Sort by issue">Issue {{ sort_ind() }}</th><th data-sort-key="table" title="Sort by table">Table {{ sort_ind() }}</th><th data-sort-key="detected" data-sort-type="date" title="Sort by detection date">Detected {{ sort_ind() }}</th><th data-sort-key="state" data-sort-type="rank" title="Sort by issue status">Status {{ sort_ind() }}</th><th data-sort-key="assignee" title="Sort by assignee">Assigned To {{ sort_ind() }}</th><th class="action-col" title="Open AI Diagnosis">Action</th></tr></thead>
     <tbody>
     {% for r in rows %}
       <tr class="alert-item" data-severity="{{ r.severity }}" data-summary="{{ r.summary }}" data-table="{{ r.table }}" data-detected="{{ r.detected_at }}" data-state="{{ r.status }}" data-assignee="{{ r.assigned_to or '' }}">
-        <td data-label="Severity"><span class="badge {{ r.severity }}" title="{{ r.priority }} priority{% if r.fail_count and r.fail_count > 1 %} · seen {{ r.fail_count }}× in this episode{% endif %}{% if r.reopened_count %} · reopened {{ r.reopened_count }}× after resolution{% endif %}">{{ 'Critical' if r.severity == 'CRITICAL' else ('Warning' if r.severity == 'WARNING' else 'Info') }}</span></td>
+        <td data-label="Severity"><span class="badge {{ r.severity }}" data-tip="{{ r.priority }} priority{% if r.fail_count and r.fail_count > 1 %} · seen {{ r.fail_count }}× in this episode{% endif %}{% if r.reopened_count %} · reopened {{ r.reopened_count }}× after resolution{% endif %}">{{ 'Critical' if r.severity == 'CRITICAL' else ('Warning' if r.severity == 'WARNING' else 'Info') }}</span></td>
         <td data-label="Issue" class="finding-cell">{{ r.summary }}</td>
-        <td data-label="Table"><a href="/table/{{ r.table }}" class="table-link" title="Column: {{ r.column or '—' }} · Rule: {{ r.metric_label or r.metric }}">{{ r.table }}</a></td>
-        <td data-label="Detected"><span class="det-rel" tabindex="0"{% if r.detected_at %} title="Detected {{ ist(r.detected_at) }}"{% endif %} aria-label="Detected {{ r.detected_ago }}{% if r.detected_at %}, {{ ist(r.detected_at) }}{% endif %}">{{ r.detected_ago }}</span></td>
+        <td data-label="Table"><a href="/table/{{ r.table }}" class="table-link" data-tip="Column: {{ r.column or '—' }} · Rule: {{ r.metric_label or r.metric }}">{{ r.table }}</a></td>
+        <td data-label="Detected"><span class="det-rel" tabindex="0"{% if r.detected_at %} data-tip="Detected {{ ist(r.detected_at) }}"{% endif %} aria-label="Detected {{ r.detected_ago }}{% if r.detected_at %}, {{ ist(r.detected_at) }}{% endif %}">{{ r.detected_ago }}</span></td>
         <td data-label="Status">
           {% if can_run %}
           <select name="status" form="frm-{{ r.monitor_id }}" class="issue-status" data-initial="{{ r.status }}"
@@ -108,7 +108,9 @@
           {% endif %}
         </td>
         <td data-label="Action" class="action-col">
-          <button type="button" class="btn" onclick="dqccDiagOpen('{{ r.table }}', '{{ r.monitor_id }}')">Diagnose</button>
+          <button type="button" class="btn-icon" onclick="dqccDiagOpen('{{ r.table }}', '{{ r.monitor_id }}')"
+                  aria-label="Diagnose issue on {{ r.table }} — open AI Diagnosis"
+                  data-tip="AI Diagnosis — root cause, business impact and remediation for this issue">{{ stethoscope(16) }}</button>
           {% if can_run or can_assign %}
           {# One hidden form per row: the status select and assignee combo live
              in their own columns via the form= attribute. Changing either
@@ -121,6 +123,10 @@
     {% endfor %}
     </tbody>
   </table>
+  </div>
+  <div class="icon-legend" aria-label="Icon legend">
+    <span class="lg-item">{{ stethoscope(14) }} AI Diagnosis — root cause, impact and remediation</span>
+    <span class="lg-item">Severity and timestamps show episode history on hover</span>
   </div>
   {% else %}<p class="empty">No issues match the current filters.</p>{% endif %}
 </section>
@@ -158,8 +164,9 @@
   #issues-table { table-layout: fixed; }
   #issues-table th, #issues-table td { vertical-align: middle; padding: 6px 10px; height: 52px; }
   #issues-table th { height: auto; white-space: nowrap; }
-  #issues-table th.action-col, #issues-table td.action-col { text-align: left; white-space: nowrap; padding-left: 16px; }
-  #issues-table td.action-col .btn { margin: 0; white-space: nowrap; }
+  /* Action column: the global .grid .action-col rule right-aligns header and
+     values; the icon button sits flush with the row edge. */
+  #issues-table td.action-col .btn-icon { margin: 0; }
   #issues-table td[data-label="Detected"] { white-space: nowrap; }
   .det-rel { cursor: default; }
   .det-rel:focus { outline: none; text-decoration: underline dotted var(--muted); }

@@ -82,7 +82,17 @@ table.grid th { color: var(--muted); font-weight: 600; }
 .badge.INFO { background: rgba(37,99,235,.12); color: var(--accent); }
 
 .btn { display: inline-block; padding: 5px 12px; border-radius: 8px; border: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: var(--fs-md); font-weight: 500; background: var(--panel); cursor: pointer; }
-.btn-icon { padding: 4px 8px; line-height: 1; }
+.btn-icon { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+.btn-icon:hover { border-color: var(--accent); color: var(--accent); background: var(--soft-blue); }
+.btn-icon[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.row-actions .btn-icon { width: 28px; height: 28px; padding: 0; }
+/* Floating tooltip popup (JS in base.html positions this near any element
+   with data-tip). position:fixed keeps it clear of table scroll clipping. */
+.dqcc-tip { position: fixed; z-index: 90; max-width: 280px; padding: 6px 10px; background: var(--navy); color: #fff; font-size: var(--fs-2xs); line-height: 1.5; border-radius: 8px; box-shadow: 0 6px 18px rgba(30,41,59,.28); pointer-events: none; }
+/* Icon legend strip under action tables */
+.icon-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--fs-sm); }
+.icon-legend .lg-item { display: inline-flex; align-items: center; gap: 6px; }
+.icon-legend .ic { color: var(--muted); }
 button { padding: 7px 16px; border-radius: 8px; border: 1px solid var(--line); background: #ffffff; color: var(--text); font-weight: 500; cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
 button.danger { background: transparent; border-color: var(--red); color: var(--red); }

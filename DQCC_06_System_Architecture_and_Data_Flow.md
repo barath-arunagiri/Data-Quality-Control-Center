@@ -2,6 +2,8 @@
 
 *Companion to DQCC_01–05. Describes what was built, how the pieces connect, which sources feed the system, and how deployment works — both for monitors (in-app) and for the app/pipeline themselves (via Git).*
 
+**Rev 1.2 (2026-12-30):** native Databricks Apps authentication replaces the in-app login page (DQCC_05 §6) — unregistered identities get a blocked page, nothing is auto-granted. The dashboard moved to a white enterprise theme with restrained-color KPIs, staged multi-select domain filters (Apply commits selections), icon actions with floating tooltips and an icon legend on alerts/table pages. **Add Table** is a 4-step workflow (catalog → schema → table → apply tags); `load_type` is no longer collected — it is reference/display metadata only (the `table_settings` column and existing values are kept, and the registration API still accepts it; nothing in `build_sql`/`run_checks` or the pipeline reads it). Tables are resolved fully qualified everywhere via `registered_location()` (`catalog` + `schema` + bare `table_name` in config, joined by `fq()` — no bare-name-only lookups). **User Management** sets Active/Inactive inside the Edit User workflow; users are never deleted. **Deploy behavior is unchanged and confirmed**: deploying a monitor flips `status` to `deployed` in `dqcc_config.monitors` (or promotes the pending_* snapshot for config edits, with audit history) — no views, stored procedures, functions, jobs or pipelines are created or triggered; execution is picked up by in-app runs (`_eligible_monitors`) and the scheduled pipeline (`_deployed_monitors`, daily cycle via Job `dqcc_daily_quality_cycle`).
+
 ---
 
 ## 1. What we built
@@ -130,3 +132,18 @@ Next 06:00 job cycle (or app "Run all") executes it → results + score impact
 - Job validation run `168993894829591`: all 3 tasks SUCCESS (~4 min) — 21 monitor results, overall DQ score 19.4 (customers 26.3, products 23.8, sales 11.1).
 - Structured auto-diagnose: parser + live `ai_query` end-to-end verified (10/10).
 - App deployment SUCCEEDED from commit `1dda695`.
+- 2026-12-30 UI/auth/workflow update: offline validation suite passes — `app.py` compiles, all templates Jinja-parse, every rendered script block parses (dashboard, alerts, table, users, discover, base), all icon buttons aria-labelled, CSS balanced.
+
+---
+
+## 6. Reusable helpers & consolidation candidates (2026-12-30 audit)
+
+The app already reuses a rich helper layer — new work should extend these instead of duplicating logic: `q()` / `esc()` / `ident()` / `sqlval()` (safe SQL construction), `fq()` + `registered_location()` (fully-qualified table resolution), `fetch_monitors` / `fetch_settings` / `fetch_registered_tables` / `latest_results` / `fetch_issues` (read layer), `_after_action()` / `_safe_back()` (post-action UX), the `ensure_*` startup migrations, `compute_scores` (the single scoring entry point), and the shared front-end kit in `base.html`/`style.css` (modals, chipsel, dqcombo, tooltips, dirty-guard, fragment script re-runner).
+
+Consolidation candidates identified by the audit (safe to do incrementally, **not urgent — nothing is broken**):
+
+- Domain-visibility filter is repeated ~4 places (dashboard/issues/table lists) — a single `visible_tables()`-based helper would cover all.
+- Duplicate-run guard (in-flight check) appears 3 times in run routes — one decorator/helper would do.
+- `information_schema` column lookups appear 3+ times — one cached helper.
+- The `ensure_*` probe pattern repeats 6 times — one generic add-column-if-missing helper.
+- `evaluate()` in app.py and the PySpark engine in `monitor_results.py` intentionally mirror each other (serverless SQL vs Spark) — any rule change must update **both**; worth extracting the rule catalogue into a shared module at the next rule addition.
