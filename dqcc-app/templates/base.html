@@ -22,7 +22,7 @@
     .navdom-panel .navdom-sel { display: flex; gap: 8px 6px; align-items: flex-start; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: min(720px, calc(100vw - 32px)); }
     .navdom-panel .navdom-field { flex: 1 1 220px; min-width: 190px; }
     /* the Tables selector carries fully qualified names (catalog.schema.table) — give it extra room */
-    .navdom-field.tbl-field { flex: 1.8 1 340px; }
+    .navdom-field.tbl-field { flex: 3 1 480px; }
     /* each selector's option list anchors under its own chipsel, not the panel */
     .navdom-panel .chipsel { position: relative; min-height: 44px; }
     .navdom-field .nf-label { display: block; font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); margin: 0 0 4px; }
@@ -75,53 +75,25 @@
     <div class="navdom-wrap" id="navdom-wrap">
       <button type="button" class="btn navdom-trigger" id="navdom-trigger" onclick="dqccDomToggle()"
               aria-expanded="false" aria-controls="navdom-panel"
-              title="Filter monitored tables, checks, alerts, issues and trends by catalog, schema, table and business domain — picks stay staged and apply only on Apply{% if n_act %} — active: {{ (nav_sel or [])|join(', ') }}{{ ', ' if n_dom and (n_cat or n_sch or n_tbl) else '' }}{{ (nav_sel_cat or [])|join(', ') }}{{ ', ' if n_cat and (n_sch or n_tbl) else '' }}{{ (nav_sel_schemas or [])|join(', ') }}{{ ', ' if n_sch and n_tbl else '' }}{{ (nav_sel_tables or [])|join(', ') }}{% endif %}">
+              title="Filter monitored tables, checks, alerts, issues and trends by table (fully qualified name) and business domain — picks stay staged and apply only on Apply{% if n_act %} — active: {{ (nav_sel or [])|join(', ') }}{{ ', ' if n_dom and (n_cat or n_sch or n_tbl) else '' }}{{ (nav_sel_cat or [])|join(', ') }}{{ ', ' if n_cat and (n_sch or n_tbl) else '' }}{{ (nav_sel_schemas or [])|join(', ') }}{{ ', ' if n_sch and n_tbl else '' }}{{ (nav_sel_tables or [])|join(', ') }}{% endif %}">
         {{ tag(14) }} Filters: {{ 'All' if n_act == 0 else n_act ~ ' active' }} {{ chevron_down(16) }}
       </button>
       <div class="navdom-panel" id="navdom-panel" hidden>
         <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
-              title="Filter monitored tables, checks, alerts, issues and trends by catalog, schema, table and business domain — picks stay staged and apply only on Apply"
+              title="Filter monitored tables, checks, alerts, issues and trends by table (fully qualified name) and business domain — picks stay staged and apply only on Apply"
               data-locmap='{{ nav_locmap|tojson }}' data-tlabels='{{ _tlabels|tojson }}'>
           <input type="hidden" name="back" value="{{ request.path }}">
-          <div class="navdom-hint">Drill down Catalog → Schema → Table — each stage narrows the next; Business domains filter independently.</div>
-          <div class="navdom-field">
-            <span class="nf-label">Catalogs</span>
-            <div class="chipsel" id="navdom-cat-chipsel"
-                 data-alllabel="All catalogs"
-                 data-options='[{"value": "__all__", "label": "All catalogs"}{% for c in nav_catalogs or [] %},{"value": "{{ c }}", "label": "{{ c }}"}{% endfor %}]'>
-              <div class="chipsel-box"></div>
-              <input type="hidden" name="cat" id="navdom-cat"
-                     value="{{ '__all__' if nav_sel_cat is none else nav_sel_cat|join(',') }}">
-              <input type="text" class="chipsel-search" placeholder="Search catalogs…" autocomplete="off"
-                     aria-label="Search catalogs">
-              <div class="chipsel-drop" hidden></div>
-            </div>
-          </div>
-          <span class="navdom-arrow" aria-hidden="true">→</span>
-          <div class="navdom-field">
-            <span class="nf-label" id="navdom-sch-label">Schemas</span>
-            <div class="chipsel" id="navdom-sch-chipsel"
-                 data-alllabel="All schemas"
-                 data-options='[{"value": "__all__", "label": "All schemas"}{% for s in nav_schemas or [] %},{"value": "{{ s }}", "label": "{{ s }}"}{% endfor %}]'>
-              <div class="chipsel-box"></div>
-              <input type="hidden" name="sch" id="navdom-sch"
-                     value="{{ '__all__' if nav_sel_schemas is none else nav_sel_schemas|join(',') }}">
-              <input type="text" class="chipsel-search" placeholder="Search schemas…" autocomplete="off"
-                     aria-label="Search schemas">
-              <div class="chipsel-drop" hidden></div>
-            </div>
-          </div>
-          <span class="navdom-arrow" aria-hidden="true">→</span>
+          <div class="navdom-hint">Pick tables by fully qualified name — every option shows catalog.schema.table, no stage-by-stage catalog/schema picking; Business domains filter independently.</div>
           <div class="navdom-field tbl-field">
-            <span class="nf-label" id="navdom-tbl-label">Tables</span>
+            <span class="nf-label" id="navdom-tbl-label">Tables (catalog.schema.table)</span>
             <div class="chipsel" id="navdom-tbl-chipsel"
                  data-alllabel="All tables"
                  data-options='[{"value": "__all__", "label": "All tables"}{% for t in nav_tables or [] %},{"value": "{{ t }}", "label": "{{ _tlabels.get(t) or t }}"}{% endfor %}]'>
               <div class="chipsel-box"></div>
               <input type="hidden" name="tbl" id="navdom-tbl"
                      value="{{ '__all__' if nav_sel_tables is none else nav_sel_tables|join(',') }}">
-              <input type="text" class="chipsel-search" placeholder="Search tables…" autocomplete="off"
-                     aria-label="Search tables">
+              <input type="text" class="chipsel-search" placeholder="Search catalog.schema.table…" autocomplete="off"
+                     aria-label="Search tables by fully qualified name">
               <div class="chipsel-drop" hidden></div>
             </div>
           </div>
