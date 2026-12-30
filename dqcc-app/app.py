@@ -1668,7 +1668,11 @@ def inject_globals():
             if d and d not in _seen:
                 _seen.add(d)
                 nav_pool.append(d)
+        _nav_cats, _nav_schemas = location_pools()
         ctx.update(nav_domains=nav_pool, nav_sel=session.get("sel_domains"),
+                   nav_catalogs=_nav_cats, nav_schemas=_nav_schemas,
+                   nav_sel_cat=session.get("sel_catalogs"),
+                   nav_sel_schemas=session.get("sel_schemas"),
                    nav_last_ago=last_ago, nav_sched=hi["sched"],
                    nav_next_run=nav_next_run, nav_sync_ago=nav_sync_ago)
     return ctx
@@ -2215,6 +2219,63 @@ def require_table_visible(table):
         abort(403)
 
 
+# ---------------- top-bar catalog/schema filter (same staged panel as the
+# domain chips; session keys sel_catalogs / sel_schemas, None = no filter) ----------------
+
+
+def registered_visible(reg):
+    """Registered rows visible under the domain grant + chip selection.
+    Single shared rule (dashboard list, tables tree and the filter option
+    pools use it): a row is visible when its table NAME, registered business
+    DOMAIN or registered SCHEMA is in the allowed domain set."""
+    dom = allowed_domain()
+    if dom is None:
+        return list(reg)
+    return [r for r in reg
+            if r["table_name"] in dom
+            or (r.get("domain") and r["domain"] in dom)
+            or (r.get("schema_name") and r["schema_name"] in dom)]
+
+
+_LOC_POOLS_CACHE = {"at": 0.0, "v": None}
+
+
+def location_pools():
+    """Catalog / schema filter options for the top bar: the locations of
+    tables the session may already see under the domain grant (the grant is
+    the ceiling — the location filter can only narrow). 30s TTL cache."""
+    now = time.time()
+    if _LOC_POOLS_CACHE["v"] is None or now - _LOC_POOLS_CACHE["at"] > 30:
+        cats, schemas = set(), set()
+        for r in registered_visible(fetch_registered_tables()):
+            if r.get("catalog_name"):
+                cats.add(r["catalog_name"])
+            if r.get("schema_name"):
+                schemas.add(r["schema_name"])
+        _LOC_POOLS_CACHE.update({"at": now, "v": (sorted(cats), sorted(schemas))})
+    return _LOC_POOLS_CACHE["v"]
+
+
+def location_scope(names):
+    """Narrows a set of table names by the catalog/schema chip selection;
+    no selection means all. Unregistered names fall back to the DQCC default
+    (cur_catalog(), SCHEMA) — same resolution the rule engine uses."""
+    cats = session.get("sel_catalogs") or None
+    schemas = session.get("sel_schemas") or None
+    if not cats and not schemas:
+        return set(names)
+    loc = _registered_locations()
+    out = set()
+    for n in names:
+        c, s = loc.get(n) or (cur_catalog(), SCHEMA)
+        if cats and c not in cats:
+            continue
+        if schemas and s not in schemas:
+            continue
+        out.add(n)
+    return out
+
+
 @app.before_request
 def login_gate():
     # Native Databricks Apps authentication: the platform has already
@@ -2281,6 +2342,8 @@ def login():
     # assigned domains from the grant scope ANY role; 'all' is unrestricted
     session["domain"] = granted_domain or "all"
     session["sel_domains"] = None  # chip filter starts at All authorized domains
+    session["sel_catalogs"] = None  # catalog/schema chips start at All
+    session["sel_schemas"] = None
     return redirect("/")
 
 
@@ -2446,9 +2509,17 @@ def dashboard():
 
     _dom = allowed_domain()
     _tdoms = table_domain_map()
-    all_monitors = [m for m in fetch_monitors()
-                    if _dom is None or m["table_name"] in _dom
-                    or bool(_tdoms.get(m["table_name"]) and _tdoms[m["table_name"]] & _dom)]
+    _mons = fetch_monitors()
+    # top-bar catalog/schema selection narrows the same sets further (None
+    # selection = all); scope covers monitored AND registered-but-not-yet-
+    # monitored tables so the hierarchy list stays complete.
+    reg = fetch_registered_tables()
+    _loc = location_scope({m["table_name"] for m in _mons}
+                          | {r["table_name"] for r in reg})
+    all_monitors = [m for m in _mons
+                    if m["table_name"] in _loc
+                    and (_dom is None or m["table_name"] in _dom
+                         or bool(_tdoms.get(m["table_name"]) and _tdoms[m["table_name"]] & _dom))]
     # Step 6: only deployed monitors on enabled registered tables participate
     # in scoring (the execution path applies the same filter).
     _disabled = _disabled_tables()
@@ -2463,12 +2534,7 @@ def dashboard():
 
     # Registered tables are the hierarchy source of truth (PRD §8): a table
     # with no monitors yet shows as Not yet scored — never 0%.
-    reg = fetch_registered_tables()
-    dom = _dom
-    reg_visible = [r for r in reg
-                   if dom is None or r["table_name"] in dom
-                   or (r.get("domain") and r["domain"] in dom)
-                   or (r.get("schema_name") and r["schema_name"] in dom)]
+    reg_visible = [r for r in registered_visible(reg) if r["table_name"] in _loc]
     reg_by_name = {r["table_name"]: r for r in reg_visible}
     tables = sorted(set(reg_by_name) |
                     set(visible_tables({m["table_name"] for m in all_monitors})))
@@ -2640,6 +2706,18 @@ def set_domains():
     else:
         valid = [d for d in chosen if d in pool]
         session["sel_domains"] = valid or None
+    # catalog / schema chips post from the same panel (comma-joined values,
+    # 'all'/'__all__' = no location filter). Validated against the locations
+    # of tables the grant already allows — never arbitrary identifiers.
+    cat_pool, sch_pool = location_pools()
+    for field, pool_vals, key in (("cat", cat_pool, "sel_catalogs"),
+                                 ("sch", sch_pool, "sel_schemas")):
+        picked = [p for raw in request.form.getlist(field)
+                  for p in str(raw).split(",") if p.strip()]
+        if not picked or any(c in ("all", "__all__") for c in picked):
+            session[key] = None
+        else:
+            session[key] = [v for v in picked if v in pool_vals] or None
     return redirect(_safe_back())
 
 
@@ -2929,18 +3007,22 @@ def monitors_page():
     role visibility as the rest of the workspace."""
     _dom = allowed_domain()
     _tdoms = table_domain_map()
-    all_monitors = [m for m in fetch_monitors()
-                    if _dom is None or m["table_name"] in _dom
-                    or bool(_tdoms.get(m["table_name"]) and _tdoms[m["table_name"]] & _dom)]
+    # same staged top-bar filters as the dashboard: domain grant first, then
+    # the catalog/schema chip selection narrows the monitored set.
+    _mons = fetch_monitors()
+    _reg0 = fetch_registered_tables()
+    _loc = location_scope({m["table_name"] for m in _mons}
+                          | {r["table_name"] for r in _reg0})
+    all_monitors = [m for m in _mons
+                    if m["table_name"] in _loc
+                    and (_dom is None or m["table_name"] in _dom
+                         or bool(_tdoms.get(m["table_name"]) and _tdoms[m["table_name"]] & _dom))]
     _disabled = _disabled_tables()
     deployed = [m for m in all_monitors
                 if m["status"] == "deployed" and m["table_name"] not in _disabled]
     results = latest_results()
     reg = fetch_registered_tables()
-    reg_visible = [r for r in reg
-                   if _dom is None or r["table_name"] in _dom
-                   or (r.get("domain") and r["domain"] in _dom)
-                   or (r.get("schema_name") and r["schema_name"] in _dom)]
+    reg_visible = [r for r in registered_visible(reg) if r["table_name"] in _loc]
     reg_by_name = {r["table_name"]: r for r in reg_visible}
     # disabled tables stay visible in the tree (flagged) instead of hidden
     reg_all = fetch_registered_tables(True)
