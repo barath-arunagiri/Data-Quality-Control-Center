@@ -268,9 +268,25 @@
       var r = el.getBoundingClientRect();
       tip.style.left = '0px'; tip.style.top = '0px';
       var tw = tip.offsetWidth, th = tip.offsetHeight;
-      var x = Math.max(8, Math.min(window.innerWidth - tw - 8, r.left + r.width / 2 - tw / 2));
-      var y = r.top - th - 8;
-      if (y < 8) y = r.bottom + 8;   // not enough room above — flip below
+      var x, y;
+      // rightmost elements (e.g. row action icons): anchor the tooltip to
+      // their LEFT edge so it never spills past the viewport's right side
+      if (r.right + tw + 8 > window.innerWidth) {
+        x = Math.max(8, r.right - tw);
+      } else {
+        x = Math.max(8, Math.min(window.innerWidth - tw - 8, r.left + r.width / 2 - tw / 2));
+      }
+      if (el.closest && el.closest('.table-scroll')) {
+        // table rows sit mid-table: prefer BELOW so the tooltip never covers
+        // the (sticky) header row; fall back above only when the bottom is
+        // too cramped, then clamp inside the viewport either way
+        y = r.bottom + 8;
+        if (y + th > window.innerHeight - 8) y = r.top - th - 8;
+      } else {
+        y = r.top - th - 8;
+        if (y < 8) y = r.bottom + 8;   // not enough room above — flip below
+      }
+      if (y + th > window.innerHeight - 8) y = Math.max(8, window.innerHeight - th - 8);
       tip.style.left = x + 'px'; tip.style.top = y + 'px';
     }
     function hide() { tip.hidden = true; cur = null; }

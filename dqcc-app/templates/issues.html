@@ -133,8 +133,8 @@
         </td>
         <td data-label="Action" class="action-col">
           <button type="button" class="btn-icon" onclick="dqccDiagOpen('{{ r.table }}', '{{ r.monitor_id }}')"
-                  aria-label="Diagnose issue on {{ r.table }} — open AI Diagnosis"
-                  data-tip="AI Diagnosis — root cause, business impact and remediation for this issue">{{ stethoscope(16) }}</button>
+                  aria-label="Diagnose issue on {{ r.table }}"
+                  data-tip="Diagnose Issue">{{ stethoscope(16) }}</button>
           {% if can_run or can_assign %}
           {# One hidden form per row: the status select and assignee combo live
              in their own columns via the form= attribute. Changing either
@@ -149,7 +149,7 @@
   </table>
   </div>
   <div class="icon-legend" aria-label="Icon legend">
-    <span class="lg-item">{{ stethoscope(14) }} AI Diagnosis — root cause, impact and remediation</span>
+    <span class="lg-item">{{ stethoscope(14) }} Diagnose Issue — open the Data Quality Diagnosis view</span>
     <span class="lg-item">Severity and timestamps show episode history on hover</span>
   </div>
   {% else %}<p class="empty">No issues match the current filters.</p>{% endif %}
