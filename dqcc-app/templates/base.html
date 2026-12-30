@@ -787,9 +787,11 @@
     var url = '/table/' + encodeURIComponent(table) + '/diagnose/' + encodeURIComponent(mid) + '?fragment=1';
     fetch(url, { credentials: 'same-origin' })
       .then(function (r) {
-        // A login redirect means the session expired — follow it properly
-        // instead of rendering the login page inside the diagnosis view.
-        if (r.redirected && /\/login\/?$/.test(new URL(r.url, location.origin).pathname)) { location.assign('/login'); return null; }
+        // Session loss under native auth: /login immediately redirects back to
+        // / (auto re-login), so a redirected response is never the fragment.
+        // Follow the redirect as a normal page load — the user lands back on
+        // the app and can click Diagnose again.
+        if (r.redirected) { location.assign(r.url); return null; }
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.text();
       })
@@ -800,12 +802,22 @@
         dqccTagForms(body);
         var t = body.querySelector('[data-diag-title]');
         if (t) document.getElementById('diag-title').textContent = t.getAttribute('data-diag-title') || t.textContent;
+        else document.getElementById('diag-title').textContent = 'Data Quality Diagnosis — ' + mid;
       })
       .catch(function (err) {
         // Meaningful failure message + Retry — a failed load never dumps raw
         // error pages into the diagnosis view, and the user can refetch the
         // same issue without closing and reopening the view.
-        body.innerHTML = '<p class="empty">Diagnosis could not be loaded (' + ((err && err.message) || 'network error') + ').</p>'
+        var code = (err && err.message) || 'network error';
+        var hint = code === 'HTTP 403'
+            ? 'You do not have access to this table — Data Steward roles are scoped to their authorized domains.'
+            : code === 'HTTP 404'
+            ? 'The monitor or its table could not be found — it may have been removed.'
+            : code === 'HTTP 500'
+            ? 'The diagnosis service failed while querying live evidence — try again shortly.'
+            : '';
+        body.innerHTML = '<p class="empty">Diagnosis could not be loaded (' + code + ').</p>'
+          + (hint ? '<p class="note">' + hint + '</p>' : '')
           + '<button type="button" class="btn" data-table="' + encodeURIComponent(table) + '" data-mid="' + encodeURIComponent(mid)
           + '" onclick="dqccDiagLoad(this.dataset.table, this.dataset.mid)">Retry</button>';
       })

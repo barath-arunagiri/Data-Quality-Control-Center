@@ -11,13 +11,6 @@
   </div>
   <form method="get" action="/issues" class="alert-filters">
     <div class="flt-item">
-      <label for="flt-t">Table</label>
-      <select id="flt-t" name="table">
-        <option value="">All tables</option>
-        {% for t in tables_seen %}<option value="{{ t }}" {% if t == f_table %}selected{% endif %}>{{ t }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="flt-item">
       <label for="flt-c">Catalog</label>
       <select id="flt-c" name="catalog"
               title="Filter alerts by the catalog the table is registered in (resolved via registered_location)">
@@ -31,6 +24,13 @@
               title="Filter alerts by the schema the table is registered in (resolved via registered_location)">
         <option value="">All schemas</option>
         {% for s in schemas_seen %}<option value="{{ s }}" {% if s == f_sch %}selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="flt-item">
+      <label for="flt-t">Table</label>
+      <select id="flt-t" name="table">
+        <option value="">All tables</option>
+        {% for t in tables_seen %}<option value="{{ t }}" {% if t == f_table %}selected{% endif %}>{{ t }}</option>{% endfor %}
       </select>
     </div>
     <div class="flt-item">
@@ -132,8 +132,14 @@
           {% endif %}
         </td>
         <td data-label="Action" class="action-col">
-          <button type="button" class="btn-icon" onclick="dqccDiagOpen('{{ r.table }}', '{{ r.monitor_id }}')"
+          {# Delegated click (script block below): data attributes carry the
+             fully qualified diagnosis target so the handler works even if the
+             shared base script failed to load — it falls back to a full-page
+             navigation to the same evidence-based diagnosis. #}
+          <button type="button" class="btn-icon issue-diag"
+                  data-diag-table="{{ r.table }}" data-diag-mid="{{ r.monitor_id }}"
                   aria-label="Diagnose issue on {{ r.table }}"
+                  title="Diagnose Issue"
                   data-tip="Diagnose Issue">{{ stethoscope(16) }}</button>
           {% if can_run or can_assign %}
           {# One hidden form per row: the status select and assignee combo live
@@ -228,7 +234,23 @@
   .alert-filters .dqcombo { min-width: 150px; }
   .alert-filters .dqcombo-btn { font-size: var(--fs-md); padding: 4px 22px 4px 8px;
     height: 32px; box-sizing: border-box; }
-  .alert-filters .btn { height: 32px; box-sizing: border-box; }
+  /* Apply and Clear: same 32px height and inline-flex centering as the
+     selects, so the whole toolbar shares one baseline. */
+  .alert-filters .btn { height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; }
+  /* One row where the screen allows: above 1100px the toolbar never wraps —
+     selects shrink instead (their label pair stays intact); below that the
+     wrap behavior keeps each label+control pair atomic. */
+  @media (min-width: 1100px) {
+    .alert-filters { flex-wrap: nowrap; }
+    .alert-filters select, .alert-filters .dqcombo { min-width: 0; flex: 0 1 auto; }
+  }
+  /* Diagnose icon while its fragment loads: a pulsing ring — the full-screen
+     view shows the spinner, the icon itself shows that the click registered. */
+  .btn-icon.issue-diag.diag-busy { pointer-events: none; opacity: .65;
+    border-color: var(--accent); color: var(--accent);
+    animation: diag-pulse 1.2s ease-in-out infinite; }
+  @keyframes diag-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(37,99,235,.35); }
+                          50% { box-shadow: 0 0 0 5px rgba(37,99,235,.12); } }
   @media (max-width: 900px) {
     #issues-table { table-layout: auto; }
     #issues-table th, #issues-table td { height: auto; }
@@ -310,6 +332,35 @@
     closeX.addEventListener('click', cancel);
     note.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') { e.preventDefault(); confirmBtn.click(); }
+    });
+  })();
+
+  // Diagnose Issue action: one delegated listener for every row's icon.
+  // The click opens the shared full-screen Data Quality Diagnosis view
+  // (base.html) which fetches the evidence-based fragment; if the shared
+  // script block is unavailable (undefined handler / blocked inline JS) the
+  // fallback navigates to the same diagnosis as a full page, so the action
+  // never silently does nothing.
+  (function () {
+    document.addEventListener('click', function (e) {
+      var b = e.target && e.target.closest ? e.target.closest('button.issue-diag') : null;
+      if (!b) return;
+      e.preventDefault();
+      var t = b.getAttribute('data-diag-table') || '',
+          mid = b.getAttribute('data-diag-mid') || '';
+      if (!t || !mid) return;
+      var fallback = function () {
+        location.assign('/table/' + encodeURIComponent(t) + '/diagnose/' + encodeURIComponent(mid));
+      };
+      if (typeof dqccDiagOpen === 'function') {
+        try {
+          b.classList.add('diag-busy');            // loading indicator on the icon
+          setTimeout(function () { b.classList.remove('diag-busy'); }, 120000);
+          dqccDiagOpen(t, mid);
+        } catch (err) { fallback(); }
+      } else {
+        fallback();
+      }
     });
   })();
 </script>
