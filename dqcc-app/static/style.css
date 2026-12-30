@@ -259,11 +259,13 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .chipsel:focus-within { border-color: var(--accent); }
 .chipsel-box { display: contents; }
 .chipsel-chip { display: inline-flex; align-items: center; gap: 4px; background: rgba(37,99,235,.1); border: 1px solid var(--accent); color: var(--accent); border-radius: 999px; padding: 2px 6px 2px 10px; font-size: var(--fs-sm); font-weight: 600; }
+/* compact count badge (filter panel count mode): replaces per-value chips with a single 'N selected' indicator */
+.chipsel-count { display: inline-flex; align-items: center; background: rgba(37,99,235,.08); color: var(--accent); border-radius: 999px; padding: 2px 10px; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; flex: 0 0 auto; }
 .chipsel-x { border: none; background: transparent; color: inherit; display: inline-flex; align-items: center; padding: 0 5px; cursor: pointer; border-radius: 50%; }
 .chipsel-x:hover { background: rgba(207,34,46,.15); color: var(--red); }
 .chipsel-search { flex: 1 1 110px; min-width: 110px; width: auto; margin-left: 0; border: none; outline: none; background: transparent; padding: 3px 2px; }
 .chipsel-drop { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; right: 0; background: #ffffff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 20px rgba(30,41,59,.14); max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; }
-.chipsel-opt { text-align: left; background: #ffffff; border: none; border-bottom: 1px solid var(--line); padding: 8px 12px; font-size: var(--fs-md); cursor: pointer; border-radius: 0; }
+.chipsel-opt { text-align: left; background: #ffffff; border: none; border-bottom: 1px solid var(--line); padding: 8px 12px; font-size: var(--fs-md); cursor: pointer; border-radius: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chipsel-opt:last-child { border-bottom: none; }
 .chipsel-opt:hover { background: rgba(37,99,235,.08); }
 .chipsel-opt.allopt { font-weight: 700; color: var(--accent); }
