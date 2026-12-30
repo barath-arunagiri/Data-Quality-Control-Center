@@ -23,37 +23,37 @@
 </div>
 
 <section class="kpis">
+  {% set _tlabels = {} %}{% for _r in nav_locmap or [] %}{% set _ = _tlabels.update({_r.t: _r.c ~ '.' ~ _r.s ~ '.' ~ _r.t}) %}{% endfor %}
   <div class="kpi">
-    <div class="kpi-top">{{ gauge(18) }}<span class="label" title="Weighted DQ score = earned weight ÷ total weight × 100 — a pass earns its full weight, a warning half, a failure none.">Overall DQ score</span></div>
+    <div class="kpi-top">{{ gauge(18) }}<span class="label" title="Weighted DQ score = earned weight ÷ total weight × 100 — a pass earns its full weight, a warning half, a failure none.">DQ Score</span></div>
     <div class="value">{{ fmt_pct(overall.score) }}</div>
     {% set hl = health(overall.score) %}
     <div class="sub"><span class="pill {{ hl[1] }}">{{ hl[0] }}</span></div>
-    <div class="sub">{% if score_diff %}{{ '%+.1f'|format(score_diff) }} pts vs previous run{% elif score_diff is not none %}No change vs previous run{% else %}no previous run yet{% endif %} · 7-day avg {{ fmt_pct(week_avg) }}</div>
   </div>
   <div class="kpi">
-    <div class="kpi-top">{{ circle_check(18) }}<span class="label">Healthy checks</span></div>
+    <div class="kpi-top">{{ circle_check(18) }}<span class="label">Passed Checks</span></div>
     <div class="value">{{ overall.counts['pass'] }}</div>
-    <div class="sub">out of {{ overall.counts.values()|sum }} checks passed</div>
+    <div class="sub">Out of {{ overall.counts.values()|sum }}</div>
   </div>
   <div class="kpi">
-    <div class="kpi-top">{{ triangle_alert(18) }}<span class="label">Issues needing attention</span></div>
+    <div class="kpi-top">{{ triangle_alert(18) }}<span class="label">Failed &amp; Warning Checks</span></div>
     <div class="value">{{ overall.counts['fail'] + overall.counts['warning'] }}</div>
-    <div class="sub">{{ overall.counts['fail'] }} failing · {{ overall.counts['warning'] }} warnings</div>
+    <div class="sub">Out of {{ overall.counts.values()|sum }}</div>
   </div>
   <div class="kpi">
-    <div class="kpi-top">{{ bell(18) }}<span class="label">Open alerts</span></div>
+    <div class="kpi-top">{{ bell(18) }}<span class="label">Active Alerts</span></div>
     <div class="value">{{ alerts|length }}</div>
-    <div class="sub">{{ alerts|selectattr('severity','equalto','CRITICAL')|list|length }} critical · {{ alerts|selectattr('severity','equalto','WARNING')|list|length }} warning · {{ alerts|selectattr('severity','equalto','INFO')|list|length }} info</div>
+    <div class="sub">{{ alerts|selectattr('severity','equalto','CRITICAL')|list|length }} Critical · {{ alerts|selectattr('severity','equalto','WARNING')|list|length }} Warning · {{ alerts|selectattr('severity','equalto','INFO')|list|length }} Info</div>
   </div>
   <div class="kpi">
-    <div class="kpi-top">{{ database(18) }}<span class="label">Tables monitored</span></div>
+    <div class="kpi-top">{{ database(18) }}<span class="label">Monitored Tables</span></div>
     <div class="value">{{ tables|length }}</div>
-    <div class="sub">{{ evaluated_n }} evaluated · {{ not_evaluated_n }} pending · {{ checks_24h }} checks in 24h</div>
+    <div class="sub">{{ evaluated_n }} Evaluated · {{ not_evaluated_n }} Pending</div>
   </div>
   <div class="kpi">
-    <div class="kpi-top">{{ clock(18) }}<span class="label">Freshness SLA ({{ sla_days }}d)</span></div>
+    <div class="kpi-top">{{ clock(18) }}<span class="label">Freshness SLA ({{ sla_days }}D)</span></div>
     <div class="value">{% if fresh %}{{ fresh_pct }}%{% else %}N/A{% endif %}</div>
-    <div class="sub" title="{% for t, d in fresh.items() %}{{ t }}: {{ d }} day{{ '' if d == 1 else 's' }} since last observed{% if not loop.last %} · {% endif %}{% endfor %}">{{ fresh_within|length }} of {{ fresh|length }} within SLA</div>
+    <div class="sub" title="{% for t, d in fresh.items() %}{{ _tlabels.get(t) or t }}: {{ d }} day{{ '' if d == 1 else 's' }} since last observed{% if not loop.last %} · {% endif %}{% endfor %}">{{ fresh_within|length }} of {{ fresh|length }} Within SLA</div>
   </div>
 </section>
 

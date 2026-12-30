@@ -21,6 +21,8 @@
     .navdom-panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 70; }
     .navdom-panel .navdom-sel { display: flex; gap: 8px 6px; align-items: flex-start; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: min(720px, calc(100vw - 32px)); }
     .navdom-panel .navdom-field { flex: 1 1 220px; min-width: 190px; }
+    /* the Tables selector carries fully qualified names (catalog.schema.table) — give it extra room */
+    .navdom-field.tbl-field { flex: 1.8 1 340px; }
     /* each selector's option list anchors under its own chipsel, not the panel */
     .navdom-panel .chipsel { position: relative; min-height: 44px; }
     .navdom-field .nf-label { display: block; font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); margin: 0 0 4px; }
@@ -68,31 +70,20 @@
     {% set n_sch = (nav_sel_schemas or [])|length %}
     {% set n_tbl = (nav_sel_tables or [])|length %}
     {% set n_act = (1 if n_dom else 0) + (1 if n_cat else 0) + (1 if n_sch else 0) + (1 if n_tbl else 0) %}
+    {# fully qualified table labels (catalog.schema.table) for the Tables selector #}
+    {% set _tlabels = {} %}{% for _r in nav_locmap or [] %}{% set _ = _tlabels.update({_r.t: _r.c ~ '.' ~ _r.s ~ '.' ~ _r.t}) %}{% endfor %}
     <div class="navdom-wrap" id="navdom-wrap">
       <button type="button" class="btn navdom-trigger" id="navdom-trigger" onclick="dqccDomToggle()"
               aria-expanded="false" aria-controls="navdom-panel"
-              title="Filter monitored tables, checks, alerts, issues and trends by domain, catalog, schema and table — picks stay staged and apply only on Apply{% if n_act %} — active: {{ (nav_sel or [])|join(', ') }}{{ ', ' if n_dom and (n_cat or n_sch or n_tbl) else '' }}{{ (nav_sel_cat or [])|join(', ') }}{{ ', ' if n_cat and (n_sch or n_tbl) else '' }}{{ (nav_sel_schemas or [])|join(', ') }}{{ ', ' if n_sch and n_tbl else '' }}{{ (nav_sel_tables or [])|join(', ') }}{% endif %}">
+              title="Filter monitored tables, checks, alerts, issues and trends by catalog, schema, table and business domain — picks stay staged and apply only on Apply{% if n_act %} — active: {{ (nav_sel or [])|join(', ') }}{{ ', ' if n_dom and (n_cat or n_sch or n_tbl) else '' }}{{ (nav_sel_cat or [])|join(', ') }}{{ ', ' if n_cat and (n_sch or n_tbl) else '' }}{{ (nav_sel_schemas or [])|join(', ') }}{{ ', ' if n_sch and n_tbl else '' }}{{ (nav_sel_tables or [])|join(', ') }}{% endif %}">
         {{ tag(14) }} Filters: {{ 'All' if n_act == 0 else n_act ~ ' active' }} {{ chevron_down(16) }}
       </button>
       <div class="navdom-panel" id="navdom-panel" hidden>
         <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
-              title="Filter monitored tables, checks, alerts, issues and trends by domain, catalog, schema and table — picks stay staged and apply only on Apply"
-              data-locmap='{{ nav_locmap|tojson }}'>
+              title="Filter monitored tables, checks, alerts, issues and trends by catalog, schema, table and business domain — picks stay staged and apply only on Apply"
+              data-locmap='{{ nav_locmap|tojson }}' data-tlabels='{{ _tlabels|tojson }}'>
           <input type="hidden" name="back" value="{{ request.path }}">
           <div class="navdom-hint">Drill down Catalog → Schema → Table — each stage narrows the next; Business domains filter independently.</div>
-          <div class="navdom-field">
-            <span class="nf-label">Business domains</span>
-            <div class="chipsel" id="navdom-chipsel"
-                 data-alllabel="All authorized domains"
-                 data-options='[{"value": "__all__", "label": "All authorized domains"}{% for d in nav_domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
-              <div class="chipsel-box"></div>
-              <input type="hidden" name="dom" id="navdom-dom"
-                     value="{{ '__all__' if nav_sel is none else nav_sel|join(',') }}">
-              <input type="text" class="chipsel-search" placeholder="Search domains…" autocomplete="off"
-                     aria-label="Search domains">
-              <div class="chipsel-drop" hidden></div>
-            </div>
-          </div>
           <div class="navdom-field">
             <span class="nf-label">Catalogs</span>
             <div class="chipsel" id="navdom-cat-chipsel"
@@ -121,16 +112,29 @@
             </div>
           </div>
           <span class="navdom-arrow" aria-hidden="true">→</span>
-          <div class="navdom-field">
+          <div class="navdom-field tbl-field">
             <span class="nf-label" id="navdom-tbl-label">Tables</span>
             <div class="chipsel" id="navdom-tbl-chipsel"
                  data-alllabel="All tables"
-                 data-options='[{"value": "__all__", "label": "All tables"}{% for t in nav_tables or [] %},{"value": "{{ t }}", "label": "{{ t }}"}{% endfor %}]'>
+                 data-options='[{"value": "__all__", "label": "All tables"}{% for t in nav_tables or [] %},{"value": "{{ t }}", "label": "{{ _tlabels.get(t) or t }}"}{% endfor %}]'>
               <div class="chipsel-box"></div>
               <input type="hidden" name="tbl" id="navdom-tbl"
                      value="{{ '__all__' if nav_sel_tables is none else nav_sel_tables|join(',') }}">
               <input type="text" class="chipsel-search" placeholder="Search tables…" autocomplete="off"
                      aria-label="Search tables">
+              <div class="chipsel-drop" hidden></div>
+            </div>
+          </div>
+          <div class="navdom-field">
+            <span class="nf-label">Business domains</span>
+            <div class="chipsel" id="navdom-chipsel"
+                 data-alllabel="All authorized domains"
+                 data-options='[{"value": "__all__", "label": "All authorized domains"}{% for d in nav_domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
+              <div class="chipsel-box"></div>
+              <input type="hidden" name="dom" id="navdom-dom"
+                     value="{{ '__all__' if nav_sel is none else nav_sel|join(',') }}">
+              <input type="text" class="chipsel-search" placeholder="Search domains…" autocomplete="off"
+                     aria-label="Search domains">
               <div class="chipsel-drop" hidden></div>
             </div>
           </div>
@@ -830,6 +834,8 @@
     if (!form) return;
     let locmap = [];
     try { locmap = JSON.parse(form.dataset.locmap || '[]'); } catch (e) {}
+    let tlabels = {};
+    try { tlabels = JSON.parse(form.dataset.tlabels || '{}'); } catch (e) {}
     function vals(id) {
       const cs = document.getElementById(id);
       if (!cs) return [];
@@ -849,7 +855,7 @@
         if (cs.__sync) cs.__sync();
       }
       const opts = [{ value: '__all__', label: allLabel }].concat(
-        Array.from(allowed).sort().map(function (v) { return { value: v, label: v }; }));
+        Array.from(allowed).sort().map(function (v) { return { value: v, label: (tlabels[v] || v) }; }));
       if (cs.__setOptions) cs.__setOptions(opts);
     }
     const cats = vals('navdom-cat-chipsel').filter(v => v !== '__all__');

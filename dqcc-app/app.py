@@ -2600,17 +2600,10 @@ def dashboard():
                         f"WHERE executed_at >= '{cutoff}' AND table_name IN ({vis_list})")
                      or [["0"]])[0][0] or 0)
 
-    # domain-filtered history: only runs of currently visible tables count
+    # domain-filtered history: only runs of currently visible tables count.
+    # Simplified KPI row: no seven-day average and no previous-run comparison —
+    # the per-run trend chart is the only history surface on the dashboard.
     runs = run_history(tables=set(tables))
-    week_cut = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
-    week = [r["score"] for r in runs if r["executed_at"] >= week_cut and r["score"] is not None]
-    week_avg = round(sum(week) / len(week), 1) if week else None
-
-    # DQ score difference vs the previous comparable (domain-scoped) execution
-    _scored = [r["score"] for r in runs if r["score"] is not None]
-    score_prev = _scored[-2] if len(_scored) >= 2 else None
-    score_diff = (round(overall["score"] - score_prev, 1)
-                  if overall["score"] is not None and score_prev is not None else None)
 
     fresh = {}
     for m in deployed:
@@ -2634,11 +2627,10 @@ def dashboard():
 
     return render_template("dashboard.html", overall=overall, tables=tables,
                            alerts=alerts, checks_24h=checks_24h,
-                           week_avg=week_avg, fresh=fresh,
+                           fresh=fresh,
                            fresh_ok=fresh_ok, sla_days=FRESHNESS_SLA_DAYS,
                            fresh_pct=fresh_pct, fresh_within=fresh_within,
                            evaluated_n=evaluated_n, not_evaluated_n=not_evaluated_n,
-                           score_diff=score_diff,
                            latest_run_at=max((r["executed_at"] for r in results.values()), default=None),
                            chart=chart, donut=donut, sel=sel)
 
