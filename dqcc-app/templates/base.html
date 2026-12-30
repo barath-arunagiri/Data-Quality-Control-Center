@@ -464,8 +464,11 @@
         drop.hidden = false; paint();
       });
       // clicks elsewhere in the domain panel (trigger button, panel padding)
-      // must not close the option list — only clicks outside navdom-wrap do
+      // must not close the option list — only clicks outside navdom-wrap do.
+      // Guard: a pick re-renders the list, detaching the clicked option
+      // mid-click; its bubbling click must NOT be read as an outside click.
       document.addEventListener('click', function (e) {
+        if (!e.target.isConnected) return;
         if (!cs.contains(e.target) && !e.target.closest('#navdom-wrap')) drop.hidden = true;
       });
       drop.hidden = true;
@@ -806,6 +809,9 @@
     });
   }
   document.addEventListener('click', function (e) {
+    // a pick re-renders the option list and detaches the clicked option
+    // mid-click — its bubbling click is not an outside click
+    if (!e.target.isConnected) return;
     if (!e.target.closest('#navdom-wrap')) dqccDomClose();
   });
   document.addEventListener('keydown', function (e) {
