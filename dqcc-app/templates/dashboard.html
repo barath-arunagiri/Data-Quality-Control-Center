@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import database, trophy, circle_check, triangle_alert, bell, clock %}
+{% from "_icons.html" import database, gauge, circle_check, triangle_alert, bell, clock %}
 {% block content %}
 
 {% if request.args.get('ran') %}<div class="banner ok" id="ran-banner">Run {{ request.args.get('ran') }} recorded.</div>{% endif %}
@@ -18,44 +18,41 @@
 {% if sel is not none and sel|length == 0 %}<div class="banner error">No domains selected — pick domains in the app bar or choose “All authorized domains”.</div>{% endif %}
 
 <div class="hero">
-  <div>
-    <h1>Welcome to DQCC</h1>
-    <p class="hero-tag">Monitor. Analyze. Ensure Data Quality.</p>
-  </div>
+  <h1>DQCC Dashboard</h1>
   <span class="upd-pill" id="upd-pill" title="Page loaded at (IST)">{{ clock(14) }}<span id="upd-txt">Dashboard updated: …</span></span>
 </div>
 
 <section class="kpis">
-  <div class="kpi tint-blue">
-    <div class="kpi-top"><span class="kpi-ic blue">{{ trophy(16) }}</span><span class="label" title="Weighted DQ score = earned weight ÷ total weight × 100 — a pass earns its full weight, a warning half, a failure none.">Overall DQ score</span></div>
+  <div class="kpi">
+    <div class="kpi-top">{{ gauge(18) }}<span class="label" title="Weighted DQ score = earned weight ÷ total weight × 100 — a pass earns its full weight, a warning half, a failure none.">Overall DQ score</span></div>
     <div class="value">{{ fmt_pct(overall.score) }}</div>
     {% set hl = health(overall.score) %}
     <div class="sub"><span class="pill {{ hl[1] }}">{{ hl[0] }}</span></div>
-    <div class="sub">{% if score_diff %}{{ '%+.1f'|format(score_diff) }} pts vs previous run{% elif score_diff is not none %}No change{% else %}no previous run yet{% endif %} · 7-day avg: {{ fmt_pct(week_avg) }}</div>
+    <div class="sub">{% if score_diff %}{{ '%+.1f'|format(score_diff) }} pts vs previous run{% elif score_diff is not none %}No change vs previous run{% else %}no previous run yet{% endif %} · 7-day avg {{ fmt_pct(week_avg) }}</div>
   </div>
-  <div class="kpi tint-green">
-    <div class="kpi-top"><span class="kpi-ic green">{{ circle_check(16) }}</span><span class="label">Healthy checks</span></div>
-    <div class="value ok">{{ overall.counts['pass'] }}</div>
-    <div class="sub">of {{ overall.counts.values()|sum }} checks passed in the latest run</div>
+  <div class="kpi">
+    <div class="kpi-top">{{ circle_check(18) }}<span class="label">Healthy checks</span></div>
+    <div class="value">{{ overall.counts['pass'] }}</div>
+    <div class="sub">out of {{ overall.counts.values()|sum }} checks passed</div>
   </div>
-  <div class="kpi tint-amber">
-    <div class="kpi-top"><span class="kpi-ic amber">{{ triangle_alert(16) }}</span><span class="label">Issues needing attention</span></div>
-    <div class="value {{ 'breach' if overall.counts['fail'] + overall.counts['warning'] > 0 else 'ok' }}">{{ overall.counts['fail'] + overall.counts['warning'] }}</div>
-    <div class="sub">{{ overall.counts['fail'] }} failing · {{ overall.counts['warning'] }} close to the limit</div>
+  <div class="kpi">
+    <div class="kpi-top">{{ triangle_alert(18) }}<span class="label">Issues needing attention</span></div>
+    <div class="value">{{ overall.counts['fail'] + overall.counts['warning'] }}</div>
+    <div class="sub">{{ overall.counts['fail'] }} failing · {{ overall.counts['warning'] }} warnings</div>
   </div>
-  <div class="kpi tint-red">
-    <div class="kpi-top"><span class="kpi-ic red">{{ bell(16) }}</span><span class="label">Open alerts</span></div>
+  <div class="kpi">
+    <div class="kpi-top">{{ bell(18) }}<span class="label">Open alerts</span></div>
     <div class="value">{{ alerts|length }}</div>
     <div class="sub">{{ alerts|selectattr('severity','equalto','CRITICAL')|list|length }} critical · {{ alerts|selectattr('severity','equalto','WARNING')|list|length }} warning · {{ alerts|selectattr('severity','equalto','INFO')|list|length }} info</div>
   </div>
-  <div class="kpi tint-blue">
-    <div class="kpi-top"><span class="kpi-ic blue">{{ database(14) }}</span><span class="label">Tables monitored</span></div>
+  <div class="kpi">
+    <div class="kpi-top">{{ database(18) }}<span class="label">Tables monitored</span></div>
     <div class="value">{{ tables|length }}</div>
     <div class="sub">{{ evaluated_n }} evaluated · {{ not_evaluated_n }} pending · {{ checks_24h }} checks in 24h</div>
   </div>
-  <div class="kpi tint-blue">
-    <div class="kpi-top"><span class="kpi-ic blue">{{ clock(16) }}</span><span class="label">Freshness SLA ({{ sla_days }}d)</span></div>
-    <div class="value {% if fresh %}{{ 'ok' if fresh_ok else 'breach' }}{% endif %}">{% if fresh %}{{ fresh_pct }}%{% else %}N/A{% endif %}</div>
+  <div class="kpi">
+    <div class="kpi-top">{{ clock(18) }}<span class="label">Freshness SLA ({{ sla_days }}d)</span></div>
+    <div class="value">{% if fresh %}{{ fresh_pct }}%{% else %}N/A{% endif %}</div>
     <div class="sub" title="{% for t, d in fresh.items() %}{{ t }}: {{ d }} day{{ '' if d == 1 else 's' }} since last observed{% if not loop.last %} · {% endif %}{% endfor %}">{{ fresh_within|length }} of {{ fresh|length }} within SLA</div>
   </div>
 </section>
@@ -101,10 +98,10 @@
       <div class="donut-hole"><b>{{ fmt_pct(overall.score) }}</b><span>Overall DQ Score</span></div>
     </div>
     <div class="donut-legend">
-      <span class="badge pass">Pass {{ overall.counts['pass'] }} · {{ donut['pass'] }}%</span>
-      <span class="badge warn">Warning {{ overall.counts['warning'] }} · {{ donut['warning'] }}%</span>
-      <span class="badge fail">Fail {{ overall.counts['fail'] }} · {{ donut['fail'] }}%</span>
-      <span class="badge err">Not run (errors) {{ overall.counts['execution_error'] }} · {{ donut['execution_error'] }}%</span>
+      <div class="dl-row"><span class="dl-dot" style="background: var(--green)"></span><span class="dl-label">Pass</span><span class="dl-val">{{ overall.counts['pass'] }}</span><span class="dl-pct">{{ donut['pass'] }}%</span></div>
+      <div class="dl-row"><span class="dl-dot" style="background: var(--amber)"></span><span class="dl-label">Warning</span><span class="dl-val">{{ overall.counts['warning'] }}</span><span class="dl-pct">{{ donut['warning'] }}%</span></div>
+      <div class="dl-row"><span class="dl-dot" style="background: var(--red)"></span><span class="dl-label">Fail</span><span class="dl-val">{{ overall.counts['fail'] }}</span><span class="dl-pct">{{ donut['fail'] }}%</span></div>
+      <div class="dl-row"><span class="dl-dot" style="background: #94a3b8"></span><span class="dl-label">Not run (errors)</span><span class="dl-val">{{ overall.counts['execution_error'] }}</span><span class="dl-pct">{{ donut['execution_error'] }}%</span></div>
     </div>
     {% if chart and chart|length >= 2 %}
     {% set scores = chart | map(attribute='score') | list %}
@@ -149,18 +146,24 @@
 {% block head %}
 <style>
   /* Compact vertical rhythm so the dashboard fits the viewport without
-     scrolling: tighter hero/KPI/panel spacing and a slightly smaller donut. */
-  .hero { margin: 0 0 10px; }
+     scrolling: tighter hero/KPI/panel spacing, larger donut with a tight
+     aligned legend, and consistent white KPI cards (minimal color). */
+  .hero { margin: 0 0 12px; }
   .kpis { gap: 12px; margin-bottom: 12px; }
-  .kpi { padding: 10px 14px; }
+  .kpi { padding: 12px 16px; }
   .kpi .value { margin: 4px 0; }
-  section.panel { padding: 14px 16px; margin-bottom: 0; }
-  .donut-wrap { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; padding: 4px 0; }
-  .donut { width: 130px; height: 130px; border-radius: 50%; position: relative; flex: 0 0 auto; }
-  .donut-hole { position: absolute; inset: 23px; background: #fff; border-radius: 50%; display: grid; place-content: center; text-align: center; }
+  section.panel { padding: 16px 18px; margin-bottom: 0; }
+  .donut-wrap { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; padding: 4px 0; }
+  .donut { width: 180px; height: 180px; border-radius: 50%; position: relative; flex: 0 0 auto; }
+  .donut-hole { position: absolute; inset: 32px; background: #fff; border-radius: 50%; display: grid; place-content: center; text-align: center; }
   .donut-hole b { font-size: var(--fs-2xl); }
   .donut-hole span { font-size: var(--fs-2xs); color: var(--muted); }
-  .donut-legend { display: grid; gap: 8px; }
+  .donut-legend { display: grid; gap: 7px; flex: 0 1 auto; min-width: 220px; }
+  .dl-row { display: grid; grid-template-columns: 10px 1fr auto 54px; gap: 8px 10px; align-items: center; font-size: var(--fs-sm); }
+  .dl-dot { width: 10px; height: 10px; border-radius: 3px; }
+  .dl-label { color: var(--text); font-weight: 500; white-space: nowrap; }
+  .dl-val { color: var(--text); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+  .dl-pct { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
   .trend-side { flex: 1 1 320px; min-width: 280px; text-align: center; }
   .trend-side-head { font-weight: 600; font-size: 14px; margin: 0 0 6px; }
   .trend-side-head span { color: #667085; font-weight: 400; font-size: 12px; }
@@ -171,7 +174,13 @@
      "Run … recorded." banner fade out ~8s after completion and ?ran= is
      cleaned from the URL so a refresh stays clean. */
   .run-live.fade-out, #ran-banner.fade-out { opacity: 0; transition: opacity .4s ease; }
-  @media (max-width: 720px) { .trend-side { flex-basis: 100%; } }
+  @media (max-width: 720px) {
+    .trend-side { flex-basis: 100%; }
+    .donut { width: 150px; height: 150px; }
+    .donut-hole { inset: 26px; }
+    .donut-legend { flex: 1 1 100%; }
+    .donut-wrap { gap: 16px; }
+  }
 </style>
 {% endblock %}
 

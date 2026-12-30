@@ -2284,14 +2284,18 @@ def require_table_visible(table):
 
 @app.before_request
 def login_gate():
-    if request.endpoint in ("login", "logout", "static"):
+    # Native Databricks Apps authentication: the platform has already
+    # authenticated the user (forwarded identity headers). /login resolves
+    # that identity's DQCC grant and establishes the session — there is no
+    # in-app login page. Only static assets bypass the gate.
+    if request.endpoint in ("login", "static"):
         return
     if "role" not in session or "user" not in session:
         return redirect("/login")
     user = (session.get("user") or "").lower()
     if user and user in inactive_emails():
-        session.clear()
-        return redirect("/login?error=" + quote("Your access was deactivated — contact a Platform Admin."))
+        session.clear()  # deactivated mid-session — re-run the grant check
+        return redirect("/login")
 
 
 @app.errorhandler(403)

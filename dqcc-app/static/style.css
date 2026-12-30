@@ -1,5 +1,5 @@
 :root {
-  --bg: #f5f7fb; --panel: #ffffff; --line: #e2e8f0; --text: #1e293b; --muted: #64748b;
+  --bg: #ffffff; --panel: #ffffff; --line: #e2e8f0; --text: #1e293b; --muted: #64748b;
   --accent: #2563eb; --navy: #102d63; --soft-blue: #eff6ff; --green: #1a7f37; --amber: #9a6700; --red: #cf222e;
   --surface: #f8fafc;
 }
@@ -36,15 +36,15 @@ button, input, select, textarea, optgroup { font: inherit; }
 .mainbar > main { flex: 1; }
 .appbar { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 60; }
 .appbar-main { display: flex; align-items: center; gap: 20px; padding: 10px 24px; }
-.appbar-status { display: flex; align-items: center; gap: 18px; padding: 7px 24px; border-top: 1px solid var(--line); background: var(--soft-blue); flex-wrap: wrap; }
+.appbar-status { display: flex; align-items: center; gap: 18px; padding: 7px 24px; border-top: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
 .appbar-status .env-label { font-size: var(--fs-sm); }
 .appbar-status .btn { padding: 3px 10px; font-size: var(--fs-sm); }
 .appbar-status .sync-form { margin: 0; }
 .sys-pill { display: inline-flex; align-items: center; gap: 7px; color: var(--green); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .sys-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(26,127,55,.15); }
-/* Dashboard hero (Welcome to DQCC) */
-.hero { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 0 0 18px; }
-.hero h1 { font-size: var(--fs-hero); margin: 0 0 4px; }
+/* Dashboard hero (title + updated pill; other pages pair it with .hero-tag) */
+.hero { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 0 0 18px; }
+.hero h1 { font-size: var(--fs-hero); margin: 0; }
 .hero-tag { margin: 0; color: var(--muted); font-size: var(--fs-base); }
 .upd-pill { display: inline-flex; align-items: center; gap: 7px; background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; color: var(--accent); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .meta { margin-left: auto; color: var(--muted); font-size: var(--fs-sm); }
@@ -52,20 +52,10 @@ main { max-width: 1200px; margin: 24px auto; padding: 0 24px; }
 
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 14px; margin-bottom: 20px; }
 .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; box-shadow: 0 1px 2px rgba(30,41,59,.06); }
-.kpi.tint-blue { background: var(--soft-blue); border-color: rgba(37,99,235,.28); }
-.kpi.tint-green { background: rgba(26,127,55,.10); border-color: rgba(26,127,55,.28); }
-.kpi.tint-amber { background: rgba(154,103,0,.10); border-color: rgba(154,103,0,.28); }
-.kpi.tint-red { background: rgba(207,34,46,.10); border-color: rgba(207,34,46,.28); }
 .kpi-top { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
-.kpi-ic { width: 30px; height: 30px; border-radius: 50%; background: var(--panel); display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 1px 3px rgba(30,41,59,.14); flex: none; }
-.kpi-ic.blue { color: var(--accent); }
-.kpi-ic.green { color: var(--green); }
-.kpi-ic.amber { color: var(--amber); }
-.kpi-ic.red { color: var(--red); }
+.kpi-top .ic { color: var(--muted); }
 .kpi .label { color: var(--muted); font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: var(--ls-caps); }
-.kpi .value { font-size: var(--fs-hero); font-weight: 700; margin: 6px 0; }
-.kpi .value.ok { color: var(--green); }
-.kpi .value.breach { color: var(--red); }
+.kpi .value { font-size: var(--fs-hero); font-weight: 700; margin: 6px 0; color: var(--navy); }
 .kpi .sub { color: var(--muted); font-size: var(--fs-sm); }
 
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-bottom: 20px; box-shadow: 0 1px 2px rgba(30,41,59,.05); }

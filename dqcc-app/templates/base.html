@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=28">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v=29">
   <style>
     /* unified workspace header: clickable brand back to the dashboard, compact
        domain dropdown (contents shown only while open), panel-header Add User.
@@ -19,8 +19,9 @@
        styles below are unchanged and now hang off the app bar. */
     .navdom-wrap { position: relative; }
     .navdom-panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 70; }
-    .navdom-panel .navdom-sel { display: flex; gap: 6px; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: 340px; }
+    .navdom-panel .navdom-sel { display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: 340px; }
     .navdom-panel .navdom-sel .chipsel { flex: 0 1 360px; min-width: 200px; }
+    .navdom-actions { flex: 1 1 100%; display: flex; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
     @media (max-width: 640px) {
       .navdom-panel { position: fixed; left: 12px; right: 12px; top: 60px; }
       .navdom-panel .navdom-sel { min-width: 0; flex-wrap: wrap; width: 100%; }
@@ -66,7 +67,7 @@
         <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
               title="Filter monitored tables, checks, alerts, issues and trends by domain — schema-level domains first">
           <input type="hidden" name="back" value="{{ request.path }}">
-          <div class="chipsel" id="navdom-chipsel" data-autosubmit="1"
+          <div class="chipsel" id="navdom-chipsel"
                data-options='[{"value": "__all__", "label": "All authorized domains"}{% for d in nav_domains %},{"value": "{{ d }}", "label": "{{ d }}"}{% endfor %}]'>
             <div class="chipsel-box"></div>
             <input type="hidden" name="dom" id="navdom-dom"
@@ -75,14 +76,20 @@
                    aria-label="Search domains">
             <div class="chipsel-drop" hidden></div>
           </div>
+          <div class="navdom-actions">
+            <button type="button" class="btn" onclick="dqccDomClear()">Clear selection</button>
+            <button type="submit" class="btn primary">Apply</button>
+          </div>
         </form>
       </div>
     </div>
     {% endif %}
-    {# appbar right cluster: account menu. Settings moved to the sidebar;
-       Platform Admin authorization stays enforced server-side on /users. #}
+    {# appbar right cluster: compact System Status indicator + account menu.
+       Settings moved to the sidebar; Platform Admin authorization stays
+       enforced server-side on /users. #}
     <div class="appbar-right">
       {% if current_user %}
+      <span class="sys-pill" title="Application connected — data refreshes via Sync Now and scheduled runs"><span class="sys-dot" aria-hidden="true"></span>System Online</span>
       {# Settings now lives in the sidebar (Platform Admin only). #}
       {# Profile icon (Phase 1): consolidated account dropdown — name, email,
          role, role details and Sign Out. All values come from the
@@ -127,7 +134,6 @@
     </div>
   </div>
   <div class="appbar-status">
-    <span class="sys-pill" title="Application connected — data refreshes via Sync Now and scheduled runs"><span class="sys-dot" aria-hidden="true"></span>System Online</span>
     <span class="env-label" title="Last quality check execution (on demand or scheduled)">last check run {{ nav_last_ago or '—' }}</span>
     <span class="env-label" title="Next scheduled run of the quality cycle — from the Job's actual schedule (read-only Jobs API)">next cycle {{ nav_next_run or 'unavailable' }}</span>
     <form method="post" action="/sync" class="sync-form" title="Refresh cached catalog, registration and domain data — never runs checks"
@@ -320,9 +326,10 @@
       function selection() {
         return hidden.value === 'all' ? ['__all__'] : (hidden.value ? hidden.value.split(',') : []);
       }
-      // data-autosubmit selectors (domain filter) apply instantly: any user
-      // change syncs the chips and submits the form. Programmatic changes
-      // (dqccChipSet) and the initial paint never submit.
+      // data-autosubmit selectors (if any) apply instantly: any user change
+      // syncs the chips and submits the form. The domain filter no longer
+      // uses this — its picks stay staged until Apply submits. Programmatic
+      // changes (dqccChipSet) and the initial paint never submit.
       function commit() {
         sync();
         // One auto-submit per change: while a domain-filter POST is on its
@@ -693,7 +700,8 @@
   }
   // Compact domain dropdown (main header): search box with inline chips and
   // the option list are shown only while the panel is open. Closes on outside
-  // click / Escape; any selection change applies immediately (auto-submit).
+  // click / Escape; picks stay staged in the dropdown (it never closes on
+  // selection) and take effect only when Apply submits the form.
   function dqccDomToggle() {
     const pnl = document.getElementById('navdom-panel');
     const trg = document.getElementById('navdom-trigger');
@@ -711,6 +719,16 @@
     const pnl = document.getElementById('navdom-panel');
     const trg = document.getElementById('navdom-trigger');
     if (pnl && !pnl.hidden) { pnl.hidden = true; if (trg) trg.setAttribute('aria-expanded', 'false'); }
+  }
+  // Clear selection (staged, like every pick in the dropdown): resets the
+  // picker to "All authorized domains"; the change is applied only when the
+  // user clicks Apply. No request is made from here.
+  function dqccDomClear() {
+    const cs = document.getElementById('navdom-chipsel');
+    if (!cs) return;
+    const hidden = cs.querySelector('input[type=hidden]');
+    if (hidden) hidden.value = 'all';  // All authorized domains
+    if (cs.__sync) cs.__sync();
   }
   document.addEventListener('click', function (e) {
     if (!e.target.closest('#navdom-wrap')) dqccDomClose();
