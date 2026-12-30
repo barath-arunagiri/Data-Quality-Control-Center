@@ -19,8 +19,10 @@
        styles below are unchanged and now hang off the app bar. */
     .navdom-wrap { position: relative; }
     .navdom-panel { position: absolute; top: calc(100% + 8px); left: 0; z-index: 70; }
-    .navdom-panel .navdom-sel { display: flex; gap: 8px 6px; align-items: flex-start; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: 340px; }
-    .navdom-panel .navdom-field { flex: 0 1 360px; min-width: 200px; }
+    .navdom-panel .navdom-sel { display: flex; gap: 8px 6px; align-items: flex-start; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15); padding: 12px; min-width: min(720px, calc(100vw - 32px)); }
+    .navdom-panel .navdom-field { flex: 1 1 220px; min-width: 190px; }
+    /* each selector's option list anchors under its own chipsel, not the panel */
+    .navdom-panel .chipsel { position: relative; }
     .navdom-field .nf-label { display: block; font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); margin: 0 0 4px; }
     .navdom-actions { flex: 1 1 100%; display: flex; justify-content: flex-end; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
     @media (max-width: 640px) {
@@ -452,7 +454,15 @@
         }
       }
       search.addEventListener('input', paint);
-      search.addEventListener('focus', function () { drop.hidden = false; paint(); });
+      search.addEventListener('focus', function () {
+        // one open option list per form: opening this selector closes the
+        // others (the top-bar panel stacks three selectors side by side)
+        const form = cs.closest('form');
+        if (form) form.querySelectorAll('.chipsel').forEach(function (o) {
+          if (o !== cs) { const d = o.querySelector('.chipsel-drop'); if (d) d.hidden = true; }
+        });
+        drop.hidden = false; paint();
+      });
       // clicks elsewhere in the domain panel (trigger button, panel padding)
       // must not close the option list — only clicks outside navdom-wrap do
       document.addEventListener('click', function (e) {
@@ -773,12 +783,9 @@
     pnl.hidden = !pnl.hidden;
     if (trg) trg.setAttribute('aria-expanded', String(!pnl.hidden));
     if (!pnl.hidden) {
-      // every selector's option list is visible immediately
-      pnl.querySelectorAll('.chipsel').forEach(function (cs) {
-        if (cs.__openDrop) cs.__openDrop();
-      });
       const s = pnl.querySelector('.chipsel-search');
-      if (s) s.focus();
+      if (s) { s.focus(); }  // focus opens that selector's list and closes the others
+      else { const cs = pnl.querySelector('.chipsel'); if (cs && cs.__openDrop) cs.__openDrop(); }
     }
   }
   function dqccDomClose() {

@@ -15,6 +15,18 @@
       <option value="">All tables</option>
       {% for t in tables_seen %}<option value="{{ t }}" {% if t == f_table %}selected{% endif %}>{{ t }}</option>{% endfor %}
     </select>
+    <label for="flt-c">Catalog</label>
+    <select id="flt-c" name="catalog"
+            title="Filter alerts by the catalog the table is registered in (resolved via registered_location)">
+      <option value="">All catalogs</option>
+      {% for c in catalogs_seen %}<option value="{{ c }}" {% if c == f_cat %}selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select>
+    <label for="flt-sc">Schema</label>
+    <select id="flt-sc" name="schema"
+            title="Filter alerts by the schema the table is registered in (resolved via registered_location)">
+      <option value="">All schemas</option>
+      {% for s in schemas_seen %}<option value="{{ s }}" {% if s == f_sch %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
     <label for="flt-s">Severity</label>
     <select id="flt-s" name="severity">
       <option value="">All severities</option>

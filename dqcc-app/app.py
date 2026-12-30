@@ -2766,11 +2766,16 @@ def issues_page():
     f_sev = (request.args.get("severity") or "").strip()
     f_status = (request.args.get("status") or "").strip()
     f_assignee = (request.args.get("assignee") or "").strip()
+    # catalog/schema filters (same registered-location resolution as the
+    # rule engine; options list only what this session may see)
+    f_cat = (request.args.get("catalog") or "").strip()
+    f_sch = (request.args.get("schema") or "").strip()
+    _locmap = _registered_locations()
     mons = {m["monitor_id"]: m for m in fetch_monitors()}
     all_issues = sorted(fetch_issues().values(), key=lambda x: str(x["detected_at"] or ""), reverse=True)
     passing_map = _latest_result_statuses([i["monitor_id"] for i in all_issues])
     rows = []
-    tables_seen, assignees_seen = set(), set()
+    tables_seen, assignees_seen, catalogs_seen, schemas_seen = set(), set(), set(), set()
     for i in all_issues:
         if dom is not None and i["table_name"] not in dom \
                 and not (dom_map.get(i["table_name"]) or set()) & dom:
@@ -2778,6 +2783,9 @@ def issues_page():
         # filter dropdowns list only what this session is allowed to see —
         # table and assignee names from inaccessible domains must not leak
         tables_seen.add(i["table_name"])
+        _iloc = _locmap.get(i["table_name"]) or (cur_catalog(), SCHEMA)
+        catalogs_seen.add(_iloc[0])
+        schemas_seen.add(_iloc[1])
         if i["assigned_to"]:
             assignees_seen.add(i["assigned_to"])
         if f_status != "__all__" and (f_status or "active") != "active" and i["status"] != f_status:
@@ -2787,6 +2795,10 @@ def issues_page():
         if f_table and i["table_name"] != f_table:
             continue
         if f_sev and i["severity"] != f_sev:
+            continue
+        if f_cat and _iloc[0] != f_cat:
+            continue
+        if f_sch and _iloc[1] != f_sch:
             continue
         if f_assignee and (i["assigned_to"] or "").lower() != f_assignee.lower():
             continue
@@ -2828,6 +2840,8 @@ def issues_page():
                            user_names=user_names,
                            assignees_map=assignees_map,
                            f_table=f_table, f_sev=f_sev, f_status=f_status, f_assignee=f_assignee,
+                           f_cat=f_cat, f_sch=f_sch,
+                           catalogs_seen=sorted(catalogs_seen), schemas_seen=sorted(schemas_seen),
                            msg=request.args.get("msg"), error=request.args.get("error"))
 
 
