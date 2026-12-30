@@ -10,53 +10,65 @@
     <span class="note lifecycle-info" tabindex="0" data-tip="Issue lifecycle: Open → Assigned → In Progress → Pending Revalidation → Resolved — a resolved issue reopens if the check fails again.">Lifecycle info</span>
   </div>
   <form method="get" action="/issues" class="alert-filters">
-    <label for="flt-t">Table</label>
-    <select id="flt-t" name="table">
-      <option value="">All tables</option>
-      {% for t in tables_seen %}<option value="{{ t }}" {% if t == f_table %}selected{% endif %}>{{ t }}</option>{% endfor %}
-    </select>
-    <label for="flt-c">Catalog</label>
-    <select id="flt-c" name="catalog"
-            title="Filter alerts by the catalog the table is registered in (resolved via registered_location)">
-      <option value="">All catalogs</option>
-      {% for c in catalogs_seen %}<option value="{{ c }}" {% if c == f_cat %}selected{% endif %}>{{ c }}</option>{% endfor %}
-    </select>
-    <label for="flt-sc">Schema</label>
-    <select id="flt-sc" name="schema"
-            title="Filter alerts by the schema the table is registered in (resolved via registered_location)">
-      <option value="">All schemas</option>
-      {% for s in schemas_seen %}<option value="{{ s }}" {% if s == f_sch %}selected{% endif %}>{{ s }}</option>{% endfor %}
-    </select>
-    <label for="flt-s">Severity</label>
-    <select id="flt-s" name="severity">
-      <option value="">All severities</option>
-      {% for s in ['CRITICAL', 'WARNING', 'INFO'] %}
-      <option value="{{ s }}" {% if s == f_sev %}selected{% endif %}>{{ 'Critical' if s == 'CRITICAL' else ('Warning' if s == 'WARNING' else 'Info') }}</option>
+    <div class="flt-item">
+      <label for="flt-t">Table</label>
+      <select id="flt-t" name="table">
+        <option value="">All tables</option>
+        {% for t in tables_seen %}<option value="{{ t }}" {% if t == f_table %}selected{% endif %}>{{ t }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="flt-item">
+      <label for="flt-c">Catalog</label>
+      <select id="flt-c" name="catalog"
+              title="Filter alerts by the catalog the table is registered in (resolved via registered_location)">
+        <option value="">All catalogs</option>
+        {% for c in catalogs_seen %}<option value="{{ c }}" {% if c == f_cat %}selected{% endif %}>{{ c }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="flt-item">
+      <label for="flt-sc">Schema</label>
+      <select id="flt-sc" name="schema"
+              title="Filter alerts by the schema the table is registered in (resolved via registered_location)">
+        <option value="">All schemas</option>
+        {% for s in schemas_seen %}<option value="{{ s }}" {% if s == f_sch %}selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="flt-item">
+      <label for="flt-s">Severity</label>
+      <select id="flt-s" name="severity">
+        <option value="">All severities</option>
+        {% for s in ['CRITICAL', 'WARNING', 'INFO'] %}
+        <option value="{{ s }}" {% if s == f_sev %}selected{% endif %}>{{ 'Critical' if s == 'CRITICAL' else ('Warning' if s == 'WARNING' else 'Info') }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="flt-item">
+      <label for="flt-st">Status</label>
+      <select id="flt-st" name="status">
+        <option value="">Active (non-resolved)</option>
+        {% for s in issue_statuses %}<option value="{{ s }}" {% if s == f_status %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        <option value="__all__" {% if f_status == '__all__' %}selected{% endif %}>All statuses</option>
+      </select>
+    </div>
+    <div class="flt-item">
+      <label for="flt-a">Assignee</label>
+      {# Searchable assignee filter (Step 4): historical assignees are kept as
+         filter options; the hidden input carries name="assignee" so the GET
+         form and Apply button work unchanged. #}
+      {% set ns_f = namespace(opts=[{"value": "", "label": "Anyone"}]) %}
+      {% for a in assignees_seen %}
+      {% set ns_f.opts = ns_f.opts + [{"value": a, "label": user_names.get(a, a), "name": user_names.get(a, a), "email": a}] %}
       {% endfor %}
-    </select>
-    <label for="flt-st">Status</label>
-    <select id="flt-st" name="status">
-      <option value="">Active (non-resolved)</option>
-      {% for s in issue_statuses %}<option value="{{ s }}" {% if s == f_status %}selected{% endif %}>{{ s }}</option>{% endfor %}
-      <option value="__all__" {% if f_status == '__all__' %}selected{% endif %}>All statuses</option>
-    </select>
-    <label for="flt-a">Assignee</label>
-    {# Searchable assignee filter (Step 4): historical assignees are kept as
-       filter options; the hidden input carries name="assignee" so the GET
-       form and Apply button work unchanged. #}
-    {% set ns_f = namespace(opts=[{"value": "", "label": "Anyone"}]) %}
-    {% for a in assignees_seen %}
-    {% set ns_f.opts = ns_f.opts + [{"value": a, "label": user_names.get(a, a), "name": user_names.get(a, a), "email": a}] %}
-    {% endfor %}
-    <div class="dqcombo" data-placeholder="Anyone"
-         data-empty="No matching users found"
-         data-options='{{ ns_f.opts|tojson }}'
-         title="Filter issues by assignee — searches name or email">
-      <input type="hidden" id="flt-a" name="assignee" value="{{ f_assignee }}">
-      <button type="button" class="dqcombo-btn" aria-label="Assignee filter">{{ user_names.get(f_assignee, f_assignee) if f_assignee else 'Anyone' }}</button>
-      <div class="dqcombo-drop" hidden>
-        <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search assignees">
-        <div class="dqcombo-list"></div>
+      <div class="dqcombo" data-placeholder="Anyone"
+           data-empty="No matching users found"
+           data-options='{{ ns_f.opts|tojson }}'
+           title="Filter issues by assignee — searches name or email">
+        <input type="hidden" id="flt-a" name="assignee" value="{{ f_assignee }}">
+        <button type="button" class="dqcombo-btn" aria-label="Assignee filter">{{ user_names.get(f_assignee, f_assignee) if f_assignee else 'Anyone' }}</button>
+        <div class="dqcombo-drop" hidden>
+          <input type="text" class="dqcombo-search" placeholder="Search users…" autocomplete="off" aria-label="Search assignees">
+          <div class="dqcombo-list"></div>
+        </div>
       </div>
     </div>
     <button class="btn primary" type="submit">Apply</button>
@@ -202,11 +214,17 @@
     background: #ffffff; border-color: var(--line); }
   .issue-offscreen { display: none; }
   .lifecycle-info { cursor: help; border-bottom: 1px dotted var(--muted); }
-  /* Filters: one clean horizontal toolbar, consistent 32px control heights */
-  .alert-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  /* Filters: one clean horizontal toolbar, consistent 32px control heights.
+     Each label+control pair is an atomic .flt-item group, so a wrapped row
+     never strands a label at the end of the previous line. */
+  .alert-filters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  .alert-filters .flt-item { display: inline-flex; align-items: center; gap: 6px; }
   .alert-filters label { font-size: var(--fs-md); color: var(--muted); }
   .alert-filters select { margin-left: 0; font-size: var(--fs-md); padding: 4px 8px;
-    height: 32px; box-sizing: border-box; }
+    height: 32px; box-sizing: border-box; min-width: 140px; }
+  @media (max-width: 640px) {
+    .alert-filters .flt-item { flex: 1 1 100%; justify-content: space-between; }
+  }
   .alert-filters .dqcombo { min-width: 150px; }
   .alert-filters .dqcombo-btn { font-size: var(--fs-md); padding: 4px 22px 4px 8px;
     height: 32px; box-sizing: border-box; }
