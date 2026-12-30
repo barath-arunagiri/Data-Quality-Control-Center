@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} — DQCC</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="blocked-body">
+  {# Blocked page (native Databricks Apps auth): shown instead of the app for
+     unknown, unregistered or deactivated identities. Standalone — it does not
+     extend base.html because no session exists yet. Returns HTTP 200 so the
+     platform healthcheck keeps the app running. #}
+  <div class="panel blocked-panel">
+    <div class="blocked-mark" aria-hidden="true">DQCC</div>
+    <h1>{{ title }}</h1>
+    <p>{{ message }}</p>
+    <p class="note">Data Quality Control Center — access is managed by a Platform Admin under Settings → Manage Users.</p>
+  </div>
+</body>
+</html>

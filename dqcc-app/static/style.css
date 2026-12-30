@@ -266,10 +266,22 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .um-role-head strong { font-size: var(--fs-md); }
 .um-role-panel p { margin: 2px 0 6px; }
 .um-role-panel ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
-/* First-login welcome banner — role responsibilities */
-.welcome-banner { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
-.welcome-banner p { margin: 6px 0; }
-.welcome-resp { margin: 0 0 6px; padding-left: 18px; display: grid; gap: 3px; font-size: var(--fs-md); }
+/* Profile button in the app bar: avatar initial + name + role (name/role
+   hidden on narrow screens where only the avatar fits). */
+.prof-meta { display: none; }
+@media (min-width: 900px) {
+  .prof-meta { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; }
+  .prof-meta-name { font-size: var(--fs-md); font-weight: 600; color: var(--text); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prof-meta-role { font-size: var(--fs-2xs); color: var(--muted); }
+}
+
+/* Blocked page (native Databricks Apps auth): standalone centered notice for
+   unknown, unregistered or deactivated identities. */
+.blocked-body { min-height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--bg); padding: 24px; }
+.blocked-panel { max-width: 520px; text-align: center; padding: 32px; }
+.blocked-mark { display: inline-block; font-weight: 800; letter-spacing: .08em; color: var(--accent); background: rgba(37,99,235,.1); border-radius: 10px; padding: 6px 14px; margin-bottom: 14px; }
+.blocked-panel h1 { margin: 0 0 10px; }
+.blocked-panel p { margin: 8px 0; }
 .banner-x { border: none; background: transparent; display: inline-flex; align-items: center; cursor: pointer; color: var(--muted); border-radius: 6px; padding: 2px 8px; text-decoration: none; flex: none; }
 .banner-x:hover { background: rgba(37,99,235,.1); color: var(--accent); }
 

@@ -92,13 +92,14 @@
       <span class="sys-pill" title="Application connected — data refreshes via Sync Now and scheduled runs"><span class="sys-dot" aria-hidden="true"></span>System Online</span>
       {# Settings now lives in the sidebar (Platform Admin only). #}
       {# Profile icon (Phase 1): consolidated account dropdown — name, email,
-         role, role details and Sign Out. All values come from the
+         role, role details. All values come from the
          authenticated session; nothing is hardcoded. #}
       <div class="prof-wrap">
         <button type="button" class="prof-btn" id="prof-btn" onclick="dqccProfToggle(event)" aria-label="Account menu"
                 aria-expanded="false" aria-controls="prof-drop"
                 title="Account — signed in as {{ current_user }}">
           <span class="prof-avatar">{{ (current_user_name or '?')[0]|upper }}</span>
+          <span class="prof-meta"><span class="prof-meta-name">{{ current_user_name }}</span><span class="prof-meta-role">{{ current_role }}</span></span>
           {{ chevron_down(16, 'prof-caret') }}
         </button>
         <div class="prof-drop" id="prof-drop" hidden>
@@ -127,7 +128,9 @@
             <span class="note">Enforced by the backend on every action — roles cannot be self-elevated.</span>
           </details>
           {% endif %}
-          <a class="prof-signout" href="/logout">Sign Out</a>
+        {# Sign-out removed: identity comes from Databricks Apps authentication
+           on every request, so clearing the app session would just re-login
+           the same user on their next click. #}
         </div>
       </div>
       {% endif %}
@@ -146,19 +149,6 @@
 </header>
 {% endif %}
 <main>
-{% if request.args.get('welcome') and current_user and role_spec %}
-<div class="banner ok welcome-banner">
-  <div class="welcome-body">
-    <strong>Welcome, {{ current_user }}.</strong> You are signed in as <strong>{{ current_role }}</strong>.
-    <p class="um-role-purpose">{{ role_spec.purpose }}</p>
-    <ul class="welcome-resp">
-      {% for r in role_spec.allowed %}<li>{{ r }}</li>{% endfor %}
-    </ul>
-    <span class="note">Open your profile icon in the top-right corner any time to see this again.</span>
-  </div>
-  <a class="banner-x" href="{{ request.path }}" aria-label="Dismiss welcome banner" onclick="event.preventDefault(); this.closest('.banner').remove(); return false;">{{ x(14) }}</a>
-</div>
-{% endif %}
 {% if request.args.get('synced') %}<div class="banner ok" id="sync-banner">Cached catalog, registration and domain data refreshed.</div>
 <script>
   // Sync banner: strip ?synced= from the URL immediately (so a manual refresh
@@ -827,15 +817,15 @@
   // (Phase 1) role responsibilities now live inside the profile dropdown.
   // Restore workspace state after a POST redirect or reload: re-expand the
   // inspector (?table=).
-  // Disable-on-submit guard (workspace pages only — /users, /login and
-  // /logout forms keep their existing behaviour): once a POST is on its
+  // Disable-on-submit guard (workspace pages only — /users forms keep their
+  // existing behaviour): once a POST is on its
   // way, its submit button is disabled so a double-click cannot fire the
   // same action twice. Runs in bubble phase AFTER inline onsubmit confirm()
   // handlers — a cancelled confirm leaves the button untouched.
   document.addEventListener('submit', function (e) {
     var f = e.target;
     if (e.defaultPrevented || !(f && f.action)) return;
-    if (f.action.indexOf('/users') !== -1 || f.action.indexOf('/login') !== -1 || f.action.indexOf('/logout') !== -1) return;
+    if (f.action.indexOf('/users') !== -1) return;
     var b = e.submitter || f.querySelector('button:not([disabled]), input[type=submit]:not([disabled])');
     if (!b) return;
     b.disabled = true;

@@ -1693,7 +1693,8 @@ def user_workspace_client():
     """WorkspaceClient acting as the logged-in app user (user authorization),
     or None when no user token was forwarded. Scoped to the app's configured
     user API scopes (default: read-only identity/permissions) — never log
-    the token."""
+    the token. Currently unused by the routes; kept for future per-user
+    Databricks-side checks."""
     tok = request.headers.get("x-forwarded-access-token")
     if not tok:
         return None
@@ -1701,77 +1702,6 @@ def user_workspace_client():
         return WorkspaceClient(host=os.environ.get("DATABRICKS_HOST") or w.config.host, token=tok)
     except Exception:
         return None
-
-
-_WS_ADMIN_CACHE = {"v": {}}  # email -> (ts, bool); the admin check hits the
-                             # control plane twice — cache the verdict 120s
-
-
-def is_workspace_admin():
-    who = None
-    try:
-        who = session.get("user") or current_identity()[0] or "?"
-    except Exception:
-        who = "?"
-    ent = _WS_ADMIN_CACHE["v"].get(who)
-    now = time.time()
-    if ent and now - ent[0] < 120.0:
-        return ent[1]
-    result = _is_workspace_admin_uncached()
-    _WS_ADMIN_CACHE["v"][who] = (now, result)
-    return result
-
-
-def _is_workspace_admin_uncached():
-    """True when the logged-in user can manage this workspace. Verified with
-    Databricks itself via the forwarded user token (permission summary, SCIM
-    groups as fallback) — the app never decides on its own. Any failure falls
-    back to False, so access then needs a manual Platform Admin grant."""
-    uw = user_workspace_client()
-    if uw is None:
-        return False
-    for path in ("/api/2.0/permissions/workspace", "/api/2.0/preview/permissions/workspace"):
-        try:
-            r = uw.api_client.do("GET", path)
-            if (r or {}).get("permission_level") == "CAN_MANAGE":
-                return True
-        except Exception:
-            pass
-    try:
-        me = uw.api_client.do("GET", "/api/2.0/preview/scim/v2/me")
-        names = " ".join(str((g or {}).get("display") or (g or {}).get("value") or "")
-                         for g in ((me or {}).get("groups") or []))
-        if "admin" in names.lower():
-            return True
-    except Exception:
-        pass
-    return False
-
-
-def ensure_platform_admin_grant(email):
-    """Persist a Platform Admin grant in app_users for a verified workspace
-    admin (granted_by='workspace-admin-auto'). Never downgrades, deactivates
-    or resurrects: an existing row keeps its grantor/grant date and domain,
-    and a row deactivated by an admin is never auto-reactivated.
-    Returns the effective (role, domain) so the login route never re-queries."""
-    try:
-        ensure_app_users_columns()
-        row = fetch_user_row(email)
-        if row and row["status"] != "active":
-            return (None, None)  # deactivated by an admin — never auto-resurrect
-        if row and row["role"] == "Platform Admin":
-            return ("Platform Admin", row["domain"] or "all")
-        now = now_str()
-        if row:
-            q(f"UPDATE {APP_USERS_TABLE} SET role = 'Platform Admin', updated_at = '{now}' "
-              f"WHERE lower(email) = '{esc(email)}' AND status = 'active'")
-        else:
-            q(f"INSERT INTO {APP_USERS_TABLE} (email, user_name, role, granted_by, granted_at, status, domain, updated_at) "
-              f"VALUES ('{esc(email)}', '', 'Platform Admin', 'workspace-admin-auto', "
-              f"'{now}', 'active', 'all', '{now}')")
-        return ("Platform Admin", "all")
-    except Exception:
-        return (None, None)
 
 
 _GRANT_CACHE = {"rows": {}}     # email -> (ts, (role, domain) or (None, None))
@@ -2303,60 +2233,52 @@ def forbidden(_e):
     return render_template("forbidden.html", current_role=session.get("role")), 403
 
 
-@app.route("/login", methods=["GET", "POST"])
+@app.route("/login", methods=["GET"])
 def login():
+    """Native Databricks Apps authentication — no in-app login page.
+
+    The platform has already authenticated the user; identity arrives in the
+    forwarded headers (X-Forwarded-Email / X-Forwarded-Preferred-Username).
+    This route resolves that identity's DQCC grant and, when one exists,
+    creates the session directly from it — role, name and authorized domains
+    come from the app_users grant, never from a form — then sends the user
+    straight to the Dashboard.
+
+    Unregistered and deactivated identities get a blocked page instead:
+      * no role or domain is ever auto-granted (the former workspace-admin
+        auto Platform Admin grant is removed — access requires an explicit
+        grant from a Platform Admin under Settings → Users);
+      * activation status is preserved — a deactivated row stays blocked
+        until an admin reactivates it.
+    The blocked page returns HTTP 200 so the platform healthcheck keeps the
+    app RUNNING while unauthorized humans see only the notice."""
     email, username = current_identity()
-    granted, granted_domain = fetch_grant(email)
-    if is_workspace_admin():
-        # workspace admins get the Platform Admin grant automatically — the
-        # admin status is verified by Databricks via the forwarded user token,
-        # and the grant is persisted in app_users like any manual grant.
-        g2, d2 = ensure_platform_admin_grant(email)  # returns the effective
-        # grant — no second fetch_grant round-trip (workspace admins keep
-        # the ("Platform Admin", "all") fallback when no row exists)
-        granted, granted_domain = (g2, d2) if g2 else ("Platform Admin", "all")
-    catalogs = dqcc_catalogs()
-    error = None
+    if email == "unknown@user":
+        return render_template("blocked.html", title="Sign-in required",
+                               message="DQCC could not identify your Databricks identity. Open the app from its Databricks Apps URL while signed in to the workspace.")
     ensure_app_users_columns()
     try:
         urow = fetch_user_row(email)
     except Exception:
         urow = None
-    inactive = bool(urow and urow["status"] == "inactive")
-    if request.method == "POST":
-        if inactive:
-            error = "Your access was deactivated — contact a Platform Admin to reactivate it."
-        else:
-            chosen = request.form.get("role", "") or granted or ""
-            catalog = request.form.get("catalog", CATALOG).strip()
-            spec = ROLES.get(chosen)
-            if not spec:
-                error = "Unknown role."
-            elif catalog not in catalogs:
-                error = f"Catalog '{catalog}' has no DQCC deployment."
-            elif not spec["self_select"] and role_rank(granted) < spec["rank"]:
-                error = (f"'{chosen}' requires an access grant — request it from a Platform Admin "
-                         f"(admins manage grants under Users).")
-            else:
-                session["user"] = email
-                session["user_name"] = username  # authenticated display name (profile dropdown)
-                session["role"] = chosen
-                session["catalog"] = catalog
-                # assigned domains from the grant scope ANY role that logs in
-                # with that grant; self-selected logins see every table.
-                session["domain"] = granted_domain if granted_domain else "all"
-                session["sel_domains"] = None  # chip filter starts at All Domains
-                # first-login banner: shows the role's responsibilities once
-                return redirect("/?welcome=1")
-    return render_template("login.html", email=email, username=username,
-                           granted=granted, roles=ROLES, error=error,
-                           catalogs=catalogs, default_catalog=CATALOG)
-
-
-@app.route("/logout")
-def logout():
-    session.clear()
-    return redirect("/login")
+    if urow and urow["status"] != "active":
+        return render_template("blocked.html", title="Access deactivated",
+                               message="Your DQCC access is currently deactivated — contact a Platform Admin (Settings → Manage Users) to reactivate it.")
+    granted, granted_domain = fetch_grant(email)
+    if not granted:
+        return render_template("blocked.html", title="Access pending",
+                               message="Your Databricks identity is not registered in DQCC. Request access from a Platform Admin — no role or domain is granted automatically.")
+    session.clear()  # fixation guard: start from a clean session
+    session["user"] = email
+    # display name: the app_users row (set by an admin) wins; otherwise the
+    # Databricks forwarded preferred username
+    session["user_name"] = (urow and urow["user_name"]) or username
+    session["role"] = granted
+    session["catalog"] = CATALOG
+    # assigned domains from the grant scope ANY role; 'all' is unrestricted
+    session["domain"] = granted_domain or "all"
+    session["sel_domains"] = None  # chip filter starts at All authorized domains
+    return redirect("/")
 
 
 @app.route("/users")
