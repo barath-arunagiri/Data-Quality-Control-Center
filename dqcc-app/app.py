@@ -1668,10 +1668,12 @@ def inject_globals():
             if d and d not in _seen:
                 _seen.add(d)
                 nav_pool.append(d)
-        _nav_cats, _nav_schemas = location_pools()
+        _nav_cats, _nav_schemas, _nav_tables, _nav_locmap = location_pools()
         ctx.update(nav_domains=nav_pool, nav_sel=session.get("sel_domains"),
                    nav_catalogs=_nav_cats, nav_schemas=_nav_schemas,
+                   nav_tables=_nav_tables, nav_locmap=_nav_locmap,
                    nav_sel_cat=session.get("sel_catalogs"),
+                   nav_sel_tables=session.get("sel_tables"),
                    nav_sel_schemas=session.get("sel_schemas"),
                    nav_last_ago=last_ago, nav_sched=hi["sched"],
                    nav_next_run=nav_next_run, nav_sync_ago=nav_sync_ago)
@@ -2241,32 +2243,42 @@ _LOC_POOLS_CACHE = {"at": 0.0, "v": None}
 
 
 def location_pools():
-    """Catalog / schema filter options for the top bar: the locations of
-    tables the session may already see under the domain grant (the grant is
-    the ceiling — the location filter can only narrow). 30s TTL cache."""
+    """Filter options for the top-bar path selector (catalog → schema →
+    table): the locations of tables the session may already see under the
+    domain grant (the grant is the ceiling — the location filter can only
+    narrow). locmap (table → catalog/schema) drives the client-side cascade
+    in the panel. 30s TTL cache."""
     now = time.time()
     if _LOC_POOLS_CACHE["v"] is None or now - _LOC_POOLS_CACHE["at"] > 30:
-        cats, schemas = set(), set()
+        cats, schemas, tables, locmap = set(), set(), set(), []
         for r in registered_visible(fetch_registered_tables()):
-            if r.get("catalog_name"):
-                cats.add(r["catalog_name"])
-            if r.get("schema_name"):
-                schemas.add(r["schema_name"])
-        _LOC_POOLS_CACHE.update({"at": now, "v": (sorted(cats), sorted(schemas))})
+            c = r.get("catalog_name") or cur_catalog()
+            s = r.get("schema_name") or SCHEMA
+            tables.add(r["table_name"])
+            locmap.append({"t": r["table_name"], "c": c, "s": s})
+            cats.add(c)
+            schemas.add(s)
+        _LOC_POOLS_CACHE.update({"at": now,
+                                 "v": (sorted(cats), sorted(schemas),
+                                       sorted(tables), locmap)})
     return _LOC_POOLS_CACHE["v"]
 
 
 def location_scope(names):
-    """Narrows a set of table names by the catalog/schema chip selection;
-    no selection means all. Unregistered names fall back to the DQCC default
+    """Narrows a set of table names by the path chip selection (catalog →
+    schema → table); no selection at any stage means all. Unregistered names
+    fall back to the DQCC default
     (cur_catalog(), SCHEMA) — same resolution the rule engine uses."""
     cats = session.get("sel_catalogs") or None
     schemas = session.get("sel_schemas") or None
-    if not cats and not schemas:
+    tabs = session.get("sel_tables") or None
+    if not cats and not schemas and not tabs:
         return set(names)
     loc = _registered_locations()
     out = set()
     for n in names:
+        if tabs and n not in tabs:
+            continue
         c, s = loc.get(n) or (cur_catalog(), SCHEMA)
         if cats and c not in cats:
             continue
@@ -2344,6 +2356,7 @@ def login():
     session["sel_domains"] = None  # chip filter starts at All authorized domains
     session["sel_catalogs"] = None  # catalog/schema chips start at All
     session["sel_schemas"] = None
+    session["sel_tables"] = None  # path chips start at All (catalog → schema → table)
     return redirect("/")
 
 
@@ -2709,9 +2722,10 @@ def set_domains():
     # catalog / schema chips post from the same panel (comma-joined values,
     # 'all'/'__all__' = no location filter). Validated against the locations
     # of tables the grant already allows — never arbitrary identifiers.
-    cat_pool, sch_pool = location_pools()
+    cat_pool, sch_pool, tbl_pool, _locmap = location_pools()
     for field, pool_vals, key in (("cat", cat_pool, "sel_catalogs"),
-                                 ("sch", sch_pool, "sel_schemas")):
+                                 ("sch", sch_pool, "sel_schemas"),
+                                 ("tbl", tbl_pool, "sel_tables")):
         picked = [p for raw in request.form.getlist(field)
                   for p in str(raw).split(",") if p.strip()]
         if not picked or any(c in ("all", "__all__") for c in picked):
@@ -2762,6 +2776,7 @@ def issues_page():
     sync_issues()
     dom = allowed_domain()
     dom_map = table_domain_map()
+    _tabs = session.get("sel_tables") or None  # top-bar path: table stage
     f_table = (request.args.get("table") or "").strip()
     f_sev = (request.args.get("severity") or "").strip()
     f_status = (request.args.get("status") or "").strip()
@@ -2780,6 +2795,8 @@ def issues_page():
         if dom is not None and i["table_name"] not in dom \
                 and not (dom_map.get(i["table_name"]) or set()) & dom:
             continue
+        if _tabs and i["table_name"] not in _tabs:
+            continue  # top-bar path: table stage narrows the list
         # filter dropdowns list only what this session is allowed to see —
         # table and assignee names from inaccessible domains must not leak
         tables_seen.add(i["table_name"])

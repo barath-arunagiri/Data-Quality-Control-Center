@@ -58,20 +58,22 @@
 <header class="appbar">
   <div class="appbar-main">
     {% if current_user and nav_domains %}
-    {# combined staged-filter state across the three selectors #}
+    {# combined staged-filter state across the four selectors #}
     {% set n_dom = (nav_sel or [])|length %}
     {% set n_cat = (nav_sel_cat or [])|length %}
     {% set n_sch = (nav_sel_schemas or [])|length %}
-    {% set n_act = (1 if n_dom else 0) + (1 if n_cat else 0) + (1 if n_sch else 0) %}
+    {% set n_tbl = (nav_sel_tables or [])|length %}
+    {% set n_act = (1 if n_dom else 0) + (1 if n_cat else 0) + (1 if n_sch else 0) + (1 if n_tbl else 0) %}
     <div class="navdom-wrap" id="navdom-wrap">
       <button type="button" class="btn navdom-trigger" id="navdom-trigger" onclick="dqccDomToggle()"
               aria-expanded="false" aria-controls="navdom-panel"
-              title="Filter monitored tables, checks, alerts, issues and trends by domain, catalog and schema — picks stay staged and apply only on Apply{% if n_act %} — active: {{ (nav_sel or [])|join(', ') }}{{ ', ' if n_dom and (n_cat or n_sch) else '' }}{{ (nav_sel_cat or [])|join(', ') }}{{ ', ' if n_cat and n_sch else '' }}{{ (nav_sel_schemas or [])|join(', ') }}{% endif %}">
+              title="Filter monitored tables, checks, alerts, issues and trends by domain, catalog, schema and table — picks stay staged and apply only on Apply{% if n_act %} — active: {{ (nav_sel or [])|join(', ') }}{{ ', ' if n_dom and (n_cat or n_sch or n_tbl) else '' }}{{ (nav_sel_cat or [])|join(', ') }}{{ ', ' if n_cat and (n_sch or n_tbl) else '' }}{{ (nav_sel_schemas or [])|join(', ') }}{{ ', ' if n_sch and n_tbl else '' }}{{ (nav_sel_tables or [])|join(', ') }}{% endif %}">
         {{ tag(14) }} Filters: {{ 'All' if n_act == 0 else n_act ~ ' active' }} {{ chevron_down(16) }}
       </button>
       <div class="navdom-panel" id="navdom-panel" hidden>
         <form method="post" action="/domains" class="navdom-sel" id="navdom-form"
-              title="Filter monitored tables, checks, alerts, issues and trends by domain, catalog and schema — picks stay staged and apply only on Apply">
+              title="Filter monitored tables, checks, alerts, issues and trends by domain, catalog, schema and table — picks stay staged and apply only on Apply"
+              data-locmap='{{ nav_locmap|tojson }}'>
           <input type="hidden" name="back" value="{{ request.path }}">
           <div class="navdom-field">
             <span class="nf-label">Business domains</span>
@@ -109,6 +111,19 @@
                      value="{{ '__all__' if nav_sel_schemas is none else nav_sel_schemas|join(',') }}">
               <input type="text" class="chipsel-search" placeholder="Search schemas…" autocomplete="off"
                      aria-label="Search schemas">
+              <div class="chipsel-drop" hidden></div>
+            </div>
+          </div>
+          <div class="navdom-field">
+            <span class="nf-label">Tables</span>
+            <div class="chipsel" id="navdom-tbl-chipsel"
+                 data-alllabel="All tables"
+                 data-options='[{"value": "__all__", "label": "All tables"}{% for t in nav_tables or [] %},{"value": "{{ t }}", "label": "{{ t }}"}{% endfor %}]'>
+              <div class="chipsel-box"></div>
+              <input type="hidden" name="tbl" id="navdom-tbl"
+                     value="{{ '__all__' if nav_sel_tables is none else nav_sel_tables|join(',') }}">
+              <input type="text" class="chipsel-search" placeholder="Search tables…" autocomplete="off"
+                     aria-label="Search tables">
               <div class="chipsel-drop" hidden></div>
             </div>
           </div>
@@ -384,7 +399,7 @@
     (root || document).querySelectorAll('.chipsel').forEach(function (cs) {
       if (cs.__init) return;
       cs.__init = true;
-      const options = JSON.parse(cs.dataset.options || '[]');
+      let options = JSON.parse(cs.dataset.options || '[]');
       const hidden = cs.querySelector('input[type=hidden]');
       const search = cs.querySelector('.chipsel-search');
       const drop = cs.querySelector('.chipsel-drop');
@@ -398,6 +413,9 @@
       // changes (dqccChipSet) and the initial paint never submit.
       function commit() {
         sync();
+        // notify listeners — the nav panel cascade uses this to narrow the
+        // downstream schema/table option pools as staged picks change
+        cs.dispatchEvent(new CustomEvent('dqccchipchange', { bubbles: true }));
         // One auto-submit per change: while a domain-filter POST is on its
         // way, further rapid picks must not fire a second POST.
         if (cs.dataset.autosubmit && cs.__ready && !cs.__busy) {
@@ -456,7 +474,7 @@
       search.addEventListener('input', paint);
       search.addEventListener('focus', function () {
         // one open option list per form: opening this selector closes the
-        // others (the top-bar panel stacks three selectors side by side)
+        // others (the top-bar panel stacks four selectors side by side)
         const form = cs.closest('form');
         if (form) form.querySelectorAll('.chipsel').forEach(function (o) {
           if (o !== cs) { const d = o.querySelector('.chipsel-drop'); if (d) d.hidden = true; }
@@ -474,6 +492,9 @@
       drop.hidden = true;
       cs.__sync = sync;
       cs.__openDrop = function () { drop.hidden = false; paint(); };
+      // cascade hook: replace the option pool (the nav path drill-down
+      // narrows schema/table pools from the upstream stages) and repaint
+      cs.__setOptions = function (list) { options = list; paint(); };
       sync();
       cs.__ready = true;
     });
@@ -775,6 +796,49 @@
     if (bd && !bd.hidden) { bd.hidden = true; dqccModalUnlock(); }
     if (mo) mo.hidden = true;
   }
+  // ---- Top-bar path drill-down (catalog → schema → table) ----
+  // The schema and table option pools narrow live from the staged upstream
+  // selections, using the registered locations (nav_locmap) passed on
+  // #navdom-form. Staged downstream picks that fall out of the narrowed
+  // pool are dropped from the hidden inputs. The panel stays staged —
+  // Apply still commits; Business domains remain an orthogonal filter.
+  function dqccNavCascade() {
+    const form = document.getElementById('navdom-form');
+    if (!form) return;
+    let locmap = [];
+    try { locmap = JSON.parse(form.dataset.locmap || '[]'); } catch (e) {}
+    function vals(id) {
+      const cs = document.getElementById(id);
+      if (!cs) return [];
+      const h = cs.querySelector('input[type=hidden]');
+      if (!h) return [];
+      return h.value === 'all' ? ['__all__'] : (h.value ? h.value.split(',') : []);
+    }
+    function prune(id, allowed, allLabel) {
+      const cs = document.getElementById(id);
+      if (!cs) return;
+      const h = cs.querySelector('input[type=hidden]');
+      if (!h) return;
+      const cur = h.value === 'all' ? ['__all__'] : (h.value ? h.value.split(',') : []);
+      const keep = cur.filter(v => v === '__all__' || allowed.indexOf(v) !== -1);
+      if (keep.length !== cur.length) {
+        h.value = keep.filter(v => v !== '__all__').join(',');
+        if (cs.__sync) cs.__sync();
+      }
+      const opts = [{ value: '__all__', label: allLabel }].concat(
+        Array.from(allowed).sort().map(function (v) { return { value: v, label: v }; }));
+      if (cs.__setOptions) cs.__setOptions(opts);
+    }
+    const cats = vals('navdom-cat-chipsel').filter(v => v !== '__all__');
+    const schAllowed = new Set(locmap.filter(r => !cats.length || cats.indexOf(r.c) !== -1)
+                                  .map(r => r.s));
+    prune('navdom-sch-chipsel', schAllowed, 'All schemas');
+    const schs = vals('navdom-sch-chipsel').filter(v => v !== '__all__');
+    const tblAllowed = new Set(locmap
+      .filter(r => (!cats.length || cats.indexOf(r.c) !== -1) && (!schs.length || schs.indexOf(r.s) !== -1))
+      .map(r => r.t));
+    prune('navdom-tbl-chipsel', tblAllowed, 'All tables');
+  }
   // Compact domain dropdown (main header): search box with inline chips and
   // the option list are shown only while the panel is open. Closes on outside
   // click / Escape; picks stay staged in the dropdown (it never closes on
@@ -796,17 +860,18 @@
     const trg = document.getElementById('navdom-trigger');
     if (pnl && !pnl.hidden) { pnl.hidden = true; if (trg) trg.setAttribute('aria-expanded', 'false'); }
   }
-  // Clear all (staged, like every pick in the panel): resets all three
-  // selectors — domains, catalogs, schemas — to "All"; the change is
+  // Clear all (staged, like every pick in the panel): resets all four
+  // selectors — domains, catalogs, schemas, tables — to "All"; the change is
   // applied only when the user clicks Apply. No request is made from here.
   function dqccDomClear() {
-    ['navdom-chipsel', 'navdom-cat-chipsel', 'navdom-sch-chipsel'].forEach(function (id) {
+    ['navdom-chipsel', 'navdom-cat-chipsel', 'navdom-sch-chipsel', 'navdom-tbl-chipsel'].forEach(function (id) {
       const cs = document.getElementById(id);
       if (!cs) return;
       const hidden = cs.querySelector('input[type=hidden]');
-      if (hidden) hidden.value = 'all';  // All domains / catalogs / schemas
+      if (hidden) hidden.value = 'all';  // All domains / catalogs / schemas / tables
       if (cs.__sync) cs.__sync();
     });
+    dqccNavCascade();  // restore the full schema/table option pools
   }
   document.addEventListener('click', function (e) {
     // a pick re-renders the option list and detaches the clicked option
@@ -924,6 +989,12 @@
   document.addEventListener('DOMContentLoaded', function () {
     dqccChipInit(document);
     dqccComboInit(document);
+    var navForm = document.getElementById('navdom-form');
+    if (navForm) {
+      // any staged pick in the panel re-narrows the downstream pools
+      navForm.addEventListener('dqccchipchange', dqccNavCascade);
+      dqccNavCascade();
+    }
     var p = new URLSearchParams(location.search);
     var want = p.get('table');
     if (want && document.getElementById('insp-' + want)) dqccInspect(want);
