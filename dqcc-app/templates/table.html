@@ -104,7 +104,7 @@
     <span class="lg-item">{{ eye(14) }} View details</span>
   </div>
   <details class="sqlbox">
-    <summary class="disc">{{ chevron_right(14, 'disc-chev') }} Read-only: generated SQL for each deployed monitor</summary>
+    <summary class="disc">{{ chevron_right(14, 'disc-chev') }} Generated SQL</summary>
     {% for m in monitors if m.status != 'pending' %}
       <div class="sqlitem"><strong>{{ m.monitor_id }}</strong>
         <button class="btn copy-sql" data-target="sql-{{ m.monitor_id }}">Copy</button>
@@ -112,14 +112,12 @@
     {% endfor %}
   </details>
   {% if can_run %}
-  <form method="post" action="/table/{{ table }}/schedule" class="inline-form">
-    <label>Schedule:
-      <select name="schedule">
-        {% for s in schedules %}<option value="{{ s }}" {% if s == table_settings.get(table, 'on-demand') %}selected{% endif %}>{{ s }}</option>{% endfor %}
-      </select>
-    </label>
-    <button class="btn">Save</button>
-    <span class="note">In-app runs stay manual; the stored schedule is reference metadata — the scheduled cycle below runs deployed monitors automatically.</span>
+  <form method="post" action="/table/{{ table }}/schedule" class="sched-form">
+    <label class="sched-label" for="sched-select">Schedule</label>
+    <select name="schedule" id="sched-select" class="sched-select">
+      {% for s in schedules %}<option value="{{ s }}" {% if s == table_settings.get(table, 'on-demand') %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select>
+    <button class="btn sched-save" title="Saves as reference metadata — the scheduled cycle below runs deployed monitors automatically. In-app runs stay manual.">Save</button>
   </form>
   {% endif %}
   {# Step 7: scheduled execution visibility. Every value comes from a real
@@ -134,23 +132,20 @@
       <b>{{ sched_info.summary }}</b>
     </div>
     <dl class="sched-meta">
-      <div><dt>Schedule frequency</dt><dd>{{ sched_info.frequency }}</dd></div>
+      <div><dt>Frequency</dt><dd>{{ sched_info.frequency }}</dd></div>
       {% if not sched_info.manual %}
-      <div><dt>Scheduled execution time</dt><dd>{{ sched_info.time or 'Schedule unavailable' }}</dd></div>
-      <div><dt>Time zone</dt><dd>{{ sched_info.tz or 'Schedule unavailable' }}</dd></div>
-      <div><dt>Next scheduled run</dt><dd>{{ sched_info.next_run or 'Schedule unavailable' }}</dd></div>
-      <div><dt>Schedule status</dt><dd class="{% if sched_info.status == 'Active' %}sched-ok{% elif sched_info.status == 'Paused' %}sched-paused{% endif %}">{{ sched_info.status or 'Schedule unavailable' }}</dd></div>
+      <div><dt>Execution time</dt><dd>{{ sched_info.time or 'Schedule unavailable' }}</dd></div>
+      <div><dt>Next run</dt><dd>{{ sched_info.next_run or 'Schedule unavailable' }}</dd></div>
+      <div><dt>Status</dt><dd class="{% if sched_info.status == 'Active' %}sched-ok{% elif sched_info.status == 'Paused' %}sched-paused{% endif %}">{{ sched_info.status or 'Schedule unavailable' }}</dd></div>
       {% endif %}
-      <div><dt>Last execution</dt><dd>{{ sched_info.last_run or '—' }}</dd></div>
+      <div><dt>Last run</dt><dd>{{ sched_info.last_run or '—' }}</dd></div>
     </dl>
-    {% if sched_info.cadence_note %}<p class="note">{{ sched_info.cadence_note }}</p>{% endif %}
   </div>
 </section>
 
 {% if can_author or can_gate %}
 <section class="panel">
-  <h2>Proposed configuration changes — approval gate</h2>
-  <p class="note">Proposals keep the deployed configuration active. A Data Engineer deploys them here (the existing deployment confirmation is the approval gate); the DQ score recomputes only when quality checks next run.</p>
+  <h2>Pending Configuration Changes</h2>
   {% if pending_edits %}
   {% for m in pending_edits %}
   <div class="pending-card">
@@ -243,8 +238,7 @@
 
 {% if can_gate %}
 <section class="panel">
-  <h2>Engineering — pending deployment (approval gate)</h2>
-  <p class="note">Business view of each proposed check. The raw configuration JSON and the generated SQL are kept under Technical details. Deployment stays human-controlled: nothing runs or is scored until you deploy.</p>
+  <h2>Pending Monitors</h2>
   {% if pending %}
   {% for m in pending %}
   <div class="pending-card">

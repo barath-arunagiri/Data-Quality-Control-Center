@@ -107,6 +107,10 @@ button.danger { background: transparent; border-color: var(--red); color: var(--
 .note { color: var(--muted); font-size: var(--fs-sm); }
 .empty { color: var(--muted); }
 .inline-form { display: flex; gap: 12px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+/* Table Inspector schedule row: label, dropdown and Save aligned on one line at one control height */
+.sched-form { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.sched-label { font-size: var(--fs-sm); font-weight: 600; color: var(--muted); flex: 0 0 auto; }
+.sched-form select, .sched-form .btn { height: 32px; box-sizing: border-box; margin: 0; }
 label { display: block; font-size: var(--fs-md); font-weight: 500; color: var(--muted); margin-bottom: 10px; }
 input, select { margin-left: 8px; background: #ffffff; border: 1px solid var(--line); color: var(--text); border-radius: 6px; padding: 6px 8px; }
 .addform label { display: block; }
@@ -118,14 +122,15 @@ input, select { margin-left: 8px; background: #ffffff; border: 1px solid var(--l
 .addcols .note { grid-column: 1 / -1; margin: 0; }
 #add-backdrop .param-field label { display: inline-flex; align-items: center; gap: 6px; margin: 0 18px 0 0; }
 #add-backdrop .param-field input { margin-left: 0; }
-.pending-card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
-.pending-head { margin-bottom: 8px; }
+.pending-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+.pending-head { margin-bottom: 6px; }
+.pending-summary { margin: 6px 0 0; }
 pre { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto; font-size: var(--fs-sm); font-family: var(--font-mono); white-space: pre-wrap; }
 .banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: var(--fs-md); }
 .banner.error { background: rgba(207,34,46,.08); border: 1px solid var(--red); }
 .banner.ok { background: rgba(26,127,55,.08); border: 1px solid var(--green); }
 .sqlbox { margin-top: 14px; }
-.sqlitem { margin-bottom: 10px; }
+.sqlitem { margin-bottom: 8px; }
 .advisory { border-color: var(--amber); }
 .actions { margin-top: 16px; }
 .diagnosis { min-height: 80px; }
@@ -331,7 +336,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .modal-field { display: grid; gap: 4px; font-size: var(--fs-md); font-weight: 500; color: var(--text); margin: 0; }
 .modal-field input, .modal-field select { width: 100%; margin-left: 0; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); flex: none; }
-.edit-diff { margin: 10px 0; }
+.edit-diff { margin: 8px 0; }
 .edit-diff td.new { color: var(--accent); font-weight: 700; }
 @media (max-width: 640px) { .modal { max-width: 100%; max-height: calc(100dvh - 24px); } }
 
@@ -582,11 +587,11 @@ tr.detail-row > td { background: var(--surface); border-top: 1px dashed var(--li
 
 /* Step 7 — scheduled execution visibility (compact schedule card) */
 .sched-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
-              padding: 12px 14px; margin-top: 12px; max-width: 720px; }
+              padding: 10px 12px; margin-top: 10px; max-width: 720px; }
 .sched-head { display: flex; align-items: center; gap: 8px; }
 .sched-head b { font-size: var(--fs-base); }
 .sched-icon { width: 16px; height: 16px; color: var(--accent); flex: none; }
-.sched-meta { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 8px 0 0; }
+.sched-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 6px 0 0; }
 .sched-meta > div { display: flex; align-items: baseline; gap: 6px; }
 .sched-meta dt { font-size: var(--fs-sm); color: var(--muted); }
 .sched-meta dd { margin: 0; font-size: var(--fs-md); color: var(--text);
