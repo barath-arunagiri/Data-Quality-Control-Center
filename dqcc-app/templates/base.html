@@ -26,7 +26,13 @@
     /* each selector's option list anchors under its own chipsel, not the panel */
     .navdom-panel .chipsel { position: relative; min-height: 44px; }
     .navdom-field .nf-label { display: block; font-size: var(--fs-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--ls-caps); color: var(--muted); margin: 0 0 4px; }
-    .navdom-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); background: var(--panel); }
+    /* Apply (✓) and Clear all (✕) live on the field label row — the panel footer was unreachable when the option list was open */
+    .nf-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 4px; }
+    .nf-row .nf-label { margin: 0; }
+    .nf-actions { display: inline-flex; gap: 6px; flex: 0 0 auto; }
+    .nf-ico { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border-radius: 6px; border: 1px solid var(--line); background: #ffffff; color: var(--muted); cursor: pointer; }
+    .nf-ico:hover, .nf-ico:focus-visible { border-color: var(--accent); color: var(--accent); background: rgba(37,99,235,.06); }
+    .nf-ico.no:hover, .nf-ico.no:focus-visible { border-color: var(--red); color: var(--red); background: rgba(207,34,46,.08); }
     @media (max-width: 640px) {
       .navdom-panel { position: fixed; left: 12px; right: 12px; top: 60px; }
       .navdom-panel .navdom-sel { min-width: 0; flex-wrap: wrap; width: 100%; }
@@ -80,7 +86,13 @@
               data-locmap='{{ nav_locmap|tojson }}' data-tlabels='{{ _tlabels|tojson }}'>
           <input type="hidden" name="back" value="{{ request.path }}">
           <div class="navdom-field tbl-field">
-            <span class="nf-label" id="navdom-tbl-label">Tables (catalog.schema.table)</span>
+            <div class="nf-row">
+              <span class="nf-label" id="navdom-tbl-label">Tables (catalog.schema.table)</span>
+              <span class="nf-actions">
+                <button type="submit" class="nf-ico ok" title="Apply filters" aria-label="Apply filters"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5"/></svg></button>
+                <button type="button" class="nf-ico no" onclick="dqccDomClear()" title="Clear all filters" aria-label="Clear all filters"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+              </span>
+            </div>
             <div class="chipsel" id="navdom-tbl-chipsel"
                  data-count="1"
                  data-alllabel="All tables"
@@ -106,10 +118,6 @@
                      aria-label="Search domains">
               <div class="chipsel-drop" hidden></div>
             </div>
-          </div>
-          <div class="navdom-actions">
-            <button type="button" class="btn" onclick="dqccDomClear()">Clear all</button>
-            <button type="submit" class="btn primary">Apply</button>
           </div>
         </form>
       </div>
@@ -768,16 +776,13 @@
   // modal and drawer). Evidence is re-queried live server-side; the view
   // stays advisory and read-only. Background scrolling is locked while open;
   // once loaded, the sticky header takes the issue title from the fragment.
-  function dqccDiagOpen(table, mid) {
-    var bd = document.getElementById('diag-backdrop');
-    var mo = document.getElementById('diag-modal');
-    // In-flight guard: while a diagnosis view is open or loading, further
-    // Diagnose clicks must not re-fire the AI diagnosis.
-    if (mo && !mo.hidden) return;
-    if (bd && bd.hidden) { bd.hidden = false; dqccModalLock(); }
-    if (mo) { mo.hidden = false; mo.setAttribute('aria-busy', 'true'); }
-    document.getElementById('diag-title').textContent = 'Data Quality Diagnosis — ' + mid;
+  function dqccDiagLoad(table, mid) {
+    // Fetch + render the diagnosis fragment into the open view. Split from
+    // dqccDiagOpen so the Retry button can refetch without reopening the
+    // view (and without tripping the open-view in-flight guard).
     var body = document.getElementById('diag-body');
+    var mo = document.getElementById('diag-modal');
+    if (mo) mo.setAttribute('aria-busy', 'true');
     body.innerHTML = '<div class="nav-loading" role="status" aria-live="polite"><span class="spin"></span><span class="nav-loading-label">Investigating — re-querying live evidence and running the AI diagnosis…</span></div>';
     var url = '/table/' + encodeURIComponent(table) + '/diagnose/' + encodeURIComponent(mid) + '?fragment=1';
     fetch(url, { credentials: 'same-origin' })
@@ -785,6 +790,7 @@
         // A login redirect means the session expired — follow it properly
         // instead of rendering the login page inside the diagnosis view.
         if (r.redirected && /\/login\/?$/.test(new URL(r.url, location.origin).pathname)) { location.assign('/login'); return null; }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.text();
       })
       .then(function (html) {
@@ -795,8 +801,26 @@
         var t = body.querySelector('[data-diag-title]');
         if (t) document.getElementById('diag-title').textContent = t.getAttribute('data-diag-title') || t.textContent;
       })
-      .catch(function () { body.innerHTML = '<p class="empty">Diagnosis could not be loaded.</p>'; })
+      .catch(function (err) {
+        // Meaningful failure message + Retry — a failed load never dumps raw
+        // error pages into the diagnosis view, and the user can refetch the
+        // same issue without closing and reopening the view.
+        body.innerHTML = '<p class="empty">Diagnosis could not be loaded (' + ((err && err.message) || 'network error') + ').</p>'
+          + '<button type="button" class="btn" data-table="' + encodeURIComponent(table) + '" data-mid="' + encodeURIComponent(mid)
+          + '" onclick="dqccDiagLoad(this.dataset.table, this.dataset.mid)">Retry</button>';
+      })
       .then(function () { if (mo) mo.removeAttribute('aria-busy'); });
+  }
+  function dqccDiagOpen(table, mid) {
+    var bd = document.getElementById('diag-backdrop');
+    var mo = document.getElementById('diag-modal');
+    // In-flight guard: while a diagnosis view is open or loading, further
+    // Diagnose clicks must not re-fire the AI diagnosis.
+    if (mo && !mo.hidden) return;
+    if (bd && bd.hidden) { bd.hidden = false; dqccModalLock(); }
+    if (mo) { mo.hidden = false; mo.setAttribute('aria-busy', 'true'); }
+    document.getElementById('diag-title').textContent = 'Data Quality Diagnosis — ' + mid;
+    dqccDiagLoad(table, mid);
   }
   function dqccDiagClose() {
     var bd = document.getElementById('diag-backdrop');
